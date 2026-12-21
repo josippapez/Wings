@@ -1,4 +1,4 @@
-//! The modal an agent's ask to use a site shows, with Allow and Don't allow (`access.rs`).
+//! The modal an agent's ask to use a site, or to borrow one of the person's tabs, shows, with Allow and Don't allow (`access.rs`).
 
 use crate::protocol::{ACCESS, ACCESS_ASK};
 use serde_json::{Value, json};
@@ -18,6 +18,8 @@ struct Ask {
     site: String,
     reason: String,
     agent: String,
+    /// The title of the person's tab the agent asks to borrow: none for an ask to use a site.
+    tab: Option<String>,
 }
 
 #[derive(Default)]
@@ -44,7 +46,7 @@ fn answer(ask: Ask, allow: bool) {
     with(|page| (page.busy, page.error) = (true, None));
     spawn(async move {
         let mut done = Ok(Value::Null);
-        if allow {
+        if allow && ask.tab.is_none() {
             done = host::web_sites_allow(&format!("https://{}/", ask.site)).await;
         }
         if done.is_ok() {
@@ -58,15 +60,27 @@ fn view() -> Vec<Node> {
     with(|page| {
         let Some(asks) = &page.asks else { return vec![loading()] };
         let Some(first) = asks.first() else {
-            return vec![empty("Nothing to answer", "When an agent asks to use a site with sign-ins you imported, it shows here.")];
+            return vec![empty("Nothing to answer", "When an agent asks to use a site with sign-ins you imported, or to borrow one of your tabs, it shows here.")];
         };
         let more = if asks.len() > 1 { format!(" {} more waiting.", asks.len() - 1) } else { String::new() };
         let (deny, allow) = (first.clone(), first.clone());
+        let (head, who, warning) = match &first.tab {
+            Some(tab) => (
+                "Let an agent use your tab?".to_owned(),
+                format!("\"{}\" wants to use your tab \"{tab}\" ({}).{more}", first.agent, first.site),
+                "It can read and act on the page, signed in as you, until you take the tab back: its More menu has Take back.",
+            ),
+            None => (
+                format!("Let agents use {}?", first.site),
+                format!("\"{}\" asks.{more}", first.agent),
+                "They can read and act on it, and the sites under it, signed in as you. You can turn it off in Browser settings.",
+            ),
+        };
         let body = stack()
             .prop("gap", "m")
-            .child(title(format!("Let agents use {}?", first.site)))
-            .child(stack().prop("gap", "xs").child(muted(format!("\"{}\" asks.{more}", first.agent))).child(text(first.reason.as_str())))
-            .child(muted("They can read and act on it, and the sites under it, signed in as you. You can turn it off in Browser settings.").prop("size", "small"))
+            .child(title(head))
+            .child(stack().prop("gap", "xs").child(muted(who)).child(text(first.reason.as_str())))
+            .child(muted(warning).prop("size", "small"))
             .maybe(page.error.as_deref().map(|error| notice("danger", error)))
             .child(ui::actions(
                 Some(button("Don't allow", "ghost", page.busy, move || answer(deny.clone(), false))),
@@ -78,7 +92,7 @@ fn view() -> Vec<Node> {
 
 fn hear(asks: &Value) {
     let word = |ask: &Value, key: &str| ask[key].as_str().unwrap_or_default().to_owned();
-    let asks: Vec<Ask> = asks.as_array().into_iter().flatten().map(|ask| Ask { id: word(ask, "id"), site: word(ask, "site"), reason: word(ask, "reason"), agent: word(ask, "agent") }).collect();
+    let asks: Vec<Ask> = asks.as_array().into_iter().flatten().map(|ask| Ask { id: word(ask, "id"), site: word(ask, "site"), reason: word(ask, "reason"), agent: word(ask, "agent"), tab: ask["tab"].as_str().map(str::to_owned) }).collect();
     let first = asks.first().map(|ask| ask.id.clone());
     let moved = with(|page| {
         let moved = page.shown != first;

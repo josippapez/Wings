@@ -4,7 +4,7 @@
 //! `WebView`'s commands. Every ask carries who is calling, so the page works in that agent's group of tabs.
 
 use crate::{
-    access, address::is_local_file, agent_webmcp,
+    access, address::{host_of, is_local_file}, agent_webmcp,
     profile::Profile,
     protocol::{ANNOUNCE, WAIT_POLL_MS, WHO, cmd_name},
     wait::within,
@@ -442,7 +442,11 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             }
             (op("drag", &["from", "fromSelector", "to", "toSelector", "dx", "dy"]), OP_MS)
         }
-        "tabs" => (op("tabs", &["action", "tab"]), OP_MS),
+        // Borrowing is main's alone, which asks the person first: what reaches a page is what an agent may do on its own.
+        "tabs" => match input["action"].as_str().unwrap_or("list") {
+            "list" | "select" | "close" | "return" => (op("tabs", &["action", "tab"]), OP_MS),
+            other => return Err(format!("tabs takes an action of list, select, close, borrow or return, not {other}.")),
+        },
         "downloads" => (op("downloads", &[]), OP_MS),
         "eval" => (op("eval", &["script"]), OP_MS),
         "console" => (op("logs", &[]), OP_MS),
@@ -625,6 +629,7 @@ async fn run(tool: String, input: Value, context: Value) -> Result<Value, String
         "pop_in" => pop_in(&project, &caller).await,
         "status" => status(&project, &caller).await,
         "request_access" => request_access(&project, &caller, &input).await,
+        "tabs" => tabs(&project, &caller, &input).await,
         // With no page, a navigation is an open.
         "navigate" if input["url"].is_string() && route(&project, &caller).await.is_none() => open(&project, &caller, &input).await,
         _ => forward(&tool, &project, &caller, &input).await,
@@ -770,6 +775,61 @@ async fn status(project: &str, caller: &Caller) -> Result<Value, String> {
     Ok(if lines.is_empty() { "No Browser page is open for this project. browser__open opens one.".into() } else { lines.join("\n") }.into())
 }
 
+/// `browser__tabs`: the caller's own tabs and, for a call with a session, the person's tabs it may ask to borrow. `borrow` is
+/// the one thing here an agent can't do alone: the person is asked first, and only on Allow does the page move the tab.
+async fn tabs(project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
+    match input["action"].as_str().unwrap_or("list") {
+        "borrow" => borrow(project, caller, input).await,
+        "list" => {
+            let mut said = present("tabs", input, page_answer("tabs", project, caller, input).await?).as_str().unwrap_or_default().to_owned();
+            if let Some(page) = route(project, caller).await.filter(|_| !caller.key.is_empty()) {
+                let yours = ask(&page.id, json!({ "op": "tabs", "action": "yours", "caller": caller.json() }), OP_MS).await?;
+                let mut lines = Vec::new();
+                for tab in yours.as_array().into_iter().flatten() {
+                    let Some(site) = host_of(&text(tab, "url")) else { continue };
+                    // A site the person keeps agents from isn't offered, and neither is one that can't be told.
+                    if access::kept_out(&site).await.unwrap_or(true) {
+                        continue;
+                    }
+                    let title = cut(text(tab, "title").replace('\n', " "), 80);
+                    // The query and fragment can carry a token: the agent sees where the tab is, not what it was handed.
+                    let url = text(tab, "url");
+                    let place = url.split(['?', '#']).next().unwrap_or_default();
+                    lines.push(format!("{} {place} \"{title}\"", text(tab, "id")));
+                }
+                if !lines.is_empty() {
+                    said.push_str(&format!("\n\nThe person's own tabs. They are theirs: ask with action borrow, tab and reason, and use one only if they allow it.\n{}", lines.join("\n")));
+                }
+            }
+            Ok(said.into())
+        }
+        _ => forward("tabs", project, caller, input).await,
+    }
+}
+
+/// Asks the person to lend the caller their own tab, and moves it into the caller's group once they allow it. A tab on a site
+/// the person keeps agents from, one that isn't the person's, and a call with no session (the CLI is the person's) are refused.
+async fn borrow(project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
+    if caller.key.is_empty() {
+        return Err("Only an agent with a session of its own can borrow a tab.".into());
+    }
+    let (id, reason) = (text(input, "tab"), text(input, "reason"));
+    if id.is_empty() || reason.trim().is_empty() {
+        return Err("borrow takes the tab's id from browser__tabs list and a reason the person reads when you ask.".into());
+    }
+    let page = route(project, caller).await.ok_or(NO_PAGE)?;
+    let yours = ask(&page.id, json!({ "op": "tabs", "action": "yours", "caller": caller.json() }), OP_MS).await?;
+    let tab = yours.as_array().into_iter().flatten().find(|tab| text(tab, "id") == id);
+    let (title, url) = tab.map(|tab| (text(tab, "title"), text(tab, "url"))).ok_or_else(|| format!("{id} isn't one of the person's tabs you can ask for: browser__tabs list shows them."))?;
+    let site = host_of(&url).ok_or_else(|| format!("{id} isn't one of the person's tabs you can ask for: browser__tabs list shows them."))?;
+    if access::kept_out(&site).await? {
+        return Err(format!("{id} isn't one of the person's tabs you can ask for: browser__tabs list shows them."));
+    }
+    access::borrow(&if title.is_empty() { url.clone() } else { title }, &site, &reason, &caller.name).await?;
+    let answer = ask(&page.id, json!({ "op": "tabs", "action": "grant", "tab": id, "site": site, "caller": caller.json() }), OP_MS).await?;
+    Ok(present("tabs", input, answer))
+}
+
 /// Asks the person to let agents use the site of the caller's tab, and says where the tab is then.
 async fn request_access(project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
     let page = route(project, caller).await.ok_or(caller.nothing())?;
@@ -777,13 +837,6 @@ async fn request_access(project: &str, caller: &Caller, input: &Value) -> Result
     let site = host_of(&text(&ask(&page.id, op.clone(), PING_MS).await?, "url")).ok_or("Your tab shows no site yet.")?;
     access::request(&site, &text(input, "reason"), &caller.name).await?;
     Ok(format!("Agents can use {site}. {}", describe(&info_of(&ask(&page.id, op, PING_MS).await?), true)).into())
-}
-
-/// The host of a web address, without its port.
-fn host_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?;
-    (matches!(scheme, "http" | "https") && !host.is_empty()).then(|| host.to_lowercase())
 }
 
 fn cut(text: String, max: usize) -> String {
@@ -805,8 +858,15 @@ fn present(tool: &str, input: &Value, answer: Value) -> Value {
         }
         "navigate" | "wait_for" | "handoff" => describe(&info_of(&answer), true).into(),
         "tabs" => {
-            let lines: Vec<String> = answer.as_array().into_iter().flatten().map(|tab| format!("{}{} {}{}", text(tab, "id"), if tab["active"] == true { " (active)" } else { "" }, text(tab, "url"), if text(tab, "title").is_empty() { String::new() } else { format!(" \"{}\"", text(tab, "title")) })).collect();
-            if lines.is_empty() { "You have no tabs.".into() } else { lines.join("\n").into() }
+            let lines: Vec<String> = answer["tabs"].as_array().into_iter().flatten().map(|tab| {
+                let marks = format!("{}{}", if tab["active"] == true { " (active)" } else { "" }, if tab["borrowed"] == true { " (the person's, borrowed)" } else { "" });
+                format!("{}{marks} {}{}", text(tab, "id"), text(tab, "url"), if text(tab, "title").is_empty() { String::new() } else { format!(" \"{}\"", text(tab, "title")) })
+            }).collect();
+            let list = if lines.is_empty() { "You have no tabs.".to_owned() } else { lines.join("\n") };
+            match answer["note"].as_str() {
+                Some(note) => format!("{note}\n{list}").into(),
+                None => list.into(),
+            }
         }
         "eval" => cut(serde_json::to_string_pretty(&answer).unwrap_or_default(), EVAL_MAX).into(),
         "console" => console_text(&answer, input).into(),
@@ -944,12 +1004,17 @@ fn diff_answer(answer: Value, input: &Value) -> Value {
     }
 }
 
-async fn forward(tool: &str, project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
+/// What the caller's page answers `tool`, before it is put in words.
+async fn page_answer(tool: &str, project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
     let (mut op, ms) = op_for(tool, input)?;
     op["caller"] = caller.json();
     let page = route(project, caller).await.ok_or(caller.nothing())?;
     // A wait that outlasts the ask's own limit is the page's to end, so a hung page still answers.
-    let answer = within(ms + 1000, ask(&page.id, op, ms)).await.ok_or("The page took too long to answer.")??;
+    within(ms + 1000, ask(&page.id, op, ms)).await.ok_or("The page took too long to answer.")?
+}
+
+async fn forward(tool: &str, project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
+    let answer = page_answer(tool, project, caller, input).await?;
     Ok(if tool == "screenshot_diff" { diff_answer(answer, input) } else { present(tool, input, answer) })
 }
 
@@ -1545,7 +1610,7 @@ mod tests {
     #[test]
     fn tabs_answers_one_line_a_tab_and_status_for_a_caller_with_no_group_is_the_no_tab_answer() {
         fresh();
-        fake_grouped("a", false, &["ses-a"], |_| Ok(json!([{ "id": "t2", "url": "https://x.com/", "title": "X", "active": true }, { "id": "t3", "url": "", "title": "", "active": false }])));
+        fake_grouped("a", false, &["ses-a"], |_| Ok(json!({ "tabs": [{ "id": "t2", "url": "https://x.com/", "title": "X", "active": true }, { "id": "t3", "url": "", "title": "", "active": false }], "note": null })));
         let said = call_as("tabs", json!({ "action": "list" }), agent("ses-a", "A")).unwrap();
         assert_eq!(said, json!("t2 (active) https://x.com/ \"X\"\nt3 "));
         // A page with no group for the caller answers it itself; with no page at all main says the same.
@@ -1557,13 +1622,103 @@ mod tests {
         assert_eq!(call_as("status", json!({}), agent("ses-z", "Z")), Err(NO_TAB.into()));
     }
 
+    /// A page whose person has the tabs t1 (open.com) and t5 (github.com, which they keep agents from), and which lends what
+    /// main asks it to.
+    fn lending_page() -> Rc<RefCell<Vec<Value>>> {
+        fresh();
+        testing::answer(|method, _| match method {
+            "webSites" => Ok(json!([{ "site": "github.com", "allowed": false }])),
+            _ => Ok(Value::Null),
+        });
+        fake_grouped("a", false, &["ses-a"], |op| match op["action"].as_str() {
+            Some("yours") => Ok(json!([{ "id": "t1", "url": "https://open.com/x?token=s3cret#at", "title": "Open" }, { "id": "t5", "url": "https://github.com/me", "title": "Me" }])),
+            Some("grant") => Ok(json!({ "tabs": [{ "id": "t1", "url": "https://open.com/x", "title": "Open", "active": true, "borrowed": true }], "note": "The person lent you their tab t1." })),
+            Some("list") | None => Ok(json!({ "tabs": [{ "id": "t2", "url": "https://a.com/", "title": "", "active": true, "borrowed": false }], "note": null })),
+            _ => Err("not asked".into()),
+        })
+    }
+
+    /// Starts a call that waits on the person, and lets it reach the modal.
+    fn calling(tool: &str, input: Value, context: Value) -> Rc<RefCell<Option<Result<Value, String>>>> {
+        crate::access::start();
+        let out = Rc::new(RefCell::new(None));
+        let (slot, tool) = (out.clone(), tool.to_owned());
+        wings_plugin::task::spawn(async move { *slot.borrow_mut() = Some(run(tool, input, context).await) });
+        testing::settle();
+        out
+    }
+
+    fn press(allow: bool) {
+        let id = crate::access::waiting()[0]["id"].clone();
+        wings_plugin::task::spawn(async move { drop(messages::ask(crate::protocol::ACCESS_ASK, json!({ "id": id, "allow": allow })).await) });
+        testing::settle();
+    }
+
+    fn grants(seen: &Rc<RefCell<Vec<Value>>>) -> Vec<Value> {
+        seen.borrow().iter().filter(|op| op["action"] == "grant").cloned().collect()
+    }
+
+    #[test]
+    fn borrowing_asks_the_person_in_the_modal_and_only_on_allow_has_the_page_move_the_tab() {
+        let seen = lending_page();
+        let out = calling("tabs", json!({ "action": "borrow", "tab": "t1", "reason": "To check the order" }), agent("ses-a", "Fix login bug"));
+        let asked = crate::access::waiting();
+        assert_eq!((asked[0]["tab"].clone(), asked[0]["site"].clone(), asked[0]["agent"].clone(), asked[0]["reason"].clone()), (json!("Open"), json!("open.com"), json!("Fix login bug"), json!("To check the order")));
+        assert!(out.borrow().is_none() && grants(&seen).is_empty(), "nothing moves while the person decides");
+        press(true);
+        let said = out.borrow().clone().unwrap().unwrap();
+        assert_eq!(said.as_str().unwrap(), "The person lent you their tab t1.\nt1 (active) (the person's, borrowed) https://open.com/x \"Open\"");
+        let sent = grants(&seen);
+        assert_eq!((sent.len(), sent[0]["tab"].clone(), sent[0]["site"].clone(), sent[0]["caller"]["key"].clone()), (1, json!("t1"), json!("open.com"), json!("ses-a")));
+    }
+
+    #[test]
+    fn a_borrow_the_person_denies_leaves_the_tab_with_them_and_tells_the_agent() {
+        let seen = lending_page();
+        let out = calling("tabs", json!({ "action": "borrow", "tab": "t1", "reason": "To check" }), agent("ses-a", "A"));
+        press(false);
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("didn't let you use their tab"));
+        assert!(grants(&seen).is_empty());
+    }
+
+    #[test]
+    fn a_tab_that_isnt_the_persons_or_is_on_a_kept_out_site_is_refused_without_asking() {
+        let seen = lending_page();
+        for (input, context) in [
+            (json!({ "action": "borrow", "tab": "t2", "reason": "x" }), agent("ses-a", "A")),
+            (json!({ "action": "borrow", "tab": "t5", "reason": "x" }), agent("ses-a", "A")),
+            (json!({ "action": "borrow", "tab": "t1", "reason": " " }), agent("ses-a", "A")),
+            (json!({ "action": "borrow", "reason": "x" }), agent("ses-a", "A")),
+            (json!({ "action": "borrow", "tab": "t1", "reason": "x" }), json!({ "project": { "id": "/p" } })),
+            (json!({ "action": "grant", "tab": "t1", "site": "open.com" }), agent("ses-a", "A")),
+            (json!({ "action": "yours" }), agent("ses-a", "A")),
+        ] {
+            let out = calling("tabs", input.clone(), context);
+            assert!(out.borrow().clone().expect("answered at once").is_err(), "{input}");
+        }
+        assert!(crate::access::waiting().as_array().unwrap().is_empty(), "the person is asked about none of them");
+        assert!(grants(&seen).is_empty() && seen.borrow().iter().all(|op| op["action"] != "yours" || op["caller"]["key"] == "ses-a"));
+    }
+
+    #[test]
+    fn list_shows_the_persons_tabs_apart_and_leaves_out_a_kept_out_site() {
+        lending_page();
+        let said = call_as("tabs", json!({}), agent("ses-a", "A")).unwrap();
+        let said = said.as_str().unwrap();
+        assert!(said.starts_with("t2 (active) https://a.com/"), "{said}");
+        assert!(said.contains("The person's own tabs") && said.contains("action borrow") && said.contains("t1 https://open.com/x \"Open\"") && !said.contains("s3cret"), "{said}");
+        assert!(!said.contains("github.com") && !said.contains("t5"), "{said}");
+        // The CLI is the person's: no tabs of "theirs" to list.
+        assert!(!call("tabs", json!({})).unwrap().as_str().unwrap().contains("The person's own tabs"));
+    }
+
     #[test]
     fn the_manifest_offers_new_tab_on_open_and_a_tabs_tool_and_says_so_in_the_instructions() {
         let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
         let tools = manifest["contributes"]["mcpTools"].as_array().unwrap();
         let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert_eq!(find("open")["inputSchema"]["properties"]["new_tab"]["type"], "boolean");
-        assert_eq!(find("tabs")["inputSchema"]["properties"]["action"]["enum"], json!(["list", "select", "close"]));
+        assert_eq!(find("tabs")["inputSchema"]["properties"]["action"]["enum"], json!(["list", "select", "close", "borrow", "return"]));
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.contains("own tab group") && instructions.contains("new_tab") && instructions.contains("browser__tabs"), "{instructions}");
     }

@@ -209,7 +209,8 @@ thread_local! {
     static WATCHING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Closes the agents' tabs nobody has used for as long as `settings::idle_minutes` says, never the tab shown. Gives how many went.
+/// Closes the agents' tabs nobody has used for as long as `settings::idle_minutes` says, never the tab shown. A tab the person
+/// lent goes back to them instead. Gives how many went.
 pub(crate) fn close_idle() -> usize {
     close_idle_after(settings::idle_minutes())
 }
@@ -220,7 +221,11 @@ fn close_idle_after(minutes: u32) -> usize {
     let limit = if minutes == 0 { f64::INFINITY } else { f64::from(minutes) * 60_000.0 };
     let idle = with(|page| page.tabs.idle(host::now(), limit));
     for id in &idle {
-        close_tab(id);
+        if with(|page| page.tabs.get(id).is_some_and(|tab| tab.borrowed)) {
+            give_back(id);
+        } else {
+            close_tab(id);
+        }
     }
     idle.len()
 }
@@ -262,6 +267,21 @@ pub(crate) fn close_tab(id: &str) {
     tabs_changed();
 }
 
+/// Gives a tab the person lent an agent back to them, as it is.
+pub(crate) fn give_back(id: &str) {
+    with(|page| page.tabs.give_back(id));
+    tabs_changed();
+}
+
+/// The person gives their own tab to the agent group `key`, which is their yes: it is lent without the agent asking.
+fn give_to(id: &str, key: &str) {
+    with(|page| {
+        let name = page.tabs.group(key).map(|group| group.name.clone()).unwrap_or_default();
+        page.tabs.lend(id, key, &name);
+        page.tabs.touch(id, host::now());
+    });
+    tabs_changed();
+}
 
 fn select_tab(id: &str) {
     with(|page| {
@@ -319,8 +339,28 @@ fn clear_site(tab: String, url: String) {
     });
 }
 
-fn site_menu(tab: &Tab) -> Option<Node> {
+/// Lending the shown tab: "Give to" each agent group of the page for a tab of the person's own, which is their yes, and "Take
+/// back" for one an agent has. An agent's own tab has neither, and neither has one on a site kept from agents.
+fn lending_items(page: &Page, tab: &Tab) -> Vec<Node> {
+    let id = tab.id.clone();
+    if tab.borrowed {
+        let name = page.tabs.group_name(tab).unwrap_or("the agent");
+        return vec![Node::new("Button").key("take-back").on("onClick", move |_| give_back(&id)).text(format!("Take back from {name}"))];
+    }
+    if tab.group.is_some() || tab.blank || tab.state.imported {
+        return Vec::new();
+    }
+    let give = |group: &crate::tabs::Group| {
+        let (id, key) = (id.clone(), group.key.clone());
+        let name = if group.name.is_empty() { "Agent" } else { group.name.as_str() };
+        Node::new("Button").key(format!("give-{}", group.key)).on("onClick", move |_| give_to(&id, &key)).text(format!("Give to {name}"))
+    };
+    page.tabs.groups.iter().map(give).collect()
+}
+
+fn site_menu(page: &Page, tab: &Tab) -> Option<Node> {
     let (asked, id) = (tab.state.url.clone(), tab.id.clone());
+    let lending = lending_items(page, tab);
     let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More").prop("title", "More").child(wings_plugin::ui::icon(24, 2.0, &icons::ELLIPSIS).prop("size", 16));
     // WebKit is the fallback engine: its pages are inspected from Safari, which the app doesn't open for the person.
     let inspect = (!tab.blank && tab.state.engine != "webkit").then(|| Node::new("Button").key("inspect").on("onClick", |_| inspect()).text("Inspect"));
@@ -331,7 +371,7 @@ fn site_menu(tab: &Tab) -> Option<Node> {
             }
         })).text(format!("Clear data for {name}"))
     });
-    let items: Vec<Node> = inspect.into_iter().chain(clear).collect();
+    let items: Vec<Node> = inspect.into_iter().chain(clear).chain(lending).collect();
     (!items.is_empty()).then(|| menu(trigger, items, true))
 }
 
@@ -1020,7 +1060,7 @@ fn view() -> Vec<Node> {
                 }
             }))
             .maybe((state.zoom != 100 && state.zoom != 0 && !tab.blank).then(|| Node::new("Button").key("zoom").prop("variant", "ghost").prop("size", "sm").prop("label", format!("{}%", state.zoom)).prop("title", "Reset zoom").on("onClick", |_| zoom("reset")).text(format!("{}%", state.zoom))))
-            .maybe(site_menu(tab))
+            .maybe(site_menu(&page, tab))
             .child(icon_button("Browser settings", &icons::SETTINGS, || drop(host::open_settings())));
         let problem = if tab.staged.is_none() { page.problem.as_deref() } else { None };
         // Drawn in its chat's pane, the page has the board's address row in place of the strip and the toolbar.
@@ -2093,5 +2133,67 @@ mod tests {
         let mut found = Vec::new();
         all(tree, kind, &mut found);
         found.len()
+    }
+
+    /// The "Give to" and "Take back" items of the Browser's More menu, as drawn, by their words.
+    fn lending_words() -> Vec<String> {
+        let (tree, _) = wings_plugin::ui::export(view());
+        let mut items = Vec::new();
+        all(&tree, "Button", &mut items);
+        let words = items.into_iter().filter_map(|item| item["children"][0]["text"].as_str());
+        words.filter(|words| words.starts_with("Give to") || words.starts_with("Take back")).map(str::to_owned).collect()
+    }
+
+    fn press_item(words: &str) {
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let mut items = Vec::new();
+        all(&tree, "Button", &mut items);
+        let item = items.into_iter().find(|item| item["children"].to_string().contains(words)).unwrap_or_else(|| panic!("no {words}"));
+        assert!(handlers.call(item["props"]["onClick"].as_str().unwrap(), &Value::Null));
+    }
+
+    #[test]
+    fn the_person_gives_their_tab_to_an_agent_group_from_the_more_menu_and_takes_it_back() {
+        busy();
+        with(|page| page.tabs.activate("t1"));
+        assert_eq!(lending_words(), ["Give to Fix login bug", "Give to Write docs"], "one item for each agent group of the page");
+        press_item("Give to Write docs");
+        let (group, borrowed, target) = with(|page| (page.tabs.get("t1").unwrap().group.clone(), page.tabs.get("t1").unwrap().borrowed, page.tabs.target("ses-b")));
+        assert_eq!((group.as_deref(), borrowed, target.as_deref()), (Some("ses-b"), true, Some("t1")));
+        assert_eq!(lending_words(), ["Take back from Write docs"]);
+        press_item("Take back from Write docs");
+        assert_eq!(with(|page| (page.tabs.get("t1").unwrap().group.clone(), page.tabs.get("t1").unwrap().borrowed)), (None, false));
+        // An agent's own tab, a blank one and a page with no agent group offer nothing.
+        with(|page| page.tabs.activate("t2"));
+        assert!(lending_words().is_empty());
+        only(Some("https://a.com/"));
+        assert!(lending_words().is_empty());
+    }
+
+    #[test]
+    fn a_tab_on_a_site_kept_from_agents_is_not_offered_to_one() {
+        busy();
+        with(|page| {
+            page.tabs.activate("t1");
+            page.tabs.active_mut().state.imported = true;
+        });
+        assert!(lending_words().is_empty());
+    }
+
+    #[test]
+    fn the_idle_check_gives_a_borrowed_tab_back_where_it_closes_an_agents_own() {
+        const HALF_HOUR: f64 = 30.0 * 60_000.0;
+        busy();
+        with(|page| {
+            page.tabs.lend("t1", "ses-a", "Fix login bug");
+            page.tabs.activate("t4");
+        });
+        wings_plugin::host::testing::set_now(1000.0);
+        assert_eq!(close_idle_after(30), 0);
+        wings_plugin::host::testing::set_now(1000.0 + HALF_HOUR + 1.0);
+        assert_eq!(close_idle_after(30), 3, "t1 (borrowed), t2 and t3");
+        let left: Vec<(String, Option<String>)> = with(|page| page.tabs.list.iter().map(|tab| (tab.id.clone(), tab.group.clone())).collect());
+        assert_eq!(left, [("t1".to_owned(), None), ("t4".to_owned(), None)], "the person's tab is back, the agents' own are closed");
+        assert_eq!(with(|page| page.tabs.get("t1").unwrap().url().to_owned()), "https://a.com/", "with its page");
     }
 }

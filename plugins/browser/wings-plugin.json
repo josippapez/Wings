@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.13.4",
+  "version": "0.14.0",
   "minWingsVersion": "0.2.197",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -30,7 +30,7 @@
       },
       {
         "id": "access",
-        "title": "Let agents use a site?",
+        "title": "Let agents use a site or a tab?",
         "page": "dist/native/access.wasm",
         "opens": [
           "modal"
@@ -46,7 +46,7 @@
     "mcpTools": [
       {
         "name": "open",
-        "description": "Opens a web page in the Wings Browser, which is a real browser with the user's own sign-ins, and shows it to them. Pass a web address or words to search for, or the full path or file: address of a local file (a design board, a test or coverage report, a built site) in this project's folder or a temporary folder: Wings serves it to your tab, with the files it loads and fetches from beside it, but never hidden files or folders (.env, .git, .ssh) or key files. Each agent works in its own tab group in the project's Browser page: open loads the address in your current tab (making the group and a tab the first time), or in a new tab of your group with new_tab. Your tabs are never the user's and never another agent's. With pop_out, width, height or preset your tab gets a window of its own of that size (to check a layout at phone or tablet width). Then use browser__snapshot to read the page.",
+        "description": "Opens a web page in the Wings Browser, which is a real browser with the user's own sign-ins, and shows it to them. Pass a web address or words to search for, or the full path or file: address of a local file (a design board, a test or coverage report, a built site) in this project's folder or a temporary folder: Wings serves it to your tab, with the files it loads and fetches from beside it, but never hidden files or folders (.env, .git, .ssh) or key files. Each agent works in its own tab group in the project's Browser page: open loads the address in your current tab (making the group and a tab the first time), or in a new tab of your group with new_tab. Your tabs are your own: the user's only when they lend you one (browser__tabs borrow), never another agent's. With pop_out, width, height or preset your tab gets a window of its own of that size (to check a layout at phone or tablet width). Then use browser__snapshot to read the page.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -93,7 +93,7 @@
       },
       {
         "name": "tabs",
-        "description": "Lists, selects or closes the tabs of your own group in the project's Browser page (never the user's or another agent's). list gives each tab's id, address and title and marks the active one, which every other browser tool acts on; select makes a tab the active one; close closes it, and the window it was in when that was the last tab there.",
+        "description": "Lists, selects, returns or closes the tabs of your own group in the project's Browser page, and borrows one of the user's tabs with their say-so. list gives each tab's id, address and title, marks the active one (which every other browser tool acts on) and one you borrowed, and lists the user's own tabs below, which are theirs: you never act on one unless borrow is allowed. select makes a tab the active one; close closes it and the window it was in when that was the last tab there; borrow with the user's tab id and a reason asks them in a modal and waits for Allow, then the tab joins your group as your active tab; return gives a borrowed tab back as it is. close on a borrowed tab returns it, never closes it, and the user can take it back at any time.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -102,14 +102,21 @@
               "enum": [
                 "list",
                 "select",
-                "close"
+                "close",
+                "borrow",
+                "return"
               ],
               "description": "What to do. Defaults to list."
             },
             "tab": {
               "type": "string",
-              "description": "The tab's id from list, for select and close.",
+              "description": "The tab's id from list: yours for select, close and return, one of the user's for borrow.",
               "maxLength": 40
+            },
+            "reason": {
+              "type": "string",
+              "description": "For borrow: why you need the user's tab, which they read before they allow it.",
+              "maxLength": 300
             }
           }
         }
@@ -1460,6 +1467,6 @@
         }
       }
     ],
-    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group, never the user's tabs. browser__open a url (new_tab; browser__tabs), snapshot for refs, then click, fill, type, press, wait_for; screenshot to see. Also network (requests, bodies), console, performance, styles, emulate, upload, screenshot_diff, recording, webmcp, downloads; demonstrate to have the user show a flow; handoff for sign-in; request_access if blocked. Paths: /tmp or $TMPDIR."
+    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group; the user's tabs are theirs unless they allow borrow (browser__tabs list, borrow with a reason, return when done). browser__open a url (new_tab), snapshot for refs, then click, fill, type, press, wait_for; screenshot to see. Also network, console, styles, emulate, upload, recording, downloads; demonstrate to have the user show a flow; handoff for sign-in; request_access if blocked. Paths: /tmp or $TMPDIR."
   }
 }

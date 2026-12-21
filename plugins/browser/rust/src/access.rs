@@ -1,6 +1,7 @@
-//! An agent asks to use its tab's site, which has imported sign-ins: the modal (`access_page.rs`) shows the site and why,
-//! and the tool call waits for the person's answer. Main keeps what waits; the modal lets agents use the site
-//! (`webSites`), as Wings takes that only from the page the person pressed Allow in.
+//! An agent asks to use its tab's site, which has imported sign-ins, or to borrow one of the person's own tabs: the modal
+//! (`access_page.rs`) shows the site (and the tab) and why, and the tool call waits for the person's answer. Main keeps what
+//! waits; the modal lets agents use the site (`webSites`), as Wings takes that only from the page the person pressed Allow in.
+//! Allowing a tab only answers its ask: the page moves the tab.
 
 use crate::protocol::{ACCESS, ACCESS_ASK};
 use serde_json::{Value, json};
@@ -16,6 +17,8 @@ struct Ask {
     reason: String,
     /// The name of the agent that asks.
     agent: String,
+    /// The title of the person's tab the agent asks to borrow: none for an ask to use a site.
+    tab: Option<String>,
 }
 
 thread_local! {
@@ -23,8 +26,8 @@ thread_local! {
 }
 
 /// What waits for the person, oldest first.
-fn waiting() -> Value {
-    ASKS.with(|asks| asks.waiting(|id, ask| json!({ "id": id, "site": ask.site, "reason": ask.reason, "agent": ask.agent }))).into()
+pub(crate) fn waiting() -> Value {
+    ASKS.with(|asks| asks.waiting(|id, ask| json!({ "id": id, "site": ask.site, "reason": ask.reason, "agent": ask.agent, "tab": ask.tab }))).into()
 }
 
 pub fn start() {
@@ -32,27 +35,31 @@ pub fn start() {
     messages::answer(ACCESS_ASK, |answer| async move { answered(&answer) });
 }
 
-/// The person's answer to an ask. Allowing a site answers every ask that waits for it.
+/// The person's answer to an ask. Allowing a site answers every ask for it that waits; an ask for a tab is answered alone.
 fn answered(answer: &Value) -> Result<Value, String> {
     const GONE: &str = "That request is gone: the agent stopped waiting.";
     let (id, allow) = (answer["id"].as_str().unwrap_or_default(), answer["allow"] == true);
-    let site = ASKS.with(|asks| asks.waiting(|known, ask| (known == id).then(|| ask.site.clone()))).into_iter().flatten().next().ok_or(GONE)?;
-    let same = ASKS.with(|asks| asks.waiting(|known, ask| (known == id || allow && ask.site == site).then(|| known.to_owned())));
+    let (site, tab) = ASKS.with(|asks| asks.waiting(|known, ask| (known == id).then(|| (ask.site.clone(), ask.tab.is_some())))).into_iter().flatten().next().ok_or(GONE)?;
+    let same = ASKS.with(|asks| asks.waiting(|known, ask| (known == id || allow && !tab && ask.tab.is_none() && ask.site == site).then(|| known.to_owned())));
     for id in same.into_iter().flatten() {
         ASKS.with(|asks| asks.answer(&id, allow, GONE))?;
     }
     Ok(Value::Null)
 }
 
+/// Whether the person keeps agents from `site` (or a site above it): it has imported sign-ins and they haven't let agents use it.
+pub async fn kept_out(site: &str) -> Result<bool, String> {
+    Ok(host::web_sites().await?.as_array().into_iter().flatten().any(|known| {
+        known["allowed"] != true && known["site"].as_str().is_some_and(|known| site == known || site.ends_with(&format!(".{known}")))
+    }))
+}
+
 /// Asks the person to let agents use `site`, for `agent`, unless they may already. Fails with what to tell the agent.
 pub async fn request(site: &str, reason: &str, agent: &str) -> Result<(), String> {
-    let kept_out = host::web_sites().await?.as_array().into_iter().flatten().any(|known| {
-        known["allowed"] != true && known["site"].as_str().is_some_and(|known| site == known || site.ends_with(&format!(".{known}")))
-    });
-    if !kept_out {
+    if !kept_out(site).await? {
         return Ok(());
     }
-    let ask = Ask { site: site.to_owned(), reason: reason.to_owned(), agent: agent.to_owned() };
+    let ask = Ask { site: site.to_owned(), reason: reason.to_owned(), agent: agent.to_owned(), tab: None };
     let title = format!("Let agents use {site}?");
     let answer = ASKS.with(|asks| asks.ask(move |_| ask, move || drop(host::notify(&title, "Allow or deny it in Wings."))));
     match answer.await {
@@ -60,6 +67,18 @@ pub async fn request(site: &str, reason: &str, agent: &str) -> Result<(), String
         Answer::Deny => Err(format!("The person doesn't let agents use {site}. Carry on without it, and don't ask again unless they say so.")),
         Answer::Timeout => Err(format!("The person didn't answer about {site} in time. Ask them in your reply, or carry on without it.")),
         Answer::Unshown => Err(format!("Wings couldn't ask the person about {site}. Ask them in your reply: Browser settings has a switch for each site.")),
+    }
+}
+
+/// Asks the person to let `agent` use their own tab `tab` at `site`, for `reason`. Fails with what to tell the agent.
+pub async fn borrow(tab: &str, site: &str, reason: &str, agent: &str) -> Result<(), String> {
+    let ask = Ask { site: site.to_owned(), reason: reason.to_owned(), agent: agent.to_owned(), tab: Some(tab.to_owned()) };
+    let answer = ASKS.with(|asks| asks.ask(move |_| ask, || drop(host::notify("An agent asks to use your tab", "Allow or deny it in Wings."))));
+    match answer.await {
+        Answer::Allow => Ok(()),
+        Answer::Deny => Err(format!("The person didn't let you use their tab \"{tab}\". Carry on in your own tab, and don't ask again unless they say so.")),
+        Answer::Timeout => Err(format!("The person didn't answer about their tab \"{tab}\" in time. Ask them in your reply, or carry on in your own tab.")),
+        Answer::Unshown => Err("Wings couldn't ask the person about their tab. Ask them in your reply: they can give you a tab from its More menu.".into()),
     }
 }
 
@@ -100,7 +119,7 @@ mod tests {
     fn an_ask_waits_in_the_modal_until_the_person_answers() {
         host(true);
         let out = ask("gist.github.com");
-        assert_eq!(waiting(), json!([{ "id": waiting()[0]["id"], "site": "gist.github.com", "reason": "To read the README", "agent": "Fix login bug" }]));
+        assert_eq!(waiting(), json!([{ "id": waiting()[0]["id"], "site": "gist.github.com", "reason": "To read the README", "agent": "Fix login bug", "tab": null }]));
         assert!(out.borrow().is_none());
         press(0, true).unwrap();
         assert_eq!((out.borrow().clone(), waiting()), (Some(Ok(())), json!([])));
@@ -136,5 +155,35 @@ mod tests {
         assert!(out.borrow().clone().unwrap().unwrap_err().contains("didn't answer"));
         host(false);
         assert!(ask("github.com").borrow().clone().unwrap().unwrap_err().contains("couldn't ask"));
+    }
+
+    /// A tab asked for is answered alone, whatever else waits on the same site, and Allow opens no site to agents.
+    #[test]
+    fn an_ask_for_a_tab_is_answered_alone_and_says_what_each_answer_means() {
+        host(true);
+        let ask_tab = || {
+            let out = Rc::new(RefCell::new(None));
+            let slot = out.clone();
+            spawn(async move { *slot.borrow_mut() = Some(borrow("Notes", "github.com", "To read it", "Fix login bug").await) });
+            testing::settle();
+            out
+        };
+        let (site, tab, other_tab) = (ask("github.com"), ask_tab(), ask_tab());
+        assert_eq!(waiting()[1]["tab"], "Notes");
+        press(1, true).unwrap();
+        assert_eq!((tab.borrow().clone(), other_tab.borrow().is_none(), site.borrow().is_none()), (Some(Ok(())), true, true), "only that ask");
+        press(1, false).unwrap();
+        assert!(other_tab.borrow().clone().unwrap().unwrap_err().contains("didn't let you use their tab \"Notes\""));
+        // Allowing the site afterwards answers the site's ask, and a tab ask made later is not part of it.
+        let later = ask_tab();
+        press(0, true).unwrap();
+        assert!(site.borrow().is_some() && later.borrow().is_none());
+        press(0, false).unwrap();
+        let out = ask_tab();
+        testing::fire_timers();
+        testing::settle();
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("didn't answer about their tab"));
+        host(false);
+        assert!(ask_tab().borrow().clone().unwrap().unwrap_err().contains("couldn't ask the person about their tab"));
     }
 }

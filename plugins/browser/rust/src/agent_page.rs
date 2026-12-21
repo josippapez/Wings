@@ -4,7 +4,9 @@
 //!
 //! Each agent has a group of tabs in the page, found by the key main sends with every op (`caller`). An op acts on that
 //! group's tab, never on the person's tabs or another agent's, and whatever tab is shown. A call with no key (the CLI) works in
-//! the person's own tab.
+//! the person's own tab. The one way a person's tab gets into a group is the person's yes: they let the agent borrow it (main asks
+//! them, `access.rs`, and then asks this page to `grant` it) or gave it from the tab's menu (`browser_page.rs`). A borrowed tab
+//! is the person's: an agent can't close, pop out or fake responses on it, and returns it (`tabs`).
 
 use crate::{
     profile::Profile,
@@ -12,7 +14,7 @@ use crate::{
     agent_input,
     agent_js::{self, SNAPSHOT_MAX},
     agent_webmcp,
-    address::resolve,
+    address::{host_of, resolve},
     browser_page::{self, tabs_changed, with},
     settings,
     protocol::{ANNOUNCE, WAIT_POLL_MS, WHO, cmd_name},
@@ -771,7 +773,8 @@ fn size_of(op: &Value) -> Option<(f64, f64)> {
 fn reopen_args(tab: &str, extra: Value) -> Value {
     let (url, group) = with(|page| {
         let tab = page.tabs.get(tab);
-        let group = tab.and_then(|tab| {
+        // A borrowed tab is the person's own, so what opens from it is too.
+        let group = tab.filter(|tab| !tab.borrowed).and_then(|tab| {
             let mut group = json!({ "key": tab.group.as_deref()?, "name": page.tabs.group_name(tab)? });
             if let Some(profile) = &tab.profile {
                 group["profile"] = json!({ "partition": profile.partition, "account": profile.account });
@@ -898,24 +901,67 @@ fn went_on(key: &str) {
     drop(agent(|agent| agent.handoff.take_if(|handoff| handoff.key == key)));
 }
 
-/// The caller's tabs, for `browser__tabs`.
+/// The caller's tabs, for `browser__tabs`: the borrowed ones say so.
 fn tab_list(key: &str) -> Value {
-    let (now, mine) = with(|page| (page.tabs.target(key), page.tabs.of(key).into_iter().map(|tab| (tab.id.clone(), agent_url(&tab.state), tab.state.title.clone(), page.tabs.group(key).map(|group| group.name.clone()))).collect::<Vec<_>>()));
-    Value::Array(mine.into_iter().map(|(id, url, title, group)| json!({ "id": id, "url": url, "title": title, "active": now.as_deref() == Some(id.as_str()), "group": group })).collect())
+    let (now, mine) = with(|page| {
+        let mine = page.tabs.of(key).into_iter().map(|tab| (tab.id.clone(), agent_url(&tab.state), tab.state.title.clone(), tab.borrowed, page.tabs.group(key).map(|group| group.name.clone())));
+        (page.tabs.target(key), mine.collect::<Vec<_>>())
+    });
+    Value::Array(mine.into_iter().map(|(id, url, title, borrowed, group)| json!({ "id": id, "url": url, "title": title, "active": now.as_deref() == Some(id.as_str()), "borrowed": borrowed, "group": group })).collect())
 }
 
-/// Lists, selects or closes the caller's own tabs, never anyone else's.
-fn tabs(op: &Value, key: &str) -> Result<Value, String> {
-    if !key.is_empty() && with(|page| page.tabs.group(key).is_none()) {
+/// The person's own tabs an agent may ask to borrow: those showing a web page that isn't on a site signed in with imported
+/// cookies. Main leaves out the sites the person keeps agents from.
+fn yours() -> Value {
+    with(|page| {
+        let tabs = page.tabs.of("").into_iter().filter(|tab| !tab.blank && !tab.state.imported && (tab.url().starts_with("https://") || tab.url().starts_with("http://")));
+        tabs.map(|tab| json!({ "id": tab.id, "url": tab.url(), "title": tab.state.title })).collect::<Vec<_>>().into()
+    })
+}
+
+/// What `browser__tabs` answers: the caller's tabs, and a sentence about what just happened when something did.
+fn tabs_answer(key: &str, note: Option<String>) -> Result<Value, String> {
+    Ok(json!({ "tabs": tab_list(key), "note": note }))
+}
+
+/// Moves the person's tab `id` into the caller's group, once the person said yes for the site it showed then: it may have gone
+/// elsewhere while they decided.
+fn grant(key: &str, name: &str, id: &str, site: &str) -> Result<Value, String> {
+    let still = with(|page| {
+        page.tabs.get(id).filter(|tab| tab.group.is_none() && !tab.blank && !tab.state.imported).and_then(|tab| host_of(tab.url()))
+    });
+    if still.as_deref() != Some(site) {
+        return Err(format!("Tab {id} isn't the person's tab on {site} any more, so it wasn't lent. Ask again from browser__tabs list."));
+    }
+    with(|page| {
+        page.tabs.lend(id, key, name);
+        page.tabs.touch(id, host::now());
+    });
+    tabs_changed();
+    tabs_answer(key, Some(format!("The person lent you their tab {id}. It is your active tab now: return it with browser__tabs return when you are done.")))
+}
+
+/// Lists, selects, returns or closes the caller's own tabs, never anyone else's: a borrowed tab is the person's, so closing it
+/// returns it. `yours` and `grant` are main's alone: `grant` is what it asks once the person said yes.
+async fn tabs(op: &Value, key: &str, name: &str) -> Result<Value, String> {
+    let action = op["action"].as_str().unwrap_or("list");
+    // A caller with no tab group yet may still look at the person's tabs and be lent one.
+    if !key.is_empty() && with(|page| page.tabs.group(key).is_none()) && !matches!(action, "list" | "yours" | "grant") {
         return Err(NO_TAB.into());
     }
     let own = |id: &str| with(|page| page.tabs.get(id).is_some_and(|tab| tab.group.as_deref().unwrap_or_default() == key));
-    match op["action"].as_str().unwrap_or("list") {
+    match action {
         "list" => {}
-        action @ ("select" | "close") => {
+        "yours" if !key.is_empty() => return Ok(yours()),
+        "grant" if !key.is_empty() => return grant(key, name, text(op, "tab")?, text(op, "site")?),
+        action @ ("select" | "close" | "return") => {
             let id = text(op, "tab").map_err(|_| format!("{action} takes the tab's id: browser__tabs list shows them."))?;
             if !own(id) {
                 return Err(format!("You have no tab {id}: browser__tabs list shows yours."));
+            }
+            let borrowed = with(|page| page.tabs.get(id).is_some_and(|tab| tab.borrowed));
+            if action == "return" && !borrowed {
+                return Err(format!("Tab {id} is yours, not one you borrowed: close it to close it."));
             }
             if action == "select" {
                 with(|page| {
@@ -923,6 +969,13 @@ fn tabs(op: &Value, key: &str) -> Result<Value, String> {
                     page.tabs.touch(id, host::now());
                 });
                 tabs_changed();
+            } else if borrowed {
+                // The person's tab is theirs: whatever an agent put on it comes off, and it goes back as it is.
+                drop(as_sent(id).await);
+                with(|page| page.tabs.give_back(id));
+                tabs_changed();
+                let said = if action == "close" { format!("Tab {id} is the person's, so it was returned to them and not closed.") } else { format!("Returned tab {id} to the person.") };
+                return tabs_answer(key, Some(said));
             } else {
                 let last = with(|page| page.tabs.list.len() == 1);
                 browser_page::close_tab(id);
@@ -932,9 +985,9 @@ fn tabs(op: &Value, key: &str) -> Result<Value, String> {
                 }
             }
         }
-        other => return Err(format!("tabs takes an action of list, select or close, not {other}.")),
+        other => return Err(format!("tabs takes an action of list, select, close, borrow or return, not {other}.")),
     }
-    Ok(tab_list(key))
+    tabs_answer(key, None)
 }
 
 /// `op` with each selector it has as the ref of the one element it matches (`refOf`), so an element the snapshot gave no
@@ -969,12 +1022,13 @@ pub async fn run(op: Value) -> Result<Value, String> {
     match name_of {
         "status" if op.get("caller").is_none() => return Ok(status()),
         "navigate" => return navigate(&op, &key, &name).await,
-        "tabs" => return tabs(&op, &key),
+        "tabs" => return tabs(&op, &key, &name).await,
         "downloads" => return Ok(downloads(&key)),
         _ => {}
     }
     let tab = target(&key)?;
     with(|page| page.tabs.touch(&tab, host::now()));
+    let borrowed = with(|page| page.tabs.get(&tab).is_some_and(|tab| tab.borrowed));
     let waiting = with(|page| page.tabs.get(&tab).and_then(|tab| waiting_on(&tab.state)));
     if let (Some((what, _)), false) = (&waiting, WHILE_WAITING.contains(&name_of)) {
         return Err(match *what {
@@ -1008,18 +1062,18 @@ pub async fn run(op: Value) -> Result<Value, String> {
             json!({ "action": "pdf", "path": op["path"], "landscape": op["landscape"], "background": op["background"], "scale": op["scale"], "pageRanges": op["pageRanges"], "token": token })
         })
         .await,
-        "mock_network" if key.is_empty() => Err("mock_network is for an agent's own tab, not the person's.".into()),
+        "mock_network" if key.is_empty() || borrowed => Err("mock_network is for an agent's own tab, not the person's.".into()),
         "mock_network" => put_on(&tab, "mock", "mocks", &op["mocks"], |tab| &mut tab.mocked).await,
-        "logpoints" if key.is_empty() => Err("logpoints is for an agent's own tab, not the person's.".into()),
+        "logpoints" if key.is_empty() || borrowed => Err("logpoints is for an agent's own tab, not the person's.".into()),
         "logpoints" => put_on(&tab, "logpoints", "points", &op["points"], |tab| &mut tab.logged).await,
-        "memory" if key.is_empty() => Err("memory is for an agent's own tab, not the person's.".into()),
+        "memory" if key.is_empty() || borrowed => Err("memory is for an agent's own tab, not the person's.".into()),
         "memory" => {
             command_in(MEMORY_MS, &tab, |token| {
                 json!({ "action": "memory", "do": op["action"], "path": op["path"], "before": op["before"], "after": op["after"], "name": op["name"], "limit": op["limit"], "token": token })
             })
             .await
         }
-        "emulate" if key.is_empty() => Err("emulate is for an agent's own tab, not the person's.".into()),
+        "emulate" if key.is_empty() || borrowed => Err("emulate is for an agent's own tab, not the person's.".into()),
         "emulate" => {
             let now = command(&tab, |token| json!({ "action": "emulate", "set": op["set"], "token": token })).await;
             if let Ok(now) = &now {
@@ -1044,6 +1098,7 @@ pub async fn run(op: Value) -> Result<Value, String> {
             within(RESULT_MS, receiver).await.flatten().unwrap_or_else(|| Err("The page took too long to answer.".into()))
         }
         "wait_for" => wait_for(&tab, &op).await,
+        "pop_out" | "pop_in" if borrowed => Err("This tab is the person's, which they lent you: it can't be moved to a window. Return it with browser__tabs when you are done.".into()),
         "pop_out" => pop_out(&tab, size_of(&op)).await,
         "pop_in" => pop_in(&tab).await,
         "resize" => resize(size_of(&op)).await,
@@ -1298,7 +1353,7 @@ mod tests {
             });
             agent(|agent| agent.popped = popped);
             let out = run_op(json!({ "op": "tabs", "action": "close", "tab": agents, "caller": { "key": "a", "name": "Agent" } }));
-            assert_eq!(out.borrow().clone(), Some(Ok(json!([]))), "it has no tab left");
+            assert_eq!(out.borrow().clone(), Some(Ok(json!({ "tabs": [], "note": null }))), "it has no tab left");
             if typing {
                 with(|page| page.tabs.active_mut().typed = Some("wiki".into()));
             }
@@ -1506,12 +1561,16 @@ mod tests {
         record();
         person_at("https://mine.com/");
         let nobody = caller_for("ses-x", "Agent");
-        for op in [json!({ "op": "snapshot" }), json!({ "op": "click", "ref": "e1" }), json!({ "op": "status" }), json!({ "op": "navigate", "action": "reload" }), json!({ "op": "tabs", "action": "list" }), json!({ "op": "eval", "script": "1" }), json!({ "op": "screenshot" })] {
+        for op in [json!({ "op": "snapshot" }), json!({ "op": "click", "ref": "e1" }), json!({ "op": "status" }), json!({ "op": "navigate", "action": "reload" }), json!({ "op": "tabs", "action": "select", "tab": "t1" }), json!({ "op": "eval", "script": "1" }), json!({ "op": "screenshot" })] {
             let mut op = op;
             op["caller"] = nobody.clone();
             assert_eq!(run_op(op.clone()).borrow().clone(), Some(Err(NO_TAB.into())), "{op}");
         }
         assert_eq!(with(|page| page.tabs.list.len()), 1, "none of them made a tab");
+        // Listing is allowed, so such a caller can see what it could ask for.
+        let mut list = json!({ "op": "tabs", "action": "list" });
+        list["caller"] = nobody.clone();
+        assert_eq!(run_op(list).borrow().clone(), Some(Ok(json!({ "tabs": [], "note": null }))));
         assert!(navigate_as("ses-x", "Agent", "https://x.com/", false).is_ok());
         assert_eq!(with(|page| page.tabs.list.len()), 2);
     }
@@ -1593,21 +1652,144 @@ mod tests {
             op.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             run_op(op).borrow().clone().unwrap()
         };
-        let listed = tabs("ses-a", json!({ "action": "list" })).unwrap();
+        let listed = tabs("ses-a", json!({ "action": "list" })).unwrap()["tabs"].clone();
         assert_eq!(listed.as_array().unwrap().iter().map(|tab| (tab["id"].as_str().unwrap(), tab["active"].as_bool().unwrap())).collect::<Vec<_>>(), [("t2", false), ("t3", true)]);
         assert!(tabs("ses-a", json!({ "action": "select", "tab": "t4" })).unwrap_err().contains("no tab t4"), "B's tab is not A's");
         assert!(tabs("ses-a", json!({ "action": "close", "tab": "t1" })).is_err(), "nor the person's");
         assert_eq!(with(|page| page.tabs.list.len()), 4);
         let selected = tabs("ses-a", json!({ "action": "select", "tab": "t2" })).unwrap();
-        assert_eq!(selected[0]["active"], true);
+        assert_eq!(selected["tabs"][0]["active"], true);
         assert_eq!(with(|page| page.tabs.target("ses-a")), Some("t2".into()));
         assert_eq!(with(|page| page.tabs.active.clone()), "t1", "selecting does not move the person");
         tabs("ses-a", json!({ "action": "close", "tab": "t2" })).unwrap();
         assert_eq!(with(|page| page.tabs.target("ses-a")), Some("t3".into()));
         // The person's own list, for a call with no key.
         let mine = tabs("", json!({ "action": "list" })).unwrap();
-        assert_eq!(mine.as_array().unwrap().len(), 1);
+        assert_eq!(mine["tabs"].as_array().unwrap().len(), 1);
         assert!(tabs("ses-a", json!({ "action": "nope" })).is_err());
+    }
+
+    fn tabs_op(key: &str, extra: Value) -> Result<Value, String> {
+        let mut op = json!({ "op": "tabs", "caller": caller_for(key, "A") });
+        op.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        run_op(op).borrow().clone().unwrap()
+    }
+
+    /// The person's t1 at mine.com, and an agent A with its own tab t2.
+    fn person_and_agent() {
+        record();
+        person_at("https://mine.com/x");
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+    }
+
+    #[test]
+    fn a_tab_main_grants_becomes_the_callers_active_tab_and_its_ops_act_on_it() {
+        person_and_agent();
+        let granted = tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        assert_eq!((granted["tabs"][0]["id"].as_str(), granted["tabs"][0]["borrowed"].as_bool(), granted["tabs"][0]["active"].as_bool()), (Some("t1"), Some(true), Some(true)));
+        assert!(granted["note"].as_str().unwrap().contains("lent you their tab t1"));
+        assert_eq!(with(|page| page.tabs.target("ses-a")), Some("t1".into()));
+        let status = run_op(json!({ "op": "status", "caller": caller_for("ses-a", "A") })).borrow().clone().unwrap().unwrap();
+        assert_eq!(status["tab"], "t1", "the next op acts on the borrowed tab");
+        let nav = run_op(json!({ "op": "navigate", "action": "reload", "caller": caller_for("ses-a", "A") }));
+        testing::set_now(host::now() + 2000.0);
+        testing::fire_timers();
+        testing::settle();
+        assert!(nav.borrow().clone().unwrap().is_ok());
+        assert_eq!(with(|page| page.tabs.get("t1").unwrap().commands.last().map(|command| command["action"].clone())), Some(json!("reload")));
+    }
+
+    #[test]
+    fn a_tab_the_person_didnt_lend_is_never_the_callers_and_only_their_own_tabs_are_offered() {
+        person_and_agent();
+        with(|page| {
+            page.tabs.open(None, Some("https://signed-in.test/"));
+            page.tabs.get_mut("t3").unwrap().state.imported = true;
+            page.tabs.open(None, None);
+            page.tabs.open(None, Some("file:///a.html"));
+        });
+        let listed = tabs_op("ses-a", json!({ "action": "yours" })).unwrap();
+        assert_eq!(listed, json!([{ "id": "t1", "url": "https://mine.com/x", "title": "" }]), "not its own, not on a kept-out site, not blank, not a file");
+        // Not another agent's, a kept-out site's or one whose page moved while the person decided.
+        navigate_as("ses-b", "B", "https://b.com/", false).unwrap();
+        let other = with(|page| page.tabs.target("ses-b")).unwrap();
+        for (id, site) in [(other.as_str(), "b.com"), ("t3", "signed-in.test"), ("t1", "other.com"), ("t2", "a.com"), ("t99", "x")] {
+            assert!(tabs_op("ses-a", json!({ "action": "grant", "tab": id, "site": site })).unwrap_err().contains("wasn't lent"), "{id}");
+        }
+        assert_eq!(with(|page| page.tabs.get("t1").unwrap().group.clone()), None);
+        // The CLI has no group to lend to.
+        assert!(tabs_op("", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).is_err());
+        assert!(tabs_op("", json!({ "action": "yours" })).is_err());
+    }
+
+    #[test]
+    fn a_tab_that_was_not_lent_stays_out_of_reach_of_the_callers_ops() {
+        person_and_agent();
+        assert_eq!(with(|page| page.tabs.target("ses-a")), Some("t2".into()));
+        assert!(tabs_op("ses-a", json!({ "action": "select", "tab": "t1" })).unwrap_err().contains("no tab t1"));
+        assert!(tabs_op("ses-a", json!({ "action": "close", "tab": "t1" })).is_err());
+        assert!(tabs_op("ses-a", json!({ "action": "return", "tab": "t1" })).is_err());
+        assert_eq!(with(|page| page.tabs.list.iter().filter(|tab| tab.group.is_none()).count()), 1);
+    }
+
+    #[test]
+    fn close_on_a_borrowed_tab_returns_it_and_return_gives_it_back_with_its_page() {
+        person_and_agent();
+        tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        let closed = tabs_op("ses-a", json!({ "action": "close", "tab": "t1" })).unwrap();
+        assert!(closed["note"].as_str().unwrap().contains("not closed"), "{closed}");
+        let (group, borrowed, url) = with(|page| page.tabs.get("t1").map(|tab| (tab.group.clone(), tab.borrowed, tab.url().to_owned()))).expect("still open");
+        assert_eq!((group, borrowed, url.as_str()), (None, false, "https://mine.com/x"));
+        assert_eq!(closed["tabs"].as_array().unwrap().len(), 1, "the agent has its own tab left");
+        assert!(tabs_op("ses-a", json!({ "action": "return", "tab": "t1" })).unwrap_err().contains("no tab t1"), "it is the person's again");
+        // Returned on purpose, and the agent's own tab can't be "returned".
+        tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        assert!(tabs_op("ses-a", json!({ "action": "return", "tab": "t2" })).unwrap_err().contains("not one you borrowed"));
+        let back = tabs_op("ses-a", json!({ "action": "return", "tab": "t1" })).unwrap();
+        assert!(back["note"].as_str().unwrap().contains("Returned tab t1"));
+        assert_eq!(with(|page| page.tabs.get("t1").map(|tab| tab.group.clone())), Some(None));
+    }
+
+    #[test]
+    fn returning_a_borrowed_tab_takes_off_what_the_agent_put_on_it() {
+        person_and_agent();
+        tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        with(|page| page.tabs.get_mut("t1").unwrap().mocked = 2);
+        let out = run_op(json!({ "op": "tabs", "action": "return", "tab": "t1", "caller": caller_for("ses-a", "A") }));
+        let command = with(|page| page.tabs.get("t1").unwrap().commands.last().cloned()).expect("asked the view to drop the fake responses");
+        assert_eq!((command["action"].clone(), command["mocks"].clone()), (json!("mock"), json!([])));
+        result(&json!({ "token": command["token"], "value": [] }));
+        testing::settle();
+        assert!(out.borrow().clone().unwrap().is_ok());
+        assert_eq!(with(|page| page.tabs.get("t1").unwrap().mocked), 0);
+    }
+
+    #[test]
+    fn a_borrowed_tab_cant_be_popped_out_or_given_fake_responses_by_the_agent() {
+        let calls = person_and_agent_calls();
+        tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        for op in [json!({ "op": "pop_out" }), json!({ "op": "pop_in" }), json!({ "op": "mock_network", "mocks": [] }), json!({ "op": "emulate", "set": {} }), json!({ "op": "logpoints", "points": [] }), json!({ "op": "memory", "action": "take" })] {
+            let mut op = op;
+            op["caller"] = caller_for("ses-a", "A");
+            assert!(run_op(op.clone()).borrow().clone().unwrap().is_err(), "{op}");
+        }
+        assert!(calls.borrow().iter().all(|call| call.0 != "openView"), "no window was opened for the person's tab");
+        assert!(with(|page| page.tabs.get("t1").is_some()));
+    }
+
+    fn person_and_agent_calls() -> Rc<RefCell<Vec<(String, Value)>>> {
+        let calls = record();
+        person_at("https://mine.com/x");
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        calls
+    }
+
+    #[test]
+    fn a_popped_out_borrowed_tab_opens_for_the_person_and_not_in_the_agents_group() {
+        person_and_agent();
+        tabs_op("ses-a", json!({ "action": "grant", "tab": "t1", "site": "mine.com" })).unwrap();
+        assert_eq!(reopen_args("t1", json!({ "window": true })), json!({ "url": "https://mine.com/x", "window": true }));
+        assert_eq!(reopen_args("t2", json!({}))["group"]["key"], "ses-a");
     }
 
     #[test]

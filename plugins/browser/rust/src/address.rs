@@ -108,6 +108,13 @@ fn has_web_scheme(input: &str) -> bool {
 }
 
 /// `input` with the scheme a host gets: http for this computer, https for the rest. None when it isn't `host[:port][/path]`.
+/// The host of a web address, in lower case and without its port.
+pub fn host_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?;
+    (matches!(scheme, "http" | "https") && !host.is_empty()).then(|| host.to_lowercase())
+}
+
 fn host_address(input: &str) -> Option<String> {
     if input.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;

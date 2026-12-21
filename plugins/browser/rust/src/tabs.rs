@@ -21,6 +21,9 @@ pub struct Tab {
     pub taken_over: bool,
     /// The key of the group it is in: none for the person's own.
     pub group: Option<String>,
+    /// The person's own tab, which the person let the agent of its group use (the agent asked, or the person gave it): it goes
+    /// back to the person, never closed, when the agent returns it or its group is cleaned up. Kept with the tabs.
+    pub borrowed: bool,
     /// Where the view starts, once.
     pub start: String,
     /// A tab that has no address yet: the start page is shown in place of the view until one is chosen.
@@ -73,6 +76,7 @@ impl Tab {
             profile: None,
             taken_over: false,
             group,
+            borrowed: false,
             start: url.unwrap_or_default().to_owned(),
             blank: url.is_none(),
             state: WebState::default(),
@@ -323,7 +327,7 @@ impl Tabs {
         let before = self.order();
         let place = before.iter().position(|other| other == id).unwrap_or(0);
         let gone = self.list.remove(at);
-        if gone.group.is_none() && !gone.blank {
+        if (gone.group.is_none() || gone.borrowed) && !gone.blank {
             self.closed.push(gone.url().to_owned());
             let extra = self.closed.len().saturating_sub(CLOSED_KEPT);
             self.closed.drain(..extra);
@@ -350,6 +354,51 @@ impl Tabs {
             self.activate(&next);
         }
         tokens
+    }
+
+    /// Moves the person's own tab `id` into the group `key` (made, named `name`, when it isn't there) as a borrowed tab, which
+    /// becomes the group's tab. The person keeps seeing it if they were. A page left with none of the person's own gets a blank
+    /// one, so a call with no group still has a tab of the person's to work in. False, and nothing changed, for a tab that isn't
+    /// the person's own or shows nothing.
+    pub fn lend(&mut self, id: &str, key: &str, name: &str) -> bool {
+        if key.is_empty() || !self.get(id).is_some_and(|tab| tab.group.is_none() && !tab.blank) {
+            return false;
+        }
+        self.ensure_group(key, name);
+        if let Some(tab) = self.get_mut(id) {
+            (tab.group, tab.borrowed, tab.taken_over) = (Some(key.to_owned()), true, false);
+        }
+        // A folded group opens, so the tab that came isn't hidden in it.
+        if let Some(group) = self.groups.iter_mut().find(|group| group.key == key) {
+            (group.active, group.collapsed) = (Some(id.to_owned()), false);
+        }
+        if self.own_active.as_deref() == Some(id) {
+            self.own_active = self.of("").last().map(|tab| tab.id.clone());
+        }
+        if self.of("").is_empty() {
+            let shown = self.active.clone();
+            self.open_with(None, None, self.blank_profile.clone());
+            self.active = shown;
+        }
+        true
+    }
+
+    /// Gives the borrowed tab `id` back to the person: it stays as it is, with its page loaded, and is theirs again. The group
+    /// ends with its last tab. False for a tab that isn't borrowed.
+    pub fn give_back(&mut self, id: &str) -> bool {
+        let Some(key) = self.get(id).filter(|tab| tab.borrowed).and_then(|tab| tab.group.clone()) else { return false };
+        if let Some(tab) = self.get_mut(id) {
+            (tab.group, tab.borrowed, tab.taken_over) = (None, false, false);
+        }
+        if self.of(&key).is_empty() {
+            self.groups.retain(|group| group.key != key);
+        } else if let Some(at) = self.groups.iter().position(|group| group.key == key && group.active.as_deref() == Some(id)) {
+            self.groups[at].active = self.of(&key).last().map(|tab| tab.id.clone());
+        }
+        if self.active == id {
+            self.activate(id);
+        }
+        true
     }
 
     /// Opens the address of the tab the person closed last as a tab of their own: its id, or none when none was closed.
@@ -429,7 +478,7 @@ impl Tabs {
 
     /// What is kept with the Wings tab: the tabs' addresses and titles, the groups and the tab shown.
     pub fn snapshot(&self) -> Value {
-        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.url() }, "title": tab.state.title, "group": tab.group, "profile": tab.profile.as_ref().map(|profile| json!({ "partition": profile.partition, "account": profile.account })) })).collect();
+        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.url() }, "title": tab.state.title, "group": tab.group, "borrowed": tab.borrowed, "profile": tab.profile.as_ref().map(|profile| json!({ "partition": profile.partition, "account": profile.account })) })).collect();
         let groups: Vec<Value> = self.groups.iter().map(|group| json!({ "key": group.key, "name": group.name, "collapsed": group.collapsed, "active": group.active })).collect();
         json!({ "tabs": tabs, "groups": groups, "active": self.active, "own": self.own_active, "next": self.next, "args": self.args_seen })
     }
@@ -447,6 +496,7 @@ impl Tabs {
             let mut tab = Tab::new(id, kept["group"].as_str().map(str::to_owned), (!url.is_empty()).then_some(url.as_str()));
             tab.state.url = url;
             tab.state.title = text(kept, "title");
+            tab.borrowed = kept["borrowed"] == true;
             tab.profile = kept["profile"]["partition"].as_str().map(|partition| Profile { partition: partition.to_owned(), account: kept["profile"]["account"].as_str().map(str::to_owned) });
             list.push(tab);
         }
@@ -463,7 +513,7 @@ impl Tabs {
         // A tab in a group that wasn't kept is the person's own.
         for tab in &mut list {
             if tab.group.as_ref().is_some_and(|key| !groups.iter().any(|group| &group.key == key)) {
-                tab.group = None;
+                (tab.group, tab.borrowed) = (None, false);
             }
         }
         let numbered = list.iter().filter_map(|tab| tab.id.strip_prefix('t')?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
@@ -687,5 +737,97 @@ mod tests {
         let new = back.open(None, None);
         assert!(!ids(&tabs).contains(&new));
         assert!(!Tabs::default().restore(&json!({})) && !Tabs::default().restore(&Value::Null));
+    }
+
+    /// The person's tab t1 and an agent's group A with a tab of its own.
+    fn lent() -> (Tabs, String) {
+        let mut tabs = Tabs::new(Some("https://mine.com/"), None);
+        let own = tabs.open(Some(A), Some("https://a.com/"));
+        (tabs, own)
+    }
+
+    #[test]
+    fn a_tab_the_person_lends_joins_the_agents_group_as_its_tab_and_is_marked_borrowed() {
+        let (mut tabs, own) = lent();
+        assert!(tabs.lend("t1", "ses-a", "Fix login bug"));
+        let tab = tabs.get("t1").unwrap();
+        assert_eq!((tab.group.as_deref(), tab.borrowed), (Some("ses-a"), true));
+        assert_eq!((tabs.target("ses-a"), tabs.of("ses-a").len()), (Some("t1".into()), 2));
+        assert_eq!(tabs.get(&own).unwrap().borrowed, false);
+        tabs.groups[0].collapsed = true;
+        tabs.get_mut("t1").unwrap().group = None;
+        assert!(tabs.lend("t1", "ses-a", "Fix login bug") && !tabs.group("ses-a").unwrap().collapsed, "a folded group opens for the tab that came");
+        // The person's only tab is gone from their own: a blank one takes its place, and the one they saw stays shown.
+        assert_eq!((tabs.active.as_str(), tabs.of("").len(), tabs.of("").iter().all(|tab| tab.blank)), ("t1", 1, true));
+        // A group is made for an agent that had none.
+        assert!(tabs.lend(&tabs.of("")[0].id.clone(), "ses-b", "Write docs") == false, "a blank tab isn't lent");
+        let other = tabs.open(None, Some("https://other.com/"));
+        assert!(tabs.lend(&other, "ses-b", "Write docs") && tabs.group("ses-b").is_some());
+    }
+
+    #[test]
+    fn only_the_persons_own_tab_with_a_page_can_be_lent() {
+        let (mut tabs, own) = lent();
+        let blank = tabs.open(None, None);
+        assert!(!tabs.lend(&own, "ses-b", "B"), "another agent's tab");
+        assert!(!tabs.lend(&blank, "ses-a", "A"), "nothing to lend");
+        assert!(!tabs.lend("t99", "ses-a", "A") && !tabs.lend("t1", "", "A"));
+        assert!(tabs.group("ses-b").is_none() && tabs.get("t1").unwrap().group.is_none());
+        assert!(tabs.lend("t1", "ses-a", "A") && !tabs.lend("t1", "ses-b", "B"), "a lent tab can't be lent on");
+    }
+
+    #[test]
+    fn a_borrowed_tab_goes_back_to_the_person_as_it_was_and_its_group_ends_with_its_last_tab() {
+        let (mut tabs, own) = lent();
+        tabs.get_mut("t1").unwrap().state.title = "Mine".into();
+        tabs.lend("t1", "ses-a", "A");
+        assert!(!tabs.give_back(&own), "an agent's own tab isn't the person's to take back");
+        assert!(tabs.give_back("t1"));
+        let tab = tabs.get("t1").unwrap();
+        assert_eq!((tab.group.clone(), tab.borrowed, tab.label()), (None, false, "Mine".into()));
+        assert_eq!(tabs.target("ses-a"), Some(own.clone()), "the group's tab falls back to its own");
+        assert_eq!(tabs.active, "t1");
+        assert_eq!(tabs.target(""), Some("t1".into()), "and the person's tab is theirs again");
+        // A group with nothing but a borrowed tab ends when it goes.
+        let mut tabs = Tabs::new(Some("https://mine.com/"), None);
+        tabs.lend("t1", "ses-c", "C");
+        assert!(tabs.give_back("t1") && tabs.group("ses-c").is_none());
+        assert!(!tabs.give_back("t1"));
+    }
+
+    #[test]
+    fn a_borrowed_tab_the_person_closes_can_be_reopened_and_an_agents_cannot() {
+        let (mut tabs, own) = lent();
+        tabs.lend("t1", "ses-a", "A");
+        tabs.close("t1");
+        tabs.close(&own);
+        assert_eq!(tabs.reopen().as_deref().and_then(|id| tabs.get(id)).map(Tab::url), Some("https://mine.com/"));
+        assert_eq!(tabs.reopen(), None);
+    }
+
+    #[test]
+    fn a_tab_that_is_borrowed_is_kept_and_comes_back_borrowed_and_one_whose_group_is_gone_is_the_persons() {
+        let (mut tabs, _) = lent();
+        tabs.lend("t1", "ses-a", "A");
+        let kept = tabs.snapshot();
+        let mut back = Tabs::default();
+        assert!(back.restore(&kept));
+        assert_eq!((back.get("t1").unwrap().borrowed, back.get("t1").unwrap().group.clone()), (true, Some("ses-a".into())));
+        assert_eq!(back.snapshot(), kept);
+        let mut lost = kept.clone();
+        lost["groups"] = json!([]);
+        let mut back = Tabs::default();
+        assert!(back.restore(&lost));
+        assert_eq!((back.get("t1").unwrap().borrowed, back.get("t1").unwrap().group.clone()), (false, None), "no group, no loan");
+    }
+
+    #[test]
+    fn a_borrowed_tab_nobody_used_is_found_idle_like_an_agents_so_it_can_be_returned() {
+        const LIMIT: f64 = 30.0 * 60_000.0;
+        let (mut tabs, own) = lent();
+        tabs.lend("t1", "ses-a", "A");
+        tabs.activate(&own);
+        assert!(tabs.idle(1000.0, LIMIT).is_empty());
+        assert_eq!(tabs.idle(2000.0 + LIMIT, LIMIT).iter().filter(|id| *id == "t1").count(), 1);
     }
 }

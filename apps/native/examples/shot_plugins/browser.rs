@@ -275,6 +275,21 @@ pub(super) fn browser(out: PathBuf) {
                 save(&mut cx, window, out.join(format!("browser-page-cleared-{width}.png")));
             }
             if *name == "tabs" {
+                // The person's own tab shown: the More menu offers it to each agent group of the page. Giving it to the folded
+                // group opens the group with the tab in it; the menu then takes it back.
+                assert!(handle.update(&mut cx, |view, _, cx| view.open_menu("More", 0, cx)).unwrap(), "no More menu");
+                wait(&mut cx, window, Duration::from_millis(500));
+                assert!(handle.read_with(&cx, |view, _| view.text().contains("Give to Write the API docs")).unwrap(), "no Give to item: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+                save(&mut cx, window, out.join(format!("browser-tabs-give-menu-{width}.png")));
+                assert!(handle.read_with(&cx, |view, _| view.press("Give to Write the API docs", 0)).unwrap(), "no Give to item");
+                wait(&mut cx, window, Duration::from_millis(500));
+                save(&mut cx, window, out.join(format!("browser-tabs-given-{width}.png")));
+                assert!(handle.update(&mut cx, |view, _, cx| view.open_menu("More", 0, cx)).unwrap(), "no More menu");
+                wait(&mut cx, window, Duration::from_millis(500));
+                assert!(handle.read_with(&cx, |view, _| view.text().contains("Take back from Write the API docs")).unwrap(), "no Take back item");
+                save(&mut cx, window, out.join(format!("browser-tabs-take-back-menu-{width}.png")));
+                assert!(handle.read_with(&cx, |view, _| view.press("Take back from Write the API docs", 0)).unwrap(), "no Take back item");
+                wait(&mut cx, window, Duration::from_millis(500));
                 // An agent asking the person to show it a flow in its tab, then to do a step only they can, as its tool
                 // calls reach the page: the banner over the agent's tab, each pressed away.
                 let ask = |op: serde_json::Value| asks.lock().unwrap().push(op);
@@ -492,13 +507,17 @@ pub(super) fn browser(out: PathBuf) {
     let ask = json!({ "id": "1", "site": "docs.stripe.com", "reason": "To read which test card numbers make a payment fail.", "agent": "Fix login bug" });
     let long = json!({ "id": "1", "site": "a-rather-long-name-for-an-internal-dashboard.staging.company.example", "agent": "Write the API docs for the billing service and check every example in them",
         "reason": "To compare the totals the dashboard shows for October with the ones the new report computes, and note every account where the two differ by more than a cent." });
-    for (name, waiting) in [("ask", json!([ask])), ("long", json!([long, ask]))] {
+    // An agent asking to borrow one of the person's own tabs, and one with a long title waiting behind a site's.
+    let tab_ask = json!({ "id": "2", "site": "github.com", "tab": "acme/web \u{b7} Pull request #482", "reason": "To read the review comments you left on the checkout change.", "agent": "Fix login bug" });
+    let long_tab = json!({ "id": "2", "site": "a-rather-long-name-for-an-internal-dashboard.staging.company.example", "agent": "Write the API docs for the billing service and check every example in them",
+        "tab": "Monthly totals by account, October, including accounts closed during the month and ones moved between teams", "reason": long["reason"] });
+    for (name, waiting) in [("ask", json!([ask])), ("long", json!([long, ask])), ("tab", json!([tab_ask])), ("tab-long", json!([long_tab, tab_ask]))] {
         for width in [520.0, 400.0] {
             let handle = cx.open_offscreen_window(size(px(width), px(420.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &module("access"), cx))).unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !handle.read_with(&cx, |view, _| view.text().contains("Let agents use")).unwrap() {
+            while !handle.read_with(&cx, |view, _| view.text().contains("Let agents use") || view.text().contains("use your tab")).unwrap() {
                 assert!(Instant::now() < deadline, "the ask did not show: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
                 asks.lock().unwrap().push(json!({ "publish": "browser:access", "value": waiting }));
                 wait(&mut cx, window, Duration::from_millis(100));
