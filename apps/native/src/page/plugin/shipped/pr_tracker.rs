@@ -106,17 +106,17 @@ fn pr_tracker_tab_opened_with_args_shows_that_pull_request_and_its_checks() {
 #[ignore = "started by its test without the _with_the_fakes, in a process with a fake gh and az"]
 fn pr_tracker_tab_opened_with_args_shows_that_pull_request_and_its_checks_with_the_fakes() {
     let (rig, repo) = pr_rig();
-    let (page, events) = open_pr_tab(&rig, &pr_args(&repo));
-    let pull = tree(&events, "the pull request", |tree| tree.text().contains("Alan Turing"));
+    let (_page, events) = open_pr_tab(&rig, &pr_args(&repo));
+    // The checks and the comments load on their own, in either order.
+    let pull = tree(&events, "the pull request, its checks and its comments", |tree| {
+        let text = tree.text();
+        text.contains("Unit tests") && text.contains("Equal jitter")
+    });
     let text = pull.text();
-    for shown in ["acme/web", "#482", "exponential backoff", "const delay = Math.min(base * 2 ** attempt, 30_000);", "Setting", "Equal jitter keeps a floor on the delay.", "ci-bot[bot]"] {
+    for shown in ["acme/web", "#482", "exponential backoff", "const delay = Math.min(base * 2 ** attempt, 30_000);", "Setting", "Alan Turing", "Equal jitter keeps a floor on the delay.", "ci-bot[bot]"] {
         assert!(text.contains(shown), "{shown:?} in {text:?}");
     }
     assert!(!text.contains("All pull requests"), "a tab opened on a pull request has no list to go back to");
-    let tabs = chips_named(&pull.children, "Pull request").expect("the tabs");
-    assert!(page.dispatch(&tabs, Some(&json!({ "value": "checks" }))));
-    let checks = tree(&events, "the checks", |tree| tree.text().contains("Unit tests"));
-    let text = checks.text();
     // `gh` doesn't say which checks branch protection requires, so there are no Required and Optional groups.
     for shown in ["Failed", "Unit tests", "Running and queued", "End-to-end", "Passed"] {
         assert!(text.contains(shown), "{shown:?} in {text:?}");
@@ -160,11 +160,6 @@ fn pr_tracker_run_numbers_its_lines_in_a_column_widens_the_page_and_loads_a_pick
 fn pr_tracker_run_numbers_its_lines_in_a_column_widens_the_page_and_loads_a_picked_step_at_once_with_the_fakes() {
     let (rig, repo) = pr_rig();
     let (page, events) = open_pr_tab(&rig, &pr_args(&repo));
-    let pull = tree(&events, "the pull request", |tree| {
-        tree.text().contains("Conversation")
-    });
-    let tabs = chips_named(&pull.children, "Pull request").expect("the tabs");
-    assert!(page.dispatch(&tabs, Some(&json!({ "value": "checks" }))));
     let checks = tree(&events, "the checks", |tree| {
         tree.text().contains("Unit tests")
     });
@@ -249,7 +244,7 @@ fn pr_tracker_run_numbers_its_lines_in_a_column_widens_the_page_and_loads_a_pick
     assert_eq!(column_width(&checks.children), Some(860.0));
 }
 
-/// The Checks tab of the fixture's Azure DevOps pull request draws each check's mark as the desktop's: a red cross for
+/// The checks of the fixture's Azure DevOps pull request draw each check's mark as the desktop's: a red cross for
 /// a failed one, an amber dot for one running, a ring for one queued. They were text glyphs, drawn thin. Every row
 /// keeps an Open slot as wide as the button, so the times end in one column whether or not a row has a link.
 #[test]
@@ -266,12 +261,7 @@ fn pr_tracker_checks_draw_each_checks_mark_and_line_their_times_up_with_the_fake
         "repo": "Web/web", "title": "Add retry with backoff to the sync client", "cwd": repo.to_string_lossy(),
         "remote": { "kind": "azure", "org": "https://dev.azure.com/acme", "project": "Web", "repo": "web" },
     });
-    let (page, events) = open_pr_tab(&rig, &args);
-    let pull = tree(&events, "the pull request", |tree| {
-        tree.text().contains("Conversation")
-    });
-    let tabs = chips_named(&pull.children, "Pull request").expect("the tabs");
-    assert!(page.dispatch(&tabs, Some(&json!({ "value": "checks" }))));
+    let (_page, events) = open_pr_tab(&rig, &args);
     let checks = tree(&events, "the checks", |tree| {
         tree.text().contains("web-storybook")
     });
