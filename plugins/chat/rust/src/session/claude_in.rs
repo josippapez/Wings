@@ -640,7 +640,9 @@ impl Session {
             if self.tasks.iter().any(|task| task.id == entry.id) {
                 continue;
             }
-            self.tasks.push(Task { id: entry.id.clone(), kind: entry.kind.clone(), description: entry.description.clone(), call: String::new(), started: self.now, ended: None, ended_at: 0, stopping: false, output: None, error: None, ambient: entry.ambient });
+            // A page that takes Claude Code over hears no `task_started`: only the transcript knows an agent's call.
+            let call = self.agents.call_of(&entry.id).unwrap_or_default().to_owned();
+            self.tasks.push(Task { id: entry.id.clone(), kind: entry.kind.clone(), description: entry.description.clone(), call, started: entry.started.unwrap_or(self.now), ended: None, ended_at: 0, stopping: false, output: None, error: None, ambient: entry.ambient });
         }
     }
 

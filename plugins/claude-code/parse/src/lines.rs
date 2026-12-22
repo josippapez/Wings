@@ -77,7 +77,7 @@ pub fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         ("system", "background_tasks_changed") => {
             let live = line["tasks"].as_array().into_iter().flatten().filter_map(|entry| {
                 let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
-                Some(LiveTask { id: entry["task_id"].as_str()?.to_owned(), kind: text("task_type"), description: text("description"), ambient: entry["ambient"] == true })
+                Some(LiveTask { id: entry["task_id"].as_str()?.to_owned(), kind: text("task_type"), description: text("description"), started: entry["start_time"].as_u64(), ambient: entry["ambient"] == true })
             });
             vec![Event::Tasks(live.collect())]
         }

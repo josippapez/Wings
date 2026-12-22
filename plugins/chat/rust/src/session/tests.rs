@@ -2445,7 +2445,7 @@ fn a_line_becomes_the_events_it_says_and_a_kind_the_chat_does_not_show_has_none(
     let limits = one(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":10}}}}"#);
     assert!(matches!(&events(&limits, &mut Blocks::default())[..], [Event::Limits(windows)] if windows == &[Window { label: "5h", used: 50.0, resets: Some(10_000.0) }]));
     let tasks = one(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1","task_type":"shell","description":"build"},{"description":"no id"}]}"#);
-    assert!(matches!(&events(&tasks, &mut Blocks::default())[..], [Event::Tasks(live)] if live == &[LiveTask { id: "t1".into(), kind: "shell".into(), description: "build".into(), ambient: false }]));
+    assert!(matches!(&events(&tasks, &mut Blocks::default())[..], [Event::Tasks(live)] if live == &[LiveTask { id: "t1".into(), kind: "shell".into(), description: "build".into(), started: None, ambient: false }]));
     let ask = one(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"c1","suppress_always_allow_rule":true,"permission_suggestions":[{"x":1}]}}"#);
     assert!(matches!(&events(&ask, &mut Blocks::default())[..], [Event::Permission(Permission { request, call: Some(call), tool, rules, .. })] if request == "r1" && call == "c1" && tool == "Bash" && rules.is_empty()));
     let message = one(r#"{"type":"assistant","message":{"content":[]}}"#);

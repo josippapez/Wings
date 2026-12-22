@@ -48,6 +48,8 @@ pub struct LiveTask {
     pub id: String,
     pub kind: String,
     pub description: String,
+    /// When it started (ms).
+    pub started: Option<u64>,
     pub ambient: bool,
 }
 

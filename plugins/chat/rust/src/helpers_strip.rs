@@ -443,6 +443,25 @@ mod tests {
         assert_eq!(chat::with(|c| phases(c)), [("Run the plugin tests".to_owned(), Phase::Working), ("Check the cart".to_owned(), Phase::Working)]);
     }
 
+    /// A page that takes a running Claude Code over hears the live set again, but not the `task_started` that names each
+    /// agent's call: the helper counted as finished, and left the strip at your next message.
+    #[test]
+    fn a_background_helper_still_works_after_the_chat_is_taken_over() {
+        let transcript = [
+            json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": "First" } }),
+            json!({ "type": "assistant", "uuid": "a1", "message": { "content": [{ "type": "tool_use", "id": "h1", "name": "Agent", "input": { "description": "Survey the parser", "prompt": "go", "run_in_background": true } }] } }),
+            json!({ "type": "user", "uuid": "r1", "message": { "content": [{ "type": "tool_result", "tool_use_id": "h1", "content": "Async agent launched successfully." }] },
+                "toolUseResult": { "isAsync": true, "status": "async_launched", "agentId": "a1b2c3d4e5f60718a" } }),
+            json!({ "type": "user", "uuid": "u2", "message": { "role": "user", "content": "Second" } }),
+        ];
+        let live = json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "a1b2c3d4e5f60718a", "task_type": "local_agent", "description": "Survey the parser", "start_time": 4_000 }] });
+        let note = crate::reattach::Note { lasting: vec![live], ..Default::default() };
+        let mut session = Session::default();
+        session.now = 90_000;
+        crate::reattach::rebuild(&mut session, &transcript, Some(&note), &[], true);
+        assert_eq!(drawn(session).into_iter().map(|line| (line.title, line.phase, line.since)).collect::<Vec<_>>(), [("Survey the parser".to_owned(), Phase::Working, Some(4_000))]);
+    }
+
     /// The block Claude Code's own `permission_denied` line lists (it can come before the helper's failed result) names its helper too.
     #[test]
     fn a_block_listed_from_the_denial_line_names_its_helper_as_well() {
