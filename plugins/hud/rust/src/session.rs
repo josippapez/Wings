@@ -63,17 +63,22 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
+/// The context window Claude Code gives a model, as its docs have it (code.claude.com/docs/en/model-config): 1M, for a model
+/// it doesn't know too, but 200k for Claude 3, Haiku 4.5, Sonnet 4 to 4.6 and Opus 4 to 4.6 without `[1m]` after the name.
+fn window_of(model: &str) -> f64 {
+    let model = model.to_lowercase();
+    let old = ["claude-3", "haiku-4", "sonnet-4", "opus-4"].iter().any(|name| model.contains(name));
+    let native = ["opus-4-7", "opus-4-8"].iter().any(|name| model.contains(name));
+    if old && !native && !model.ends_with("[1m]") { 200_000.0 } else { 1_000_000.0 }
+}
+
 /// `this_run` is false for an entry from before this `claude` started, which a resumed session's transcript also holds.
 pub fn ingest(s: &mut Session, entry: &Value, this_run: bool) {
     match entry["type"].as_str() {
         Some("attachment") => {
             let a = &entry["attachment"];
             match a["type"].as_str() {
-                // `claude-opus-5-5[1m]` is the 1M-token window; otherwise Claude Code's default of 200k.
-                Some("model") => {
-                    let model = a["identity"]["modelId"].as_str().unwrap_or_default().to_lowercase();
-                    s.window = Some(if model.ends_with("[1m]") { 1_000_000.0 } else { 200_000.0 });
-                }
+                Some("model") => s.window = Some(window_of(a["identity"]["modelId"].as_str().unwrap_or_default())),
                 Some("deferred_tools_delta") if this_run => {
                     for (server, tool) in list(&a["addedNames"]).filter_map(mcp_tool) {
                         s.tools.entry(server.to_owned()).or_default().insert(tool.to_owned());
@@ -219,6 +224,22 @@ mod tests {
         assert!(list(&s).is_empty());
         assert_eq!(s.window, Some(1_000_000.0));
         assert_eq!(s.skills, ["wings-plugin"]);
+    }
+
+    /// 360k tokens of an Opus 5.6 session read as a full 200k window.
+    #[test]
+    fn a_models_window_is_a_million_tokens_unless_it_is_one_of_the_old_ones() {
+        let window = |model: &str| {
+            let mut s = session("s");
+            ingest(&mut s, &attachment(json!({ "type": "model", "identity": { "modelId": model } })), true);
+            s.window.unwrap()
+        };
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-4-8", "us.anthropic.claude-opus-4-7", "claude-opus-4-6[1m]", "claude-opus-9"] {
+            assert_eq!(window(model), 1_000_000.0, "{model}");
+        }
+        for model in ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-3-7-sonnet-20250219"] {
+            assert_eq!(window(model), 200_000.0, "{model}");
+        }
     }
 
     #[test]
