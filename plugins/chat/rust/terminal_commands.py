@@ -86,6 +86,7 @@ def documented():
             "hint": hint,
             "aliases": (re.findall(r"`/([a-z0-9:-]+)`", own.group(1)) if own else []) + UNLISTED_ALIASES.get(name, []),
             "description": re.split(r"(?<=[A-Za-z0-9)])\. ", plain(said))[0].rstrip("."),
+            "rolling": "Rolling out gradually" in said,
         }
     for name, more in aliases.items():
         if name in rows:
@@ -132,13 +133,15 @@ pub const COMMANDS: &[Terminal] = &[
     print(f"Wrote {len(rows)} commands from Claude Code {version} to {TABLE}", file=sys.stderr)
 
 
-def check(found):
+def check(found, rolling):
+    """`rolling` are the commands still rolling out, which `initialize` lists on one start and not on the next, so they
+    don't count as a change."""
     kept = re.findall(r'^    Terminal \{ name: "([a-z0-9:-]+)"', open(TABLE).read(), re.M)
-    now = sorted(found)
-    if kept == now:
+    new, gone = sorted(set(found) - set(kept) - rolling), sorted(set(kept) - set(found) - rolling)
+    if not new and not gone:
         print("The table matches the installed Claude Code.")
         return 0
-    print(f"Claude Code changed its terminal commands: new {sorted(set(now) - set(kept))}, gone {sorted(set(kept) - set(now))}.")
+    print(f"Claude Code changed its terminal commands: new {new}, gone {gone}.")
     print(f"Run `python3 {os.path.relpath(__file__, os.path.join(HERE, '..', '..', '..'))}` from the repo to write the table again.")
     return 1
 
@@ -148,9 +151,10 @@ def main():
     if path is None:
         print("skip: no claude on the PATH")
         return 0
-    found = terminal(documented(), headless(path))
+    docs = documented()
+    found = terminal(docs, headless(path))
     if "--check" in sys.argv:
-        return check(found)
+        return check(found, {name for name, row in docs.items() if row["rolling"]})
     write(version, found)
     return 0
 
