@@ -1958,6 +1958,10 @@ mod tests {
     /// The one window the test's host shows full screen.
     static SHOWN_FULL: std::sync::atomic::AtomicPtr<AnyObject> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
+    /// Held by each test that keeps a stand-in window windowed: the class is patched once, on the app's main thread, and
+    /// two tests patching it at once made the patch call itself. They share the counts above too.
+    static FULLSCREEN_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn host_toggle(window: &AnyObject) -> Option<bool> {
         std::ptr::eq(window, SHOWN_FULL.load(Ordering::SeqCst)).then_some(true)
     }
@@ -2012,17 +2016,21 @@ mod tests {
     /// Now the host shows the page full screen and Chrome hears it entered, still without asking AppKit.
     #[test]
     fn a_page_the_host_shows_full_screen_tells_chrome_it_entered() {
+        let _turn = FULLSCREEN_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let page = fake_window();
         wings_chromium::window::keep_windowed(&page);
         SHOWN_FULL.store(Retained::as_ptr(&page) as *mut AnyObject, Ordering::SeqCst);
         wings_chromium::window::on_fullscreen(host_toggle);
         let (toggled, entered) = (TOGGLED.load(Ordering::SeqCst), ENTERED.load(Ordering::SeqCst));
         let _: () = unsafe { msg_send![&*page, toggleFullScreen: std::ptr::null_mut::<AnyObject>()] };
+        // The next test's window may get this one's address.
+        SHOWN_FULL.store(std::ptr::null_mut(), Ordering::SeqCst);
         assert_eq!((TOGGLED.load(Ordering::SeqCst), ENTERED.load(Ordering::SeqCst)), (toggled, entered + 1));
     }
 
     #[test]
     fn a_pages_window_never_goes_fullscreen_and_chrome_hears_it_stayed_windowed() {
+        let _turn = FULLSCREEN_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (page, other) = (fake_window(), fake_window());
         let kept = wings_chromium::window::keep_windowed(&page);
         assert!(kept.ends_with("kept windowed"), "{kept}");
