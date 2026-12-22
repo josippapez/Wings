@@ -1,10 +1,10 @@
-//! What a subagent's page shows (`subagent_tab.rs`), as a tab or in Wings' sidebar: a header that stays at the top with the
-//! way back to the chat, what the subagent is for and how it stands (and in the sidebar, a button that pops it out into a
-//! tab); its conversation, drawn as the chat draws Claude's; and a message box at the foot that sends through the chat.
+//! What a subagent's page shows (`subagent_tab.rs`), as a tab or in Wings' sidebar: a header that stays at the top with what
+//! the subagent is for and how it stands (in a tab, the way back to the chat; in the sidebar, a button that pops it out into
+//! a tab); its conversation, drawn as the chat draws Claude's; and a message box at the foot that sends through the chat.
 
 use wings_plugin::{
     format::truncate,
-    ui::{Node, button, card, empty, icon, loading, muted, notice, row, stack, text},
+    ui::{Node, button, card, empty, icon, icons, loading, muted, notice, row, stack, text},
 };
 
 use crate::{
@@ -37,53 +37,49 @@ fn page(c: &Chat, tab: &Tab) -> Node {
     Node::new("Page").prop("flush", true).on_text_scale(crate::prefs::step_text_size).child(body)
 }
 
-/// How the subagent stands, as a muted line: running since, done in how long, or not running with its chat closed.
+/// The status dot before its name, as the chat's header has it: turning while it works.
+fn dot(tab: &Tab) -> Node {
+    Node::new("Dot").prop("state", if tab.state["running"] == true { "working" } else { "idle" })
+}
+
+/// How the subagent stands once it doesn't work, as a muted line: done in how long, or not running with its chat closed. While
+/// it works the dot says so, and the conversation's last line counts.
 fn status(tab: &Tab) -> Option<Node> {
     let state = &tab.state;
-    match (state["running"].as_bool(), state["since"].as_u64(), state["took"].as_u64()) {
-        (Some(true), Some(since), _) => Some(muted("Working").prop("since", since)),
-        (Some(true), None, _) => Some(muted("Working")),
-        (Some(false), _, Some(took)) => Some(muted(format!("Done · {}", view::took(took)))),
-        (Some(false), _, None) => Some(muted("Done")),
+    match (state["running"].as_bool(), state["took"].as_u64()) {
+        (Some(true), _) => None,
+        (Some(false), Some(took)) => Some(muted(format!("Done · {}", view::took(took)))),
+        (Some(false), None) => Some(muted("Done")),
         // Only the chat's Claude Code runs it, so with the chat closed it doesn't run.
-        (None, ..) if tab.chat_open == Some(false) => Some(muted("Not running")),
-        (None, ..) => None,
+        (None, _) if tab.chat_open == Some(false) => Some(muted("Not running")),
+        (None, _) => None,
     }
 }
 
-/// The sidebar's header: the subagent's name, its chat and how it stands, and under them the way back to the chat, the session (when it is in the sidebar) and the
-/// button that pops the subagent out into a tab.
+/// The sidebar's header: the subagent's name with the button that pops it out into a tab, and under them its model, its chat
+/// and how it stands. No way back to the chat, which is beside it: a button for that did nothing you could see.
 fn sidebar_header(c: &Chat, tab: &Tab) -> Node {
     let idle = tab.session.is_empty();
     let name = if idle { "Subagent" } else { tab.title.as_str() };
+    let pop_out = (!idle).then(|| button("Pop out", "outline", false, subagent_tab::pop_out).prop("size", "sm").prop("title", "Open it as a tab of its own"));
     let title = row()
         .prop("gap", "m")
         .prop("align", "center")
+        .maybe((!idle).then(|| dot(tab)))
         .child(Node::new("Icon").prop("name", "claude").prop("size", 14))
-        .child(text(name).prop("weight", "strong").prop("truncate", true).prop("grow", true).prop("title", name));
-    let chat_open = tab.chat_open == Some(true);
-    let chat_name = tab.state["chat"].as_str().map(|chat| truncate(chat, 40));
-    let model = model_of(c, tab);
-    let facts: Vec<String> = model.into_iter().chain(chat_name.as_ref().map(|chat| format!("from {chat}"))).collect();
-    let facts = (!idle && !facts.is_empty()).then(|| {
+        .child(text(name).prop("weight", "strong").prop("truncate", true).prop("grow", true).prop("title", name))
+        .maybe(pop_out);
+    let facts: Vec<String> = model_of(c, tab).into_iter().chain(tab.state["chat"].as_str().map(|chat| format!("from {}", truncate(chat, 40)))).collect();
+    let status = status(tab);
+    let facts = (!idle && (!facts.is_empty() || status.is_some())).then(|| {
         let said = facts.join(" · ");
-        muted(said.as_str()).prop("size", "small").prop("truncate", true).prop("title", said.as_str())
-    });
-    let back_title = match (&chat_name, chat_open) {
-        (_, false) => "The chat this subagent belongs to is closed".to_owned(),
-        (Some(chat), true) => format!("Show {chat}"),
-        (None, true) => "Show the chat".to_owned(),
-    };
-    let actions = (!idle).then(|| {
         row()
-            .prop("gap", "xs")
+            .prop("gap", "m")
             .prop("align", "center")
-            .child(button("Chat", "ghost", false, subagent_tab::back).prop("size", "sm").prop("disabled", !chat_open).prop("title", back_title))
-            .child(button("Pop out", "ghost", false, subagent_tab::pop_out).prop("size", "sm").prop("title", "Open it as a tab beside its chat"))
-            .child(stack().prop("grow", true))
-            .maybe(status(tab).map(|status| status.prop("size", "small")))
+            .child(muted(said.as_str()).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", said.as_str()))
+            .maybe(status.map(|status| status.prop("size", "small")))
     });
-    Node::new("Bar").child(stack().prop("gap", "xs").child(title).maybe(facts).maybe(actions))
+    Node::new("Bar").child(stack().prop("gap", "xs").child(title).maybe(facts))
 }
 
 /// The subagent's model as its chat last said, else as its own transcript says: a closed chat says nothing.
@@ -91,36 +87,40 @@ fn model_of(c: &Chat, tab: &Tab) -> Option<String> {
     tab.state["model"].as_str().map(model_name).or_else(|| c.session.reported_model.as_deref().map(model_name))
 }
 
-/// As the chat's header: back to the chat, the subagent's name, and how it stands, with its model and its chat.
+/// The header of a tab, laid out as the chat's when a docked tab fills it (`dock::header`): the status dot, a breadcrumb of the chat's title, which goes back to it, and the
+/// subagent's name, then its model and how long it took.
 fn header(c: &Chat, tab: &Tab) -> Node {
-    let state = &tab.state;
     let open = tab.chat_open == Some(true);
-    let chat_name = state["chat"].as_str().map(|name| truncate(name, 40));
-    let back_title = match (&chat_name, open) {
-        (_, false) => "The chat this subagent belongs to is closed".to_owned(),
-        (Some(name), true) => format!("Show {name}"),
-        (None, true) => "Show the chat".to_owned(),
-    };
-    let back = button("← Back to chat", "ghost", false, subagent_tab::back).prop("size", "sm").prop("disabled", !open).prop("title", back_title);
-    let status = status(tab);
-    let model = model_of(c, tab);
-    let facts: Vec<String> = model.into_iter().chain(chat_name.map(|name| format!("from {name}"))).collect();
-    // On the back button's text edge: 14 for the bar, 7 for a row's inset, and 4 for the button's own padding.
-    let facts = (!facts.is_empty()).then(|| {
-        let said = facts.join(" · ");
-        view::inset(muted(said.as_str()).prop("size", "small").prop("truncate", true).prop("title", said.as_str())).prop("indent", 4)
-    });
+    let chat_name = tab.state["chat"].as_str().map_or_else(|| "Chat".to_owned(), |name| truncate(name, 28));
+    let crumb = button("", "ghost", false, subagent_tab::back)
+        .prop("size", "sm")
+        .prop("label", format!("Back to {chat_name}"))
+        .prop("disabled", !open)
+        .prop("title", if open { "Back to the chat" } else { "The chat this subagent belongs to is closed" })
+        .child(row().prop("gap", "s").prop("align", "center").child(icon(24, 2.0, &icons::CHEVRON_LEFT).prop("size", 14)).child(text(chat_name.as_str()).prop("weight", "strong").prop("truncate", true)))
+        .key("crumb-chat");
+    let here = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(Node::new("Icon").prop("name", "claude").prop("size", 14))
+        .child(text(tab.title.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", tab.title.as_str()))
+        .key("crumb-subagent");
     let title = row()
-        .prop("gap", "m")
+        .prop("gap", "s")
         .prop("align", "center")
         .prop("grow", true)
-        .child(Node::new("Icon").prop("name", "claude").prop("size", 14))
-        .child(text(tab.title.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", tab.title.as_str()));
-    // The model and chat go under the title, so they don't take the title's room in a narrow tab: they were cut by the
-    // line's end while the title was, with the status beside it, and the two groups ran together.
-    let line = row().prop("gap", "m").prop("align", "center").child(back).child(title).maybe(status.map(|status| status.prop("size", "small")));
-    // Not the slim bar, which is for a pane header's buttons: its 4 point right edge pressed the status against the window's.
-    Node::new("Bar").child(stack().prop("gap", "xs").child(line).maybe(facts))
+        .child(dot(tab))
+        .child(crumb)
+        .child(icon(24, 2.0, &icons::CHEVRON_RIGHT).prop("size", 14).prop("tone", "muted"))
+        .child(here);
+    let facts = row()
+        .prop("gap", "m")
+        .prop("align", "center")
+        .maybe(model_of(c, tab).map(|model| muted(model).prop("size", "small")))
+        .maybe(status(tab).map(|status| status.prop("size", "small")));
+    // Not the slim bar, which is for a pane header's buttons: words at its end pressed against the window's edge, and the
+    // conversation's first message against the bar.
+    Node::new("Bar").child(row().prop("gap", "m").prop("align", "center").child(title).child(facts))
 }
 
 /// The subagent's conversation, newest at the foot and kept there while you read the end, built from the newest back until
@@ -235,6 +235,42 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
 mod tests {
     use super::*;
     use crate::session::Item;
+
+    /// A subagent at work, its chat open.
+    fn at_work(sidebar: bool) -> Tab {
+        let state = serde_json::json!({ "chat": "Round the discount", "running": true, "since": 1000, "model": "claude-opus-5-5" });
+        Tab { session: "s".into(), title: "Survey the callers".into(), chat_open: Some(true), sidebar, state, ..Tab::default() }
+    }
+
+    #[test]
+    fn the_sidebar_beside_its_chat_has_no_button_back_to_it() {
+        crate::chat::with(|c| {
+            let tree = wings_plugin::ui::tree_json(sidebar_header(c, &at_work(true))).to_string();
+            assert!(tree.contains("Pop out") && tree.contains("from Round the discount"), "{tree}");
+            assert_eq!(tree.matches("\"Button\"").count(), 1, "only Pop out: {tree}");
+        });
+    }
+
+    #[test]
+    fn a_tabs_header_is_a_breadcrumb_back_to_the_chat() {
+        crate::chat::with(|c| {
+            let shown = wings_plugin::ui::tree_json(header(c, &at_work(false))).to_string();
+            assert!(shown.contains("Back to Round the discount") && shown.contains("Survey the callers") && shown.contains("Opus 5.5"), "{shown}");
+        });
+    }
+
+    #[test]
+    fn a_subagent_at_work_says_so_in_words_once() {
+        crate::chat::with(|c| {
+            c.session.set_rows(vec![Item::Text("Looking.".into())]);
+            for sidebar in [false, true] {
+                let shown = wings_plugin::ui::tree_json(page(c, &at_work(sidebar))).to_string();
+                assert_eq!(shown.matches("\"Working\"").count(), 1, "sidebar {sidebar}: {shown}");
+                assert!(shown.contains("\"state\":\"working\""), "and with the dot: {shown}");
+            }
+            c.session = crate::session::Session::default();
+        });
+    }
 
     #[test]
     fn what_you_sent_shows_at_the_end_as_on_its_way() {

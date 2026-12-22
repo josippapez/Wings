@@ -2942,6 +2942,53 @@ fn a_plugins_sidebar_opens_in_the_right_hand_panel_from_its_project_bar_button_a
     assert!(window.read(|w, _| !w.right.is_empty() && w.sidebar_pages.len() == 1));
 }
 
+/// Claude chat's Pop out: a sidebar's page tells the page of a tab to open a tab after its own, then closes its sidebar.
+#[test]
+fn a_sidebar_that_hands_over_to_a_tab_and_closes_itself_leaves_the_tab_in_front_and_no_panel() {
+    let data = Data::temp();
+    let chat = fake::script("page", || {
+        let (mut wait, mut started) = (Pending::default(), false);
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if !std::mem::replace(&mut started, true) {
+                wait.call(cx, "namePage", json!({ "name": "chat" }), ());
+            }
+            match hear {
+                Hear::Deliver("pageMessage", ..) => {
+                    cx.call("openView", json!({ "id": "popped", "as": "tab", "args": null, "newTab": false, "after": "self" }));
+                }
+                Hear::Deliver(kind, id, text) if wait.answered(kind, id, text).is_some() => cx.save("named", &json!(true)),
+                _ => {}
+            }
+        }
+    });
+    let side = fake::script("page", || {
+        let mut done = false;
+        move |cx: &mut Cx<'_>, _: Hear<'_>| {
+            if !std::mem::replace(&mut done, true) {
+                cx.call("tellPage", json!({ "name": "chat", "message": { "kind": "pop" }, "write": false }));
+                cx.call("closeView", json!({ "id": "side" }));
+            }
+        }
+    });
+    let views = json!([
+        { "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] },
+        { "id": "popped", "title": "Popped", "page": "dist/popped.html", "opens": ["tab"] },
+    ]);
+    let sidebars = json!([{ "id": "side", "title": "Side", "page": "dist/side.html" }]);
+    data.install_script("chatty", json!({ "contributes": { "views": views, "sidebars": sidebars } }), &opens_a_tab_main(),
+        &[("chat", &chat), ("popped", &fake::idle("page")), ("side", &side)], "chatty-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let host = window.read(|w, _| w.plugins[0].host.clone());
+    host.send_action("0", "open", |_| {});
+    until(&app, &mut window, "the chat's page did not take its name", |_| data.saved("chatty", "chatty-scope", "named").is_some());
+    // Only the sidebar's page has the tab opened, so the tab says the sidebar ran.
+    window.update(|w, _, cx| w.show_sidebar("chatty", "side", cx));
+    until(&app, &mut window, "the tab did not open in front with the panel gone", |w| {
+        let popped = w.shown.plugin_tabs.iter().find(|tab| tab.view == "popped");
+        w.right.is_empty() && w.sidebar_pages.is_empty() && popped.is_some_and(|tab| w.shown.active == Active::Plugin(tab.id))
+    });
+}
+
 #[test]
 fn a_click_on_a_status_strip_that_names_a_sidebar_opens_it() {
     let data = Data::temp();

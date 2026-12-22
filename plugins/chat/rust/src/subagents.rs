@@ -93,6 +93,9 @@ pub fn tab_page(session: &str, agent: &str) -> String {
     format!("subagent:{session}:{agent}")
 }
 
+/// The id of the plugin's sidebar for a subagent (`contributes.sidebars`).
+pub const SIDEBAR: &str = "subagent";
+
 /// The name the sidebar takes while it shows no subagent, and the start of the names it takes for one.
 pub const SIDE_IDLE: &str = "subagent-side";
 

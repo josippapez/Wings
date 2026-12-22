@@ -13,9 +13,6 @@ use crate::{
     subagents,
 };
 
-/// The id of the plugin's sidebar for a subagent (`contributes.sidebars`).
-const SIDEBAR: &str = "subagent";
-
 #[derive(Default)]
 struct Relay {
     /// The name the chat's page took, for its session.
@@ -108,7 +105,7 @@ pub fn open_in_sidebar(id: &str) {
         return;
     };
     RELAY.with(|relay| relay.borrow_mut().show = Some(message));
-    drop(host::open_view_with(SIDEBAR, "sidebar", &Value::Null));
+    drop(host::open_view_with(subagents::SIDEBAR, "sidebar", &Value::Null));
     send_show();
 }
 

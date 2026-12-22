@@ -153,20 +153,14 @@ fn switch(session: &str, agent: &str, title: &str) {
     });
 }
 
-/// The sidebar's pop-out button: the chat opens the subagent as a tab beside its own, and the sidebar is left empty.
+/// The sidebar's pop-out button: the chat opens the subagent as a tab after its own, and the sidebar closes, as it would
+/// only say that no subagent is open beside the tab that shows it.
 pub fn pop_out() {
     let Some((session, agent, title)) = with(|tab| (tab.session.clone(), tab.agent.clone(), tab.title.clone())).filter(|(session, ..)| !session.is_empty()) else {
         return;
     };
     drop(pages::tell(&subagents::chat_page(&session), &subagents::pop_message(&agent, &title), false));
-    chat::with(|c| c.session = Session::default());
-    TAB.with(|tab| {
-        if let Some(tab) = tab.borrow_mut().as_mut() {
-            let names = std::mem::take(&mut tab.names);
-            *tab = Tab { title: "Subagent".into(), sidebar: true, names, ..Tab::default() };
-        }
-    });
-    drop(pages::name(Some(subagents::SIDE_IDLE)));
+    drop(host::close_view(subagents::SIDEBAR));
 }
 
 /// Reads the subagent's transcript, then what the chat passed on while it was read.
@@ -278,7 +272,7 @@ pub fn attach() {
     });
 }
 
-/// The header's way back: the chat's tab, in front.
+/// The tab's way back: the chat's tab, in front.
 pub fn back() {
     if let Some(session) = with(|tab| tab.session.clone()) {
         drop(pages::show(&subagents::chat_page(&session)));
@@ -374,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebars_pop_out_asks_the_chat_for_a_tab_and_leaves_the_sidebar_empty() {
+    fn the_sidebars_pop_out_asks_the_chat_for_a_tab_and_closes_the_sidebar() {
         let calls = record();
         start_sidebar();
         pop_out();
@@ -382,8 +376,9 @@ mod tests {
         told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
         pop_out();
         assert_eq!(tells(&calls), [json!({ "name": "chat:s1", "message": subagents::pop_message("a1b2c3d4e5f60718a", "count lines"), "write": false })]);
-        assert_eq!(with(|tab| tab.session.is_empty()), Some(true));
-        assert_eq!(named(&calls).as_deref(), Some("subagent-side"));
+        // Told first, then closed: a closed page tells nobody.
+        let last: Vec<_> = calls.borrow().iter().rev().take(2).map(|(method, params)| (method.clone(), params["id"].clone())).collect();
+        assert_eq!(last, [("closeView".to_owned(), json!("subagent")), ("tellPage".to_owned(), Value::Null)]);
     }
 
     #[test]
