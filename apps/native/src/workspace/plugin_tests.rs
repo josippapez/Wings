@@ -5284,7 +5284,7 @@ fn a_zooming_picture_in_a_pages_dialog_draws_over_it_when_the_page_has_terminals
 
 /// A chat page that shows each terminal Wings tells it of in the start of a floating split, and a card in its end once its
 /// button is pressed, which counts how often it was asked to close.
-fn terminals_beside_float() -> String {
+pub(super) fn terminals_beside_float() -> String {
     fake::script("page", move || {
         let (mut panes, mut open, mut closed) = (Vec::new(), false, 0);
         move |cx: &mut Cx<'_>, hear: Hear<'_>| {

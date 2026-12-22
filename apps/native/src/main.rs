@@ -187,7 +187,10 @@ fn run() -> Result<(), String> {
                     {
                         eprintln!("Could not confirm update startup: {error}");
                     }
-                    cx.activate(true);
+                    // A script's check stays behind the person's other windows, whose typing it would take.
+                    if !(cfg!(debug_assertions) && std::env::var_os("WINGS_DRAW_WHILE_HIDDEN").is_some()) {
+                        cx.activate(true);
+                    }
                 });
             })
             .detach();

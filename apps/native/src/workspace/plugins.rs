@@ -264,6 +264,20 @@ impl Workspace {
             .collect()
     }
 
+    /// Closes the tab whose page asked (`closeTab`), in whichever project it is: one in a project behind the shown one
+    /// asked too, and stayed open.
+    pub(super) fn close_tab_of_page(&mut self, state: &crate::page::plugin::FrameState, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.all_plugin_tabs().find(|(_, tab)| tab.state.same(state)).map(|(project, _)| project.to_path_buf()) else {
+            return;
+        };
+        let close = |w: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(index) = w.shown.plugin_tabs.iter().position(|tab| tab.state.same(state)) {
+                w.close_plugin_tab(index, window, cx);
+            }
+        };
+        if project == self.config.project { close(self, window, cx) } else { self.in_project(project, window, cx, close) }
+    }
+
     /// Stops the page's frame, and shows the tab next to it, as closing a terminal does.
     pub(super) fn close_plugin_tab(
         &mut self,

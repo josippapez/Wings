@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.247 · 2026-12-22
+
+- **A plugin's popover is over the sidebar's times**: while the chat had a card or dialog open over its terminals, the times of the Agents list showed through a popover like Cyclops'.
+- **A page can close its own tab in any project**: `closeTab` did nothing for a tab of a project that wasn't on screen.
+- **Browser extensions stop once the last web page closes**: a password manager like Bitwarden kept running, about 100 MB, until Wings quit. It now stops 10 seconds after the last page closes and starts again with the next one, and keeps what it stored. A vault set to lock after a time may lock up to 5 minutes late while no page is open.
+- **Plugins since 0.2.246**: Browser 0.15.0 has Close all in its settings, which closes every open Browser tab, yours and agents', in every open project and window. Chat 0.116.12 folds a finished turn's long list of progress notes to its last three, always shows an edit to allow as a diff, and has a tidier menu and new chat. Chat 0.116.13 closes the sidebar when you pop a subagent out into a tab, whose header is now one line. Chat 0.116.14 keeps a background subagent in the Helpers list after a plugin update, a restart or a reload. HUD 0.11.2 counts the context share of 1M tokens on the models that have them.
+
 ## 0.2.246 · 2026-12-21
 
 - **A plugin update that needs a newer Wings says so**: it was left out, so Settings, Plugins said everything was up to date. Its row and page now say which Wings it needs, with an Update Wings button, it counts under Updates, and Check for updates says it too.

@@ -95,6 +95,30 @@ thread_local! {
     static FADE: Cell<f32> = const { Cell::new(1.0) };
 }
 
+#[cfg(all(test, feature = "test-support"))]
+thread_local! {
+    /// What the window's last draw painted of the live slots and the overlays, first to last (`painted`).
+    static PAINTED: RefCell<Vec<Painted>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A live slot, by name, or an overlay (`cover`), by its size, as a draw painted it, for tests of what is over what.
+#[cfg(all(test, feature = "test-support"))]
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Painted {
+    Live(SharedString),
+    Cover(gpui::Size<Pixels>),
+}
+
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn note_painted(what: Painted) {
+    PAINTED.with_borrow_mut(|painted| painted.push(what));
+}
+
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn painted() -> Vec<Painted> {
+    PAINTED.with_borrow(Clone::clone)
+}
+
 /// Runs `draw`, the drawing of the piece `piece` of the window `id`, so the slots it leaves are its own.
 pub fn drawing_piece<R>(piece: impl Into<Piece>, id: WindowId, draw: impl FnOnce() -> R) -> R {
     let piece = piece.into();
@@ -404,6 +428,8 @@ pub fn forget_view(view: EntityId) {
 /// window, before its pieces with slots draw themselves, and before anything says it puts a view on screen
 /// (`place_view`): the workspace does it first in its draw, `spinner_layer` elsewhere.
 pub fn start_draw(id: WindowId) {
+    #[cfg(all(test, feature = "test-support"))]
+    PAINTED.with_borrow_mut(Vec::clear);
     // A cover's name needs to be its own only in its piece's draw: names start again, so a piece's covers drawn again
     // take the places of its last ones.
     NEXT_COVER.with(|next| next.set(0));
@@ -578,12 +604,14 @@ impl Element for Cover {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(all(test, feature = "test-support"))]
+        note_painted(Painted::Cover(_bounds.size));
         self.element.paint(window, cx);
     }
 }

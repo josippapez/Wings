@@ -514,8 +514,8 @@ pub(super) fn counts() -> (usize, usize) {
 }
 
 /// How long CEF's work goes on running on its own once the last page or popup closed. Chromium ends a closed page's
-/// process and lets the extensions' workers go idle and stop only while its work runs: stopped at once, the closed page's
-/// process (194 MB) and Bitwarden's (109 MB) stayed with every Browser tab closed.
+/// process, and an extension's once its worker stopped (`extensions::rest`), only while its work runs: stopped at once,
+/// the closed page's process (194 MB) and Bitwarden's (109 MB) stayed with every Browser tab closed.
 const WIND_DOWN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A page or a popup closed. After the last, CEF's work runs on its own for `WIND_DOWN`, then only when CEF asks.
@@ -531,7 +531,25 @@ pub fn gone() {
     if open > 0 {
         return;
     }
-    let when = dispatch2::DispatchTime::try_from(WIND_DOWN).unwrap_or(dispatch2::DispatchTime::NOW);
+    stop_work_after(WIND_DOWN, round);
+}
+
+/// CEF's work runs on its own for a while with no page open, so an extension's worker that woke and is stopped
+/// (`extensions::rest`) goes and its process ends. Nothing while the work runs on its own anyway.
+pub fn work_a_while() {
+    if pump::fallback() {
+        return;
+    }
+    pump::set_fallback(true);
+    stop_work_after(WORK_A_WHILE, RUNTIME.with_borrow(|runtime| runtime.wind_down));
+}
+
+/// How long that is: a stopped worker's process ended within 5 s, after up to 5 s for its alarms.
+const WORK_A_WHILE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// CEF's work stops running on its own in `wait`, unless a page opened since `round`.
+fn stop_work_after(wait: std::time::Duration, round: u64) {
+    let when = dispatch2::DispatchTime::try_from(wait).unwrap_or(dispatch2::DispatchTime::NOW);
     let _ = dispatch2::DispatchQueue::main().after(when, move || {
         if RUNTIME.with_borrow(|runtime| runtime.open == 0 && runtime.wind_down == round) {
             pump::set_fallback(false);

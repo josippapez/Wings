@@ -810,3 +810,50 @@ fn a_web_page_is_placed_again_in_the_zoomed_windows_points() {
     let zoomed = placed(&did.borrow()[before..]).expect("placed again for the zoom");
     assert_eq!(zoomed, crate::ui::zoom::scale_bounds(at, 1.1));
 }
+
+/// Close all in the Browser's settings, both as they ship: every Browser tab goes, one in a project that isn't on screen
+/// too, its web view with it, and the settings say how many.
+#[test]
+fn close_all_in_the_browsers_settings_closes_its_tabs_in_every_open_project() {
+    let data = Data::temp();
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/browser");
+    data.install_folder(&shipped, "browser-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the Browser never started", |w| w.plugins.len() == 1);
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    let (did, _tells) = record(id);
+    let made = |did: &[Did]| did.iter().filter(|did| matches!(did, Did::Made { .. })).count();
+    let ended = |did: &[Did]| did.iter().filter(|did| matches!(did, Did::Ended)).count();
+    let open = |window: &mut TestAppWindow<Workspace>, url: &str| {
+        let args = Some(json!({ "url": url }));
+        window.update(|w, window, cx| assert!(w.open_plugin_view("browser", "browser", args, window, cx)));
+    };
+    open(&mut window, "https://a.example/");
+    until(&app, &mut window, "the first page never showed", |_| made(&did.borrow()) == 1);
+    let other = data.paths().dir.join("other-project");
+    std::fs::create_dir_all(&other).unwrap();
+    window.update(|w, window, cx| w.switch_project(other, window, cx));
+    open(&mut window, "https://b.example/");
+    until(&app, &mut window, "the second page never showed", |_| made(&did.borrow()) == 2);
+    settle(&app, &mut window);
+
+    let settings = window.update(|w, _, cx| {
+        let installed = &w.plugins[0];
+        let (host, source) = (installed.host.clone(), installed.settings.as_ref().unwrap().source.clone());
+        gpui::AppContext::new(cx, |cx| crate::page::PageView::in_plugin(&host, &source, cx))
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut wait = |window: &mut TestAppWindow<Workspace>, words: &str| {
+        while !window.read(|_, cx| settings.read(cx).text().contains(words)) {
+            assert!(std::time::Instant::now() < deadline, "the settings never said {words}");
+            app.run_until_parked();
+            window.draw();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait(&mut window, "Close all tabs");
+    assert!(window.update(|_, _, cx| settings.read(cx).press("Close all", 0)));
+    until(&app, &mut window, "a Browser tab stayed open", |w| w.all_plugin_tabs().count() == 0);
+    wait(&mut window, "Closed 2 tabs.");
+    until(&app, &mut window, "a web view outlived its tab", |_| ended(&did.borrow()) == 2);
+}

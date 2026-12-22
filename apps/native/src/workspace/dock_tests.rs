@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Active, NotifyWorkspace, Workspace,
-    plugin_tests::{open_plugins, said, settled, text_page, until},
+    plugin_tests::{open_plugins, said, settled, terminals_beside_float, text_page, until},
 };
 use crate::{
     installed::fixture::Data,
@@ -544,6 +544,71 @@ fn a_pinned_plugin_without_a_status_shows_its_popover_page_when_you_point_at_its
     app.advance_clock(std::time::Duration::from_millis(250));
     app.run_until_parked();
     window.read(|w, _| assert_eq!(w.plugin_ui.popover.open, None));
+}
+
+/// The times in the sidebar's Agents list are under a plugin's popover, also while the chat in front has a card open over
+/// its terminals, which draws the window's layers later: they drew over the popover then.
+#[test]
+fn a_plugins_popover_is_over_the_agents_times_while_the_chats_card_is_over_its_terminals() {
+    use crate::{
+        agents::{Agent, AgentKind, AgentState},
+        ui::slots::{Painted, painted},
+    };
+    let data = Data::temp();
+    data.install_script(
+        "timer",
+        json!({ "contributes": { "sidebars": [{ "id": "tracker", "title": "Cyclops", "page": "dist/sidebar.html", "icon": "clock",
+            "popover": { "page": "dist/popover.html", "width": 360, "height": 240 } }] } }),
+        &fake::script("main", || |_: &mut Cx<'_>, _: Hear<'_>| {}),
+        &[("sidebar", &text_page("In the sidebar")), ("popover", &text_page("In the popover"))],
+        "timer-scope",
+    );
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents", "terminals"], "views": views } }), &fake::idle("main"),
+        &[("chat", &terminals_beside_float())], "chatty-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == 2);
+    let page = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        let tab = w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap();
+        let (id, page) = (tab.id, tab.page.clone());
+        w.sample_page_terminal(id, "make all", window, cx);
+        page
+    });
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    until(&app, &mut window, "the terminal never showed", |_| !crate::ui::slots::shown(id, crate::page::TERMINALS).is_empty());
+    let started = now_ms() as u64 - 3_600_000;
+    window.update(|w, _, _| {
+        w.prefs.dock_pins = Some(vec!["timer".to_owned()]);
+        w.agents.insert(77, Agent {
+            pane_id: "77".into(), space_id: w.project_key(), pid: 1, kind: AgentKind::Claude, session_id: None,
+            name: Some("Fix checkout".into()), state: AgentState::Working, waiting_for: None, args: Vec::new(), launcher: None,
+            started_at: started, state_since: Some(started), direct: true, summary: None, weak_name: false, claude_dir: None,
+        });
+    });
+    redraw(&mut window);
+    window.simulate_mouse_move(spot("dock-chip:timer").expect("the plugin's icon").center());
+    window.draw();
+    app.advance_clock(std::time::Duration::from_millis(310));
+    settle(&app, &mut window);
+    let popover = Painted::Cover(gpui::size(gpui::px(360.0), gpui::px(240.0)));
+    let age = Painted::Live("agent-age-77".into());
+    for card in [false, true] {
+        if card {
+            assert!(window.update(|_, _, cx| page.read(cx).press("Usage", 0)));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !window.read(|_, cx| page.read(cx).covers_terminals()) {
+                assert!(std::time::Instant::now() < deadline, "the chat's card never opened");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                settle(&app, &mut window);
+            }
+        }
+        // Every piece painted anew: one drawn from its cache notes nothing. The update draws the window as it ends.
+        window.update(|_, window, _| window.refresh());
+        let painted = painted();
+        let at = |what: &Painted| painted.iter().position(|painted| painted == what).unwrap_or_else(|| panic!("card {card}: no {what:?} in {painted:?}"));
+        assert!(at(&age) < at(&popover), "card {card}: the agent's time is drawn over the popover: {painted:?}");
+    }
 }
 
 /// Twelve plugins that all say something for every project: more rows than the Plugins list shows at once.

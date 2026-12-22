@@ -5,12 +5,13 @@ use crate::{
     address::Engine,
     agent_settings, engine_settings, site_settings,
     extension::{Staged, dialog_for},
-    history, settings,
+    history, protocol::{CLOSE_ALL, CLOSED}, settings,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap};
 use wings_plugin::{
     host::{self, Stage},
+    messages,
     task::spawn,
     ui::{self, Entry, Node, actions, button, column_page, confirm, dialog, entry, error_state, icon_button, icons, image, muted, notice, rows_card, section, select, setting, setting_field, setting_toggle, spinner, stack, text, toast, toolbar},
 };
@@ -87,6 +88,10 @@ struct Page {
     confirm_clear: bool,
     clearing: bool,
     cleared: Option<Result<(), String>>,
+    /// How many tabs said they closed since the person last pressed Close all: none until they do.
+    closed: Option<u64>,
+    /// The pages are being asked to close.
+    closing: bool,
 }
 
 const PICK: &str = "pick";
@@ -156,6 +161,37 @@ thread_local! {
 
 fn with<R>(change: impl FnOnce(&mut Page) -> R) -> R {
     PAGE.with(|page| change(&mut page.borrow_mut()))
+}
+
+/// How long the pages have to say what they closed: each does in the turn it hears of it.
+const CLOSE_MS: u32 = 500;
+
+/// Closes every Browser page that runs, in every project and window, with all of its tabs.
+fn close_all() {
+    if with(|page| std::mem::replace(&mut page.closing, true)) {
+        return;
+    }
+    with(|page| page.closed = Some(0));
+    messages::tell(CLOSE_ALL, &Value::Null);
+    spawn(async {
+        host::sleep(CLOSE_MS).await;
+        with(|page| page.closing = false);
+    });
+}
+
+fn heard_closed(tabs: &Value) {
+    with(|page| page.closed = Some(page.closed.unwrap_or_default() + tabs.as_u64().unwrap_or_default()));
+}
+
+/// What the row says: what Close all does, or what it did.
+fn close_words(closed: Option<u64>, closing: bool) -> String {
+    match closed {
+        None => "Yours and agents', in every open project and window. Frees the memory their pages use.".into(),
+        Some(_) if closing => "Closing…".into(),
+        Some(0) => "No tabs were open.".into(),
+        Some(1) => "Closed 1 tab.".into(),
+        Some(tabs) => format!("Closed {tabs} tabs."),
+    }
 }
 
 fn load_sources() {
@@ -464,6 +500,7 @@ fn view() -> Vec<Node> {
     PAGE.with(|page| {
         let page = page.borrow();
         let engines: Vec<(String, String)> = Engine::ALL.iter().map(|engine| (engine.id().to_owned(), engine.label().to_owned())).collect();
+        let tabs = section("Tabs", None, [rows_card([setting("Close all tabs", &close_words(page.closed, page.closing), button("Close all", "outline", page.closing, close_all).size("sm"))])]);
         let search = section(
             "Search",
             None,
@@ -501,7 +538,7 @@ fn view() -> Vec<Node> {
         });
         // A toast floats over the page's foot wherever it is scrolled to: below a long list of extensions a notice went unseen.
         let problem = (page.staged.is_none()).then(|| page.problem.as_deref().map(|problem| toast("danger", problem, dismiss).key("problem"))).flatten();
-        let column = stack().prop("gap", "l").children(engine_settings::view()).children([search, privacy]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view()).maybe(site_settings::view());
+        let column = stack().prop("gap", "l").children(engine_settings::view()).children([tabs, search, privacy]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view()).maybe(site_settings::view());
         let dialog = page.staged.as_ref().map(|staged| dialog_for(staged, page.adding, page.problem.as_deref(), cancel, add));
         vec![column_page(toolbar("Browser", None), std::iter::once(column).chain(dialog).chain(remove_dialog(&page))).toasts(problem.into_iter().chain(agent_settings::problem()).chain(site_settings::problem()))]
     })
@@ -514,6 +551,7 @@ pub fn start() {
     site_settings::load();
     load_sources();
     load_extensions();
+    messages::on(CLOSED, heard_closed);
     wings_plugin::run(view);
 }
 
@@ -531,6 +569,17 @@ mod tests {
     fn a_source_is_named_by_its_browser_and_profile() {
         assert_eq!(source("c", "Chrome", "Josip").label(), "Chrome, Josip");
         assert_eq!(source("s", "Safari", "").label(), "Safari");
+    }
+
+    #[test]
+    fn close_all_counts_what_each_page_says_it_closed() {
+        close_all();
+        assert_eq!(with(|page| close_words(page.closed, page.closing)), "Closing…");
+        heard_closed(&json!(3));
+        heard_closed(&json!(2));
+        assert_eq!(with(|page| close_words(page.closed, false)), "Closed 5 tabs.");
+        assert_eq!(close_words(Some(1), false), "Closed 1 tab.");
+        assert_eq!(close_words(Some(0), false), "No tabs were open.");
     }
 
     #[test]

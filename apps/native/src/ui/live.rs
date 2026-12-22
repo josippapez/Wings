@@ -348,6 +348,8 @@ fn paint(id: WindowId, kind: Kind, now: Duration, laid: Vec<Laid>, window: &mut 
                 continue;
             }
         }
+        #[cfg(all(test, feature = "test-support"))]
+        slots::note_painted(slots::Painted::Live(name.clone()));
         window.with_text_style(Some(style), |window| {
             window.with_content_mask(Some(slot.mask), |window| element.paint(window, cx))
         });

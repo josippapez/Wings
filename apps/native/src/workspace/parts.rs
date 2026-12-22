@@ -84,7 +84,9 @@ pub(super) struct Parts {
     /// The pieces' spinners, and what moves in the pages a piece puts on screen (spinners, pulsing lines, counting lines),
     /// each kind a view of its own, so a step of them draws none of the pieces again (`ui::live`).
     pub(super) spinners: Entity<Layer>,
-    pub(super) view_layers: [Entity<Layer>; 5],
+    pub(super) view_layers: [Entity<Layer>; 4],
+    /// Of those, the words under the pointer and what a page's own dialog draws in a layer (a zoomed picture), over the rest.
+    pub(super) hovers: Entity<Layer>,
     /// What moves in the sidebar's popups, over them (`Kind::Popups`).
     pub(super) popups: Entity<Layer>,
     /// The performance readout (`ui::readout`), a view of its own so its update draws none of the pieces.
@@ -126,7 +128,8 @@ impl Parts {
             card: cx.new(|cx| super::sidebar::highlight::HighlightLayer::new(workspace, cx)),
             backdrop: cx.new(|_| crate::ui::BackdropLayer::default()),
             spinners: cx.new(|_| Layer::new(Kind::Spinners)),
-            view_layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| Layer::new(kind))),
+            view_layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Progress].map(|kind| cx.new(|_| Layer::new(kind))),
+            hovers: cx.new(|_| Layer::new(Kind::Hovers)),
             popups: cx.new(|_| Layer::new(Kind::Popups)),
             readout: cx.new(|_| crate::ui::readout::Readout::new()),
             fields: cx.new(|_| crate::text_field::FieldLayer),

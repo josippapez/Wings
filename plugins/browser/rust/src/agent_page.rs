@@ -17,7 +17,7 @@ use crate::{
     address::{host_of, resolve},
     browser_page::{self, tabs_changed, with},
     settings,
-    protocol::{ANNOUNCE, WAIT_POLL_MS, WHO, cmd_name},
+    protocol::{ANNOUNCE, CLOSE_ALL, WAIT_POLL_MS, WHO, cmd_name},
     wait::within,
 };
 use serde_json::{Value, json};
@@ -116,6 +116,7 @@ pub fn start(args: Option<&Value>) {
     let name = cmd_name(&agent(|agent| agent.id.clone()));
     messages::answer(&name, |op| async move { run(op).await });
     messages::on(WHO, |_| announce(true));
+    messages::on(CLOSE_ALL, |_| crate::browser_page::close_page());
     host::on_focus(|_| announce(false));
     host::on_placed(|placed, opener| agent(|agent| (agent.placed, agent.opener) = (placed.to_owned(), opener.clone())));
     spawn(async {

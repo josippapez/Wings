@@ -6,7 +6,8 @@
 //! The DevTools protocol has no badges, so each loaded extension's worker is followed over the pipe as it starts
 //! (`Target.setAutoAttach`), and Wings' hook in it (`BADGE_HOOK`) reads its badges once, then again after every
 //! `action.setBadgeText`, and tells them to a binding only that session has: no polling. A followed worker stays running
-//! while Chromium does, as one with DevTools open does; workers of sites and of other extensions run on untouched.
+//! while a page is open, as one with DevTools open does, and stops once none is (`pages_open`); workers of sites and of
+//! other extensions run on untouched.
 //!
 //! Chromium forgets an extension loaded this way at its next start (`ExtensionPrefs::CleanUpCdpInstalledExtensions`),
 //! so each run loads only what passes Wings' check that run.
@@ -70,9 +71,11 @@ thread_local! {
     static POPUP_OPEN: RefCell<Option<Popup>> = const { RefCell::new(None) };
     /// The badges each extension set, by the browser context its worker runs in and its Chromium id (`BADGE_HOOK`).
     static BADGES: RefCell<HashMap<(String, String), Badges>> = RefCell::default();
-    /// The extension workers followed, by their session on the browser target, with their browser context and their
-    /// extension's Chromium id.
-    static WORKERS: RefCell<HashMap<String, (String, String)>> = RefCell::default();
+    /// The extension workers followed, by their session on the browser target.
+    static WORKERS: RefCell<HashMap<String, Worker>> = RefCell::default();
+    /// The repeating alarms slowed while no page is open (`SLOW_ALARMS`), each name with its own minutes, by the browser
+    /// context and the Chromium id of their extension.
+    static SLOWED: RefCell<HashMap<(String, String), serde_json::Map<String, Value>>> = RefCell::default();
     /// Each profile's browser context, as the DevTools protocol names it, learned as extensions load in it.
     static CONTEXTS: RefCell<HashMap<Profile, String>> = RefCell::default();
     /// The kept contexts of plugins that use the Browser's extensions, ready for them (`context_ready`): one the Browser
@@ -83,9 +86,35 @@ thread_local! {
     static COPIES: RefCell<HashMap<String, (std::path::PathBuf, Vec<String>)>> = RefCell::default();
     /// The extension whose popup lost the keyboard last, when, and where the pointer was then.
     static CLOSED: RefCell<Option<Closed>> = const { RefCell::new(None) };
-    /// A page or a popup is open, so the added extensions' workers are followed (`pages_open`).
+    /// A page or a popup is open, so the added extensions' workers run on (`pages_open`).
     static AWAKE: Cell<bool> = const { Cell::new(true) };
+    /// How many times the last page or popup closed: a stop waiting from an earlier time does nothing.
+    static ROUND: Cell<u64> = const { Cell::new(0) };
 }
+
+/// An extension's worker that is followed.
+#[derive(Clone, Debug)]
+struct Worker {
+    /// Its target, which closing stops it by.
+    target: String,
+    /// The browser context it runs in.
+    context: String,
+    /// Its extension's Chromium id.
+    chrome: String,
+}
+
+impl Worker {
+    fn key(&self) -> (String, String) {
+        (self.context.clone(), self.chrome.clone())
+    }
+}
+
+/// How long the added extensions' workers run on once the last page or popup closed, and one that wakes while none is
+/// open: a page opened again right away finds them running, and one that woke does what it woke for.
+const REST_AFTER: Duration = Duration::from_secs(10);
+/// How long a worker has to slow its alarms before it is stopped all the same: Bitwarden's took over 4 s to answer now
+/// and then while it started.
+const SLOW_WITHIN: Duration = Duration::from_secs(5);
 
 /// Every target Chromium runs, its kind, address and whether DevTools is attached: for the debug control.
 pub(super) fn print_targets() {
@@ -101,26 +130,98 @@ pub(super) fn print_targets() {
     });
 }
 
-/// Whether any page or popup is open. With none, the added extensions' workers are let go, since a followed worker never
-/// stops: Chromium then stops one once it is idle, as it does any extension's (one that keeps itself running, as
-/// Bitwarden does, runs on), and what they stored stays. Once a page opens again, those running are followed again.
+/// Whether any page or popup is open. `REST_AFTER` the last closed, the added extensions' workers stop (`rest`), as
+/// nothing uses them then: Bitwarden's kept 100 MB. What an extension stored stays, what it keeps for the session
+/// included, and Chromium starts its worker again for the next page's events.
 pub fn pages_open(open: bool) {
     if AWAKE.replace(open) == open {
         return;
     }
     if open {
-        let mut chromes: Vec<String> = LOADED.with_borrow(|loaded| loaded.iter().map(|loaded| loaded.chrome.clone()).collect());
-        chromes.dedup();
-        for chrome in chromes {
-            follow_running(&chrome);
+        return WORKERS.with_borrow(|workers| workers.iter().for_each(|(session, worker)| restore_alarms(session, worker)));
+    }
+    ROUND.set(ROUND.get() + 1);
+    rest_soon();
+}
+
+/// `rest`, in `REST_AFTER`, unless a page opened since.
+fn rest_soon() {
+    let round = ROUND.get();
+    after(REST_AFTER, move || {
+        if ROUND.get() == round {
+            rest();
         }
+    });
+}
+
+fn after(wait: Duration, then: impl FnOnce() + Send + 'static) {
+    let when = dispatch2::DispatchTime::try_from(wait).unwrap_or(dispatch2::DispatchTime::NOW);
+    let _ = dispatch2::DispatchQueue::main().after(when, then);
+}
+
+/// Stops the followed workers while no page is open, their alarms slowed first: an alarm starts a stopped worker again,
+/// and Bitwarden's come every 10 s.
+fn rest() {
+    let workers = WORKERS.with_borrow(|workers| workers.clone());
+    if AWAKE.get() || workers.is_empty() {
         return;
     }
-    let sessions: Vec<String> = WORKERS.with_borrow_mut(|workers| workers.drain().map(|(session, _)| session).collect());
-    for session in sessions {
+    runtime::work_a_while();
+    for (session, worker) in workers {
+        let (of_session, slowed) = (session.clone(), worker.clone());
+        ask_in(Some(&session), "Runtime.evaluate", json!({ "expression": SLOW_ALARMS, "awaitPromise": true, "returnByValue": true }), move |answer| {
+            if let Some(alarms) = answer.ok().and_then(|answer| answer["result"]["value"].as_object().cloned()) {
+                SLOWED.with_borrow_mut(|all| all.entry(slowed.key()).or_default().extend(alarms));
+            }
+            match AWAKE.get() {
+                true => restore_alarms(&of_session, &slowed),
+                false => stop(&of_session),
+            }
+        });
+        after(SLOW_WITHIN, move || stop(&session));
+    }
+}
+
+/// Stops the worker followed as `session`, if it still runs and no page is open. Closing its target only stops it
+/// (`ServiceWorkerDevToolsAgentHost::Close`), where uninstalling its extension would delete what it stored.
+fn stop(session: &str) {
+    if AWAKE.get() {
+        return;
+    }
+    if let Some(worker) = WORKERS.with_borrow_mut(|workers| workers.remove(session)) {
+        ask("Target.closeTarget", json!({ "targetId": worker.target }), |_| {});
+        // Let go, so Chromium drops the stopped target, and tells of the worker's next start as of any.
         ask("Target.detachFromTarget", json!({ "sessionId": session }), |_| {});
     }
 }
+
+/// Gives the alarms of the worker followed as `session` slowed while no page was open their own pace back.
+fn restore_alarms(session: &str, worker: &Worker) {
+    let Some(alarms) = SLOWED.with_borrow_mut(|all| all.remove(&worker.key())).filter(|alarms| !alarms.is_empty()) else { return };
+    ask_in(Some(session), "Runtime.evaluate", json!({ "expression": format!("({RESTORE_ALARMS})({})", Value::Object(alarms)) }), |_| {});
+}
+
+/// Run in a worker about to stop: its alarms that repeat more often than every 5 minutes do so every 5, and it answers
+/// with each one's own minutes. Not cleared, so what an extension does on time while no page is open still happens, a
+/// password vault locking itself above all.
+const SLOW_ALARMS: &str = r#"(async () => {
+  const slowed = {};
+  for (const alarm of (await globalThis.chrome?.alarms?.getAll()) ?? []) {
+    if (!alarm.periodInMinutes || alarm.periodInMinutes >= 5) continue;
+    await chrome.alarms.create(alarm.name, { periodInMinutes: 5 });
+    slowed[alarm.name] = alarm.periodInMinutes;
+  }
+  return slowed;
+})()"#;
+
+/// Run in a worker once a page is open, with what `SLOW_ALARMS` answered: those still slowed repeat as they did. One the
+/// extension cleared or made anew since is left as it is.
+const RESTORE_ALARMS: &str = r#"async (slowed) => {
+  for (const alarm of await chrome.alarms.getAll()) {
+    const own = Object.hasOwn(slowed, alarm.name) && slowed[alarm.name];
+    if (own && alarm.periodInMinutes === 5) await chrome.alarms.create(alarm.name, { periodInMinutes: own });
+  }
+}"#;
 
 /// Asks the browser target `method` with `params`, and `done` hears its answer.
 pub(super) fn ask(method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
@@ -130,9 +231,11 @@ pub(super) fn ask(method: &str, params: Value, done: impl FnOnce(Result<Value, S
 /// `ask`, of the target attached as `session` (an extension's worker), or of the browser target for none.
 fn ask_in(session: Option<&str>, method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
     let id = NEXT.replace(NEXT.get() + 1);
+    #[cfg(test)]
+    tests::SENT.with_borrow_mut(|sent| sent.push((id, session.map(str::to_owned), method.to_owned(), params.clone())));
     let message = super::devtools::request(id, method, params, session);
     ASKED.with_borrow_mut(|asked| asked.insert(id, Box::new(done)));
-    if !runtime::send(message.as_bytes()) {
+    if !runtime::send(message.as_bytes()) && !cfg!(test) {
         if let Some(done) = ASKED.with_borrow_mut(|asked| asked.remove(&id)) {
             done(Err("Chromium can't load extensions in this run of Wings".into()));
         }
@@ -168,8 +271,8 @@ pub fn heard(message: &[u8]) {
         match message["method"].as_str() {
             Some("Target.attachedToTarget") => worker_started(params),
             Some("Target.detachedFromTarget") => {
-                if let Some((_, chrome)) = params["sessionId"].as_str().and_then(|session| WORKERS.with_borrow_mut(|workers| workers.remove(session))) {
-                    eprintln!("[chromium] no longer following an extension's worker: {chrome}");
+                if let Some(worker) = params["sessionId"].as_str().and_then(|session| WORKERS.with_borrow_mut(|workers| workers.remove(session))) {
+                    eprintln!("[chromium] no longer following an extension's worker: {}", worker.chrome);
                 }
             }
             Some("Runtime.bindingCalled") if params["name"] == BADGE_BINDING => {
@@ -255,15 +358,20 @@ fn worker_started(params: &Value) {
     let Some(session) = params["sessionId"].as_str() else { return };
     let url = params["targetInfo"]["url"].as_str().unwrap_or_default();
     let chrome = url.strip_prefix("chrome-extension://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
-    // One that wakes while no page is open (an alarm) runs on alone, so it can stop again.
-    let added = AWAKE.get() && !chrome.is_empty() && LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded.chrome == chrome));
+    let added = !chrome.is_empty() && LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded.chrome == chrome));
     ask_in(Some(session), "Runtime.runIfWaitingForDebugger", json!({}), |_| {});
     if !added {
         return ask("Target.detachFromTarget", json!({ "sessionId": session }), |_| {});
     }
-    let context = params["targetInfo"]["browserContextId"].as_str().unwrap_or_default();
-    if WORKERS.with_borrow_mut(|workers| workers.insert(session.to_owned(), (context.to_owned(), chrome.to_owned()))).is_some() {
+    let of = |field: &str| params["targetInfo"][field].as_str().unwrap_or_default().to_owned();
+    let worker = Worker { target: of("targetId"), context: of("browserContextId"), chrome: chrome.to_owned() };
+    if WORKERS.with_borrow_mut(|workers| workers.insert(session.to_owned(), worker.clone())).is_some() {
         return;
+    }
+    match AWAKE.get() {
+        true => restore_alarms(session, &worker),
+        // An alarm of its, say, woke it.
+        false => rest_soon(),
     }
     // After it runs, so its `chrome.action` is there.
     ask_in(Some(session), "Runtime.enable", json!({}), |_| {});
@@ -292,7 +400,7 @@ fn follow_running(chrome: &str) {
 
 /// A followed worker told its extension's badges: the pages show them.
 fn badges_heard(session: &str, payload: &str) {
-    let (Some((context, chrome)), Some(badges)) = (WORKERS.with_borrow(|workers| workers.get(session).cloned()), Badges::read(payload)) else { return };
+    let (Some(Worker { context, chrome, .. }), Some(badges)) = (WORKERS.with_borrow(|workers| workers.get(session).cloned()), Badges::read(payload)) else { return };
     let changed = BADGES.with_borrow_mut(|all| all.insert((context.clone(), chrome), badges.clone()).is_none_or(|was| was != badges));
     if changed {
         let profiles: Vec<Profile> = CONTEXTS.with_borrow(|contexts| contexts.iter().filter(|(_, id)| **id == context).map(|(profile, _)| profile.clone()).collect());
@@ -379,6 +487,7 @@ pub fn released(profile: &Profile) {
     // The profile loaded again is a browser context of its own.
     if let Some(context) = CONTEXTS.with_borrow_mut(|contexts| contexts.remove(profile)) {
         BADGES.with_borrow_mut(|badges| badges.retain(|(of, _), _| *of != context));
+        SLOWED.with_borrow_mut(|slowed| slowed.retain(|(of, _), _| *of != context));
     }
 }
 
@@ -1253,6 +1362,108 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A request `ask_in` sent: its id, the session it went to, its method and its params.
+    type Sent = (u64, Option<String>, String, Value);
+
+    thread_local! {
+        pub(super) static SENT: RefCell<Vec<Sent>> = RefCell::default();
+    }
+
+    /// The requests sent since the last call, but for the badges' own.
+    fn sent() -> Vec<Sent> {
+        SENT.take().into_iter().filter(|(_, _, method, params)| !["Runtime.enable", "Runtime.addBinding", "Runtime.runIfWaitingForDebugger"].contains(&method.as_str()) && params["expression"] != BADGE_HOOK).collect()
+    }
+
+    fn methods(sent: &[Sent]) -> Vec<(Option<&str>, &str)> {
+        sent.iter().map(|(_, session, method, _)| (session.as_deref(), method.as_str())).collect()
+    }
+
+    fn tell(message: Value) {
+        heard(message.to_string().as_bytes());
+    }
+
+    fn worker_starts(session: &str, target: &str, chrome: &str) {
+        tell(json!({ "method": "Target.attachedToTarget", "params": { "sessionId": session, "targetInfo": { "targetId": target, "browserContextId": "context", "url": format!("chrome-extension://{chrome}/background.js") } } }));
+    }
+
+    fn vault_loaded() {
+        let into = Profile { plugin: "browser".into(), scope: "scope".into(), dir: "/data/web".into(), partition: String::new() };
+        LOADED.set(vec![Loaded { id: "vault".into(), chrome: "vault".into(), name: "Vault".into(), popup: None, button: true, icon: None, hosts: Vec::new(), into }]);
+    }
+
+    /// With the last page closed an added extension's worker stops, its frequent alarms slowed first, and so does one an
+    /// alarm wakes; nothing uninstalls it, which would delete what it stored. With a page open again it runs on, its
+    /// alarms at their own pace.
+    #[test]
+    fn an_extensions_worker_stops_once_no_page_is_open_and_runs_on_with_the_next() {
+        vault_loaded();
+        worker_starts("s1", "t1", "vault");
+        assert!(sent().is_empty(), "with a page open it runs on");
+
+        pages_open(false);
+        assert!(sent().is_empty(), "not at once: a page may open again right away");
+        rest();
+        let asked = sent();
+        assert_eq!(methods(&asked), [(Some("s1"), "Runtime.evaluate")]);
+        assert_eq!(asked[0].3["expression"], SLOW_ALARMS);
+        tell(json!({ "id": asked[0].0, "result": { "result": { "value": { "lock": 0.5 } } } }));
+        let asked = sent();
+        assert_eq!(methods(&asked), [(None, "Target.closeTarget"), (None, "Target.detachFromTarget")]);
+        assert_eq!(asked[0].3["targetId"], "t1");
+        rest();
+        assert!(sent().is_empty(), "it is stopped once");
+
+        // An alarm wakes it, and it has none to slow now.
+        worker_starts("s2", "t2", "vault");
+        assert!(sent().is_empty(), "it does what it woke for");
+        rest();
+        let asked = sent();
+        tell(json!({ "id": asked[0].0, "result": { "result": { "value": {} } } }));
+        assert_eq!(sent()[0].3["targetId"], "t2");
+
+        pages_open(true);
+        worker_starts("s3", "t3", "vault");
+        let asked = sent();
+        assert_eq!(methods(&asked), [(Some("s3"), "Runtime.evaluate")]);
+        let restored = asked[0].3["expression"].as_str().unwrap();
+        assert!(restored.starts_with(&format!("({RESTORE_ALARMS})")) && restored.ends_with(r#"({"lock":0.5})"#), "{restored}");
+        rest();
+        assert!(sent().is_empty(), "with a page open nothing stops it");
+    }
+
+    /// A page opened while the worker slows its alarms keeps it, its alarms at their own pace again. One that doesn't
+    /// answer stops all the same.
+    #[test]
+    fn a_page_opened_as_an_extensions_worker_stops_keeps_it_and_one_that_doesnt_answer_stops() {
+        vault_loaded();
+        worker_starts("s1", "t1", "vault");
+        pages_open(false);
+        sent();
+        rest();
+        let asked = sent();
+        pages_open(true);
+        tell(json!({ "id": asked[0].0, "result": { "result": { "value": { "lock": 0.5 } } } }));
+        stop("s1");
+        assert_eq!(methods(&sent()), [(Some("s1"), "Runtime.evaluate")], "only its alarms' pace again");
+
+        pages_open(false);
+        rest();
+        sent();
+        stop("s1");
+        assert_eq!(methods(&sent()), [(None, "Target.closeTarget"), (None, "Target.detachFromTarget")]);
+    }
+
+    /// Another extension's worker, a site's say, isn't followed, and nothing stops it.
+    #[test]
+    fn a_worker_of_no_added_extension_is_left_alone() {
+        vault_loaded();
+        worker_starts("s1", "t1", "other");
+        assert_eq!(methods(&sent()), [(None, "Target.detachFromTarget")]);
+        pages_open(false);
+        rest();
+        assert!(sent().is_empty());
+    }
 
     /// A page of a plugin that may use the Browser's extensions shows the buttons of those loaded in its own profile, and
     /// its kept contexts take them as they're ready; a plugin without the permission gets neither, even with one loaded

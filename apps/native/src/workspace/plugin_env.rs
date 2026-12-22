@@ -152,9 +152,7 @@ impl AppEnv {
         .on_close(move |state| {
             let state = state.clone();
             let _ = closing.try_send(UiEvent::Run(Box::new(move |workspace, window, cx| {
-                if let Some(index) = workspace.shown.plugin_tabs.iter().position(|tab| tab.state.same(&state)) {
-                    workspace.close_plugin_tab(index, window, cx);
-                }
+                workspace.close_tab_of_page(&state, window, cx);
             })));
         })
         .on_show(move |state| {

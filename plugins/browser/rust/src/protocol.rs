@@ -4,6 +4,10 @@
 pub const ANNOUNCE: &str = "browser:page";
 pub const WHO: &str = "browser:who";
 
+/// The settings page has every page close under `CLOSE_ALL`, and each says how many tabs it had under `CLOSED` as it goes.
+pub const CLOSE_ALL: &str = "browser:close-all";
+pub const CLOSED: &str = "browser:closed";
+
 /// The name a page answers main's asks under: one for each page, so only that page hears them.
 pub fn cmd_name(id: &str) -> String {
     format!("browser:cmd:{id}")

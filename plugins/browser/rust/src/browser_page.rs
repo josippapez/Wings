@@ -9,6 +9,7 @@ use crate::{
     extension::{Staged, dialog_for},
     pane_chrome,
     history::{self, Entry},
+    protocol::CLOSED,
     settings,
     start_page::{self, RECENT},
     tabs::{Profile, Tab, Tabs},
@@ -18,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use wings_plugin::{
     downloads,
     host::{self, Stage},
+    messages,
     task::spawn,
     ui::{
         Choice, Combobox, ExtensionButton, Node, WebDownload, WebPopup, WebState, actions as dialog_actions, badge, bar, button, combobox_submit, dialog, icon, icon_button, icons, image, menu,
@@ -471,6 +473,12 @@ fn close_shown() {
     } else {
         close_tab(&id);
     }
+}
+
+/// The person closes every Browser tab from the settings page: this page goes with all of its own, and says how many.
+pub(crate) fn close_page() {
+    messages::tell(CLOSED, &with(|page| page.tabs.list.len()).into());
+    drop(host::close_tab());
 }
 
 fn reopen_tab() {
@@ -1471,6 +1479,20 @@ mod tests {
         });
         close_shown();
         assert_eq!(*asked.borrow(), ["closeTab"], "the last tab closes the Wings tab");
+    }
+
+    #[test]
+    fn closing_every_tab_closes_the_page_with_all_of_its_tabs_at_once() {
+        only(Some("https://a.com/"));
+        new_tab();
+        let asked = std::rc::Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        host::testing::answer(move |method, _| {
+            seen.borrow_mut().push(method.to_owned());
+            Ok(Value::Null)
+        });
+        close_page();
+        assert_eq!(*asked.borrow(), ["closeTab"]);
     }
 
     #[test]

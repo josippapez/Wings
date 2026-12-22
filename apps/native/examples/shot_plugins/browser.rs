@@ -333,6 +333,11 @@ pub(super) fn browser(out: PathBuf) {
                 assert!(handle.read_with(&cx, |view, _| view.press("Look", 0)).unwrap(), "no Look button");
                 wait(&mut cx, window, Duration::from_millis(1500));
                 save(&mut cx, window, out.join(format!("browser-settings-look-{width}.png")));
+                // Close all, with no Browser page open here.
+                assert!(handle.read_with(&cx, |view, _| view.press("Close all", 0)).unwrap(), "no Close all button");
+                wait(&mut cx, window, Duration::from_millis(900));
+                assert!(handle.read_with(&cx, |view, _| view.text().contains("No tabs were open.")).unwrap(), "Close all says nothing");
+                save(&mut cx, window, out.join(format!("browser-settings-close-all-{width}.png")));
                 // The trash icon of the added extension asks in a dialog over the page.
                 assert!(handle.read_with(&cx, |view, _| view.press("Remove Bitwarden Password Manager", 0)).unwrap(), "no Remove button");
                 wait(&mut cx, window, Duration::from_millis(500));
