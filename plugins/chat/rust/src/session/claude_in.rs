@@ -52,7 +52,7 @@ impl Session {
                 if self.blocked.iter().any(|blocked| blocked.waits() && blocked.helper.as_deref() == Some(parent)) {
                     for item in sub.items.get(first..).unwrap_or_default() {
                         if let Item::Tool(tool) = item {
-                            crate::blocked::retried(&mut self.blocked, Some(parent), tool);
+                            crate::blocked::retried(&mut self.blocked, &sub.refusals, Some(parent), tool);
                         }
                     }
                 }
@@ -82,9 +82,10 @@ impl Session {
         if self.blocked.iter().any(crate::blocked::Blocked::waits) {
             for item in self.items.get(first..).unwrap_or_default() {
                 if let Item::Tool(tool) = item {
-                    crate::blocked::retried(&mut self.blocked, None, tool);
+                    crate::blocked::retried(&mut self.blocked, &self.refusals, None, tool);
                 }
             }
+            self.settle_ended_helpers();
         }
         // A call's line said again is in the frame of its output, which the same line brings after it.
         self.retitled.clear();
@@ -167,6 +168,21 @@ impl Session {
             .collect();
         for blocked in found {
             crate::blocked::keep(self, blocked);
+        }
+    }
+
+    /// Settles what the helpers that have ended left waiting (`blocked::helper_ended`).
+    fn settle_ended_helpers(&mut self) {
+        let mut helpers: Vec<String> = self.blocked.iter().filter(|blocked| blocked.waits()).filter_map(|blocked| blocked.helper.clone()).collect();
+        helpers.dedup();
+        for helper in helpers {
+            let ended = match self.tasks.iter().find(|task| task.call == helper) {
+                Some(task) => task.ended.is_some(),
+                None => self.items.iter().any(|item| matches!(item, Item::Tool(tool) if tool.id == helper && !self.runs(tool))),
+            };
+            if let Some(sub) = self.subagents.get(&helper).filter(|_| ended) {
+                crate::blocked::helper_ended(&mut self.blocked, &sub.refusals, &helper);
+            }
         }
     }
 

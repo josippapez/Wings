@@ -40,11 +40,14 @@ pub struct Refusal {
     pub kind: Kind,
     /// Why, as a short sentence: "Undermining Oversight".
     pub reason: String,
+    /// The command a hook made of this one, which Claude Code tells the agent to run in its place (`hooked`).
+    pub hooked: Option<String>,
 }
 
 const CLASSIFIER_DENIAL: &str = "Permission for this action was denied by the Claude Code auto mode classifier.";
 const NO_VERDICT: &str = "The server-side auto mode classifier gave no verdict for ";
 const DECLINED: &str = "The user doesn't want to proceed with this tool use.";
+const HOOKED: &str = "The hook produced this input: ";
 
 /// What a failed call's result says about a refusal: its kind and its reason, or None for any other failure.
 pub fn read(output: &str) -> Option<(Kind, String)> {
@@ -63,6 +66,14 @@ pub fn read(output: &str) -> Option<(Kind, String)> {
     output.starts_with(DECLINED).then(|| (Kind::Declined, "You declined it".to_owned()))
 }
 
+/// The command in a no-verdict result that quotes what a hook made of the call: "The hook produced this input:
+/// {"command":"rtk ls"}. In your next response, issue the Bash call once more with exactly that input".
+fn hooked(output: &str) -> Option<String> {
+    let (_, input) = output.split_once(HOOKED)?;
+    let input = serde_json::Deserializer::from_str(input).into_iter::<serde_json::Value>().next()?.ok()?;
+    input["command"].as_str().map(|command| command.trim().to_owned())
+}
+
 /// The refusal `tool`'s failed result `output` says, when it says one.
 pub fn of(tool: &Tool, output: &str) -> Option<Refusal> {
     let (kind, reason) = read(output)?;
@@ -70,7 +81,7 @@ pub fn of(tool: &Tool, output: &str) -> Option<Refusal> {
         Detail::Command(command) => command.clone(),
         _ => tool.summary.clone(),
     };
-    Some(Refusal { tool_id: tool.id.clone(), tool: tool.name.clone(), summary: tool.summary.clone(), command, kind, reason })
+    Some(Refusal { tool_id: tool.id.clone(), tool: tool.name.clone(), summary: tool.summary.clone(), command, kind, reason, hooked: hooked(output).filter(|_| kind == Kind::NotReviewed) })
 }
 
 /// Keeps `refusal`, unless the same call has one already.

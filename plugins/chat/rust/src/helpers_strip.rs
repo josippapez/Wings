@@ -11,7 +11,7 @@
 //! "Needs you" is a helper whose call auto mode blocked and you haven't allowed or dismissed (`Blocked::helper`), or that Claude
 //! Code asks you to allow (`Ask::helper`, from the request's `agent_id` or the call it names). Its row has the card under it
 //! with the buttons the Live stack's blocked card and the conversation's permission card have, and the group shows also while
-//! the strip is folded: the card is nowhere else.
+//! the strip is folded: the card is nowhere else. Several scroll inside the group (`NEEDS_HEIGHT`).
 
 use std::cell::Cell;
 
@@ -30,6 +30,9 @@ use crate::{
 const USERS: [&str; 4] = ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"];
 /// How tall the open list is at most, in points: about four rows. Past it the list scrolls inside.
 const LIST_HEIGHT: u32 = 120;
+/// How tall the cards of several helpers that need you are at most, in points: one whole and part of the next, which says
+/// there are more. Six at full height ran past the window's foot and took the message box with them.
+const NEEDS_HEIGHT: u32 = 300;
 /// The most helpers of earlier turns an opened strip lists when this turn has none.
 const HELPERS_LISTED: usize = 10;
 /// The most of a result's first line a row shows.
@@ -264,8 +267,8 @@ fn needs_group(lines: &[Line], c: &Chat) -> Option<Node> {
     if mine.is_empty() {
         return None;
     }
-    let mut body = vec![view::inset(muted(format!("Needs you · {}", mine.len())).prop("size", "small")).key("helpers-group-Needs you")];
-    for line in mine {
+    let label = view::inset(muted(format!("Needs you · {}", mine.len())).prop("size", "small")).key("helpers-group-Needs you");
+    let cards = mine.iter().map(|line| {
         let card = line.need.as_ref().and_then(|need| match need {
             Need::Block(at) => c.session.blocked.get(*at).map(|blocked| crate::blocked::framed_card_of(*at, blocked, "helper-blocked")),
             Need::Ask(request) => c.session.items.iter().find_map(|item| match item {
@@ -273,9 +276,12 @@ fn needs_group(lines: &[Line], c: &Chat) -> Option<Node> {
                 _ => None,
             }),
         });
-        body.push(stack().prop("gap", "xs").child(row_of(line, c)).maybe(card.map(|card| view::inset(stack().prop("grow", true).child(card)))).key(format!("helper-needs-{}", line.id)));
-    }
-    Some(stack().prop("gap", "xs").children(body).key("helpers-needs"))
+        stack().prop("gap", "xs").child(row_of(line, c)).maybe(card.map(|card| view::inset(stack().prop("grow", true).child(card)))).key(format!("helper-needs-{}", line.id))
+    });
+    let cards = stack().prop("gap", "xs").children(cards);
+    // One card stays whole: a long one, as an edit's diff, has its buttons at its foot.
+    let cards = if mine.len() > 1 { scroll_within(NEEDS_HEIGHT, [cards]).key("helpers-needs-list") } else { cards };
+    Some(stack().prop("gap", "xs").child(label).child(cards).key("helpers-needs"))
 }
 
 /// The open list: the working helpers under a small muted label, then the finished ones as one line that unfolds into their
@@ -577,6 +583,37 @@ mod tests {
             c.session.blocked[0].dismissed = true;
             assert!(lines(c).iter().all(|line| line.phase == Phase::Working));
         });
+    }
+
+    /// Six cards at full height ran past the window's foot: the last ones couldn't be answered, and the message box was gone.
+    #[test]
+    fn the_cards_of_several_helpers_that_need_you_scroll_under_their_label() {
+        let strip_of = |helpers: usize| {
+            let mut session = Session::default();
+            session.now = 9_000;
+            hear(&mut session, json!({ "type": "user", "message": { "role": "user", "content": "Run the tests" } }));
+            for i in 0..helpers {
+                call(&mut session, &format!("h{i}"), &format!("Helper {i}"));
+                bash_in(&mut session, &format!("h{i}"), &format!("b{i}"), &format!("make part{i}"), AUTO, true);
+            }
+            chat::with(|c| {
+                c.session = session;
+                OPEN.set(false);
+                wings_plugin::ui::tree_json(strip(c).unwrap())
+            })
+        };
+        fn scroll(node: &serde_json::Value) -> Option<&serde_json::Value> {
+            if node["type"] == "Scroll" { Some(node) } else { node["children"].as_array()?.iter().find_map(scroll) }
+        }
+        let six = strip_of(6);
+        let list = scroll(&six).expect("a list that scrolls");
+        assert_eq!(list["props"]["maxHeight"], NEEDS_HEIGHT);
+        let inside = list.to_string();
+        assert!((0..6).all(|i| inside.contains(&format!("Asks to run make part{i}"))));
+        assert_eq!(inside.matches(r#""text":"Allow and retry""#).count(), 6);
+        assert!(!inside.contains("Needs you · 6") && six.to_string().contains("Needs you · 6"), "the label stays in view");
+        // One alone is whole, with its buttons.
+        assert!(scroll(&strip_of(1)).is_none());
     }
 
     /// Claude Code's permission request carries the call it is about (`tool_use_id`) and, for a subagent's, `agent_id`: that

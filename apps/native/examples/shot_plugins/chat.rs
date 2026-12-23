@@ -1711,6 +1711,18 @@ esac"##,
         lines.push(json!({ "type": "control_request", "request_id": "hq1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "hc6", "input": { "command": "make deploy-preview", "description": "Deploy the preview" } } }));
         lines
     });
+    // Six helpers that each wait on a blocked command: their cards scroll in the strip, and the message box stays in view.
+    let helpers_blocked = opened({
+        let mut lines = vec![init.clone(), user("Survey every module of the cart."), turn_start.clone(), text("Seven helpers go through the modules.")];
+        for (i, title) in ["Survey the cart module", "Survey the checkout module", "Survey the discount module", "Survey the tax module", "Survey the shipping module", "Survey the stock module"].into_iter().enumerate() {
+            let (id, call) = (format!("hb{i}"), format!("hbc{i}"));
+            lines.push(tool(&id, "Agent", json!({ "description": title, "subagent_type": "Explore", "prompt": "Survey." })));
+            lines.push(within(&id, haiku(json!([{ "type": "tool_use", "id": call, "name": "Bash", "input": { "command": format!("cd src/modules && cat part{i}/README.md; ls part{i}/tests | head -40") } }]))));
+            lines.push(within(&id, output(&call, "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Unrequested Process]. If you have other tasks that don't depend on this action, continue working on those.", true)));
+        }
+        lines.push(tool("hb9", "Agent", json!({ "description": "Survey the refund module", "subagent_type": "Explore", "prompt": "Survey." })));
+        lines
+    });
     // Two replies of a session read back, with the times its transcript has.
     let timed = opened(vec![
         init.clone(),
@@ -1999,6 +2011,8 @@ esac"##,
         ("helpers-finished-open", helpers_finished.clone(), None, Some("press:Helpers"), "Finished · 10 · 1 failed"),
         ("helpers-finished-unfolded", helpers_finished, None, Some("press:Helpers;row:Finished · "), "Survey the cart module"),
         ("helpers-ask", helpers_ask, None, None, "make deploy-preview"),
+        ("helpers-blocked", helpers_blocked.clone(), None, None, "6 needs you"),
+        ("helpers-blocked-end", helpers_blocked, None, Some("wait:300;scroll:3000,450"), "Survey the stock module"),
         ("rename", renaming, None, Some("press:Rename"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("row:Ran 1 command"), "Odgovor"),
@@ -3441,13 +3455,18 @@ esac"##,
                         }
                         // The wheel all the way up or down the conversation, over its left side: at 640 the middle is the margin of the
                         // panel that floats over the chat, which takes the wheel.
-                        // `scroll:up`, `scroll:down`, or `scroll:<points>` down by that much over the middle, where a dialog is.
+                        // `scroll:up`, `scroll:down`, or `scroll:<points>` down by that much over the middle, where a dialog is,
+                        // or with `scroll:<points>,<y>` that far down the window.
                         Some(("scroll", way)) => cx.simulate_event(window, gpui::ScrollEvent {
-                            position: if matches!(way, "up" | "down") { point(px(100.0), px(300.0)) } else { point(px(width / 2.0), px(700.0)) },
+                            position: match way.split_once(',') {
+                                _ if matches!(way, "up" | "down") => point(px(100.0), px(300.0)),
+                                Some((_, y)) => point(px(width / 2.0), px(y.parse().unwrap())),
+                                None => point(px(width / 2.0), px(700.0)),
+                            },
                             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(match way {
                                 "up" => 100_000.0,
                                 "down" => -100_000.0,
-                                points => -points.parse::<f32>().unwrap(),
+                                points => -points.split(',').next().unwrap().parse::<f32>().unwrap(),
                             }))),
                             modifiers: gpui::Modifiers::default(),
                             touch_phase: gpui::TouchPhase::Moved,

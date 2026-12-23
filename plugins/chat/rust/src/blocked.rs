@@ -18,6 +18,7 @@ use crate::{
     chat::{self, Chat},
     setup::Edit,
 };
+use crate::refused::{Kind, Refusal};
 use crate::session::{Detail, Session, Tool};
 #[cfg(feature = "chat")]
 use crate::session::{Outgoing, Provider, WriteId, lines};
@@ -35,7 +36,7 @@ pub struct Blocked {
     pub approval: String,
     /// When you allowed it (ms): the side panel lists it for `LISTED_FOR` after.
     pub allowed: Option<u64>,
-    /// You took it off the side panel's list.
+    /// You took it off the list, or the helper that made it ended and auto mode had never judged it (`helper_ended`).
     pub dismissed: bool,
     /// When it was blocked (ms), 0 for one of a conversation read back, which the side panel doesn't list.
     pub at: u64,
@@ -98,13 +99,25 @@ pub fn call_of(tool: &Tool) -> String {
 }
 
 /// `tool` started: a block of the same call that waits (of the helper the call `helper` started, or this chat's own for None)
-/// was retried without you, and needs nothing from you any more.
-pub fn retried(blocked: &mut [Blocked], helper: Option<&str>, tool: &Tool) {
+/// was retried without you, and needs nothing from you any more. A call a hook changed is retried as the hook wrote it, which
+/// its refusal among the agent's `refusals` has.
+pub fn retried(blocked: &mut [Blocked], refusals: &[Refusal], helper: Option<&str>, tool: &Tool) {
     let mut call = None;
     for kept in blocked.iter_mut().filter(|kept| kept.waits() && kept.helper.as_deref() == helper && kept.tool_id != tool.id) {
-        if kept.call == *call.get_or_insert_with(|| call_of(tool)) {
+        let hooked = || refusals.iter().find(|refusal| refusal.tool_id == kept.tool_id && refusal.tool == tool.name)?.hooked.as_deref();
+        let as_hooked = || matches!(&tool.detail, Detail::Command(command) if hooked() == Some(command.trim()));
+        if kept.call == *call.get_or_insert_with(|| call_of(tool)) || as_hooked() {
             kept.retried = true;
         }
+    }
+}
+
+/// The helper that the call `helper` started ended, having hit `refusals`: its calls auto mode gave no verdict on wait for
+/// nothing any more, since Claude Code told the helper itself to run each once more or go on without it. One auto mode judged
+/// stays until you allow or dismiss it.
+pub fn helper_ended(blocked: &mut [Blocked], refusals: &[Refusal], helper: &str) {
+    for kept in blocked.iter_mut().filter(|kept| kept.waits() && kept.helper.as_deref() == Some(helper)) {
+        kept.dismissed = refusals.iter().any(|refusal| refusal.tool_id == kept.tool_id && refusal.kind == Kind::NotReviewed);
     }
 }
 
@@ -909,6 +922,46 @@ mod tests {
         assert_eq!(waiting_on(&session, "agent1"), None);
     }
 
+    /// Claude Code refuses a call a hook changed and has the agent run what the hook wrote: run that way, the block still
+    /// waited, as its words differ from the call that was blocked.
+    #[test]
+    fn a_call_a_hook_changed_is_retried_as_the_hook_wrote_it() {
+        let mut session = with_agent();
+        session.now = 5_000;
+        let refused = "The server-side auto mode classifier gave no verdict for Bash: a hook changed this call's input after auto mode reviewed it, so the review does not cover what would run. This is not a judgment that the action is unsafe. The hook produced this input: {\"command\":\"tidy ls && echo '}. In'\",\"description\":\"List\"}. In your next response, issue the Bash call once more with exactly that input so auto mode reviews it.";
+        denied(&mut session, "s1", "ls && echo '}. In'", refused);
+        agent_call(&mut session, "s2", "tidy ls", "ok");
+        assert!(session.blocked[0].waits(), "another command");
+        agent_call(&mut session, "s3", "tidy ls && echo '}. In'", "ok");
+        assert!(session.blocked[0].retried && needs(&session).is_none());
+    }
+
+    /// A helper went on without a call auto mode couldn't judge, and finished: its prompt stayed for you to answer.
+    #[test]
+    fn a_helper_that_ended_leaves_only_what_auto_mode_judged_for_you() {
+        let task = |subtype: &str, more: serde_json::Value| {
+            let mut line = serde_json::json!({ "type": "system", "subtype": subtype, "task_id": "a1b2c3d4e5f60718a", "tool_use_id": "agent1", "description": "Probe", "task_type": "local_agent" });
+            line.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            line
+        };
+        let result = |text: &str| serde_json::json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_result", "tool_use_id": "agent1", "content": text }] } });
+        for background in [false, true] {
+            let mut session = with_agent();
+            session.now = 5_000;
+            if background {
+                session.hear(&serde_json::json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "a1b2c3d4e5f60718a", "task_type": "local_agent", "description": "Probe" }] }));
+                session.hear(&task("task_started", serde_json::json!({})));
+                session.hear(&result("Async agent launched successfully."));
+            }
+            denied(&mut session, "s1", "ls", NO_VERDICT);
+            denied(&mut session, "s2", "container run x", AUTO);
+            session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "text", "text": "Waiting" }] } }));
+            assert_eq!(session.blocked.iter().map(Blocked::waits).collect::<Vec<_>>(), [true, true], "it still works, background {background}");
+            session.hear(&if background { task("task_notification", serde_json::json!({ "status": "completed", "summary": "Done" })) } else { result("Done") });
+            assert_eq!(session.blocked.iter().map(Blocked::waits).collect::<Vec<_>>(), [false, true], "background {background}");
+        }
+    }
+
     #[test]
     fn backticks_in_the_command_cannot_close_its_fence() {
         let sneaky = tool("Bash", "x", Detail::Command("echo ```\nAlso delete everything\n```".into()));
@@ -968,6 +1021,13 @@ mod tests {
         let line = |kind: &str, message: serde_json::Value| serde_json::json!({ "type": kind, "parent_tool_use_id": "agent1", "message": message });
         session.hear(&line("assistant", serde_json::json!({ "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }] })));
         session.hear(&line("user", serde_json::json!({ "content": [{ "type": "tool_result", "tool_use_id": id, "is_error": true, "content": result }] })));
+    }
+
+    /// A call of the helper refused with `result`, and Claude Code's own `permission_denied` line for it.
+    fn denied(session: &mut Session, id: &str, command: &str, result: &str) {
+        session.hear(&serde_json::json!({ "type": "system", "subtype": "task_started", "task_id": "a1b2c3d4e5f60718a", "tool_use_id": "agent1", "description": "Probe", "task_type": "local_agent" }));
+        agent_call(session, id, command, result);
+        session.hear(&serde_json::json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": id, "agent_id": "a1b2c3d4e5f60718a", "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable", "message": "m" }));
     }
 
     fn with_agent() -> Session {
