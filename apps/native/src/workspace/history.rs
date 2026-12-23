@@ -6,7 +6,6 @@
 use crate::workspace::NotifyWorkspace;
 use std::{
     collections::{HashMap, HashSet},
-    ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -19,7 +18,7 @@ use gpui::{
 use crate::theme::rgba;
 use wings_agents::{
     ai::{Ai, Made},
-    history::{Agent, Filter, History, Hit, Results, Role as Speaker, Snippet, fold, terms},
+    history::{Agent, Filter, History, Hit, Results, Role as Speaker, Snippet, highlights, terms},
 };
 use wings_plugins::{
     manifest::View,
@@ -436,23 +435,6 @@ pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
-}
-
-/// Where the matches of `terms` (as `terms` folds them) are in `text`, left to right, each word at its first place.
-fn highlights(text: &str, terms: &[String]) -> Vec<Range<usize>> {
-    let folded = fold(text);
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some((start, len)) = terms
-        .iter()
-        .filter(|term| !term.is_empty())
-        .filter_map(|term| Some((from + folded[from..].find(term.as_str())?, term.len())))
-        .min_by_key(|(start, _)| *start)
-    {
-        found.push(start..start + len);
-        from = start + len;
-    }
-    found
 }
 
 /// Last activity, as the sheet's second row of buttons offers it.

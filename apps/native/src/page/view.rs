@@ -35,7 +35,7 @@ mod sheet_view;
 #[path = "split_view.rs"]
 mod split_view;
 #[path = "prompt_rail_view.rs"]
-mod prompt_rail_view;
+pub(super) mod prompt_rail_view;
 #[path = "hover_card_view.rs"]
 pub(super) mod hover_card_view;
 #[path = "column_window_view.rs"]

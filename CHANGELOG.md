@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.248 · 2026-12-23
+
+- **The chat's prompt rail opens into a list you can scroll and search**: in a long chat the wheel over the rail moved the conversation, so the prompts outside the rail couldn't be reached. The rail now shows up to 21 lines around the prompt you're reading, and pointing at them opens a list of the chat's prompts by day. The search looks through your prompts and the start of the replies, and a click on a prompt goes to it.
+- **The folder button in the chat's branch card works**: it did nothing, as Wings showed only files in Finder. It now shows the project's folder.
+- **Plugins since 0.2.247**: Chat 0.117.0 has the days in the prompt list, and makes a path in a reply a link also when a command made the file during the chat.
+
 ## 0.2.247 · 2026-12-22
 
 - **A plugin's popover is over the sidebar's times**: while the chat had a card or dialog open over its terminals, the times of the Agents list showed through a popover like Cyclops'.

@@ -117,7 +117,7 @@ fn lit(highlight: Option<usize>, picks: &[usize], typed: bool) -> Option<usize> 
 }
 
 /// Where Up (`up`) or Down moves the highlight among `picks`, wrapping at the ends.
-fn moved(highlight: Option<usize>, picks: &[usize], up: bool) -> Option<usize> {
+pub(super) fn moved(highlight: Option<usize>, picks: &[usize], up: bool) -> Option<usize> {
     let last = picks.len().checked_sub(1)?;
     let next = match highlight.and_then(|at| picks.iter().position(|pick| *pick == at)) {
         Some(place) if up => place.checked_sub(1).unwrap_or(last),

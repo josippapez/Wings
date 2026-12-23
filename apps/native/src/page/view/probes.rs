@@ -173,14 +173,6 @@ impl PageView {
         self.split_inset.get(&id).map(|(_, by)| *by)
     }
 
-    /// The mark of rail `id` the pointer is on, and that mark's title as its card shows it.
-    #[cfg(all(test, feature = "test-support"))]
-    pub(in super::super) fn rail_card(&self, id: u64) -> Option<(usize, String)> {
-        let hover = self.prompt_rails.borrow().get(&id)?.hover?;
-        let rail = self.tree.as_ref()?.find_rail(id)?;
-        rail.marks.get(hover).map(|mark| (hover, mark.title.clone()))
-    }
-
     #[cfg(all(test, feature = "test-support"))]
     pub(in super::super) fn open_disclosures(&self) -> usize {
         self.open.len()

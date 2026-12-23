@@ -16,6 +16,7 @@
 //! targets. If the text outgrows memory or a search passes 100 ms, move it to SQLite FTS5 with the trigram
 //! tokenizer, which keeps substring matching.
 
+use std::ops::Range;
 use std::{
     collections::{HashMap, HashSet},
     fmt, fs,
@@ -457,6 +458,23 @@ pub fn terms(query: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Where the matches of `terms` (as `terms` folds them) are in `text`, left to right, each word at its first place.
+pub fn highlights(text: &str, terms: &[String]) -> Vec<Range<usize>> {
+    let folded = fold(text);
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some((start, len)) = terms
+        .iter()
+        .filter(|term| !term.is_empty())
+        .filter_map(|term| Some((from + folded[from..].find(term.as_str())?, term.len())))
+        .min_by_key(|(start, _)| *start)
+    {
+        found.push(start..start + len);
+        from = start + len;
+    }
+    found
 }
 
 /// The terms a search ranks by: its words and phrases without the stop words, or all of them when that leaves none.

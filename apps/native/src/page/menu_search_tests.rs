@@ -37,8 +37,8 @@ impl Global for Hosted {}
 
 /// The page kept as last drawn and put on screen, as the workspace draws a tab's page, with the window's layers over it,
 /// each a view of its own, counting the window's draws.
-struct Tab {
-    page: Entity<PageView>,
+pub(super) struct Tab {
+    pub(super) page: Entity<PageView>,
     fields: Entity<FieldLayer>,
     layers: [Entity<live::Layer>; 5],
     drawn: usize,
@@ -117,7 +117,7 @@ fn long() -> String {
     })
 }
 
-fn open_page(source: String) -> (TestApp, TestAppWindow<Tab>) {
+pub(super) fn open_page(source: String) -> (TestApp, TestAppWindow<Tab>) {
     let mut app = TestApp::new();
     app.background_executor().allow_parking();
     let root = Root::new();
@@ -139,7 +139,7 @@ fn open_page(source: String) -> (TestApp, TestAppWindow<Tab>) {
 }
 
 /// Waits in real time for the page, on its own thread, to be as `done` says.
-fn settle(app: &TestApp, window: &mut TestAppWindow<Tab>, done: impl Fn(&PageView) -> bool) {
+pub(super) fn settle(app: &TestApp, window: &mut TestAppWindow<Tab>, done: impl Fn(&PageView) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         app.run_until_parked();
@@ -153,12 +153,12 @@ fn settle(app: &TestApp, window: &mut TestAppWindow<Tab>, done: impl Fn(&PageVie
     }
 }
 
-fn click_spot(window: &mut TestAppWindow<Tab>, name: &str) {
+pub(super) fn click_spot(window: &mut TestAppWindow<Tab>, name: &str) {
     let at = ui::spot_at(name).unwrap_or_else(|| panic!("{name} is drawn")).center();
     window.simulate_click(point(at.x, at.y), MouseButton::Left);
 }
 
-fn key(window: &mut TestAppWindow<Tab>, key: &'static str) {
+pub(super) fn key(window: &mut TestAppWindow<Tab>, key: &'static str) {
     window.simulate_event(gpui::KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false });
     window.simulate_event(gpui::KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
 }
@@ -172,14 +172,14 @@ fn open_menu(app: &TestApp, window: &mut TestAppWindow<Tab>) {
 }
 
 /// Types `text` into what has the keyboard and draws what that did, from a clean slate of spots.
-fn type_in(app: &TestApp, window: &mut TestAppWindow<Tab>, text: &str) {
+pub(super) fn type_in(app: &TestApp, window: &mut TestAppWindow<Tab>, text: &str) {
     window.simulate_input(text);
     app.run_until_parked();
     ui::forget_spots();
     window.draw();
 }
 
-fn renders(window: &TestAppWindow<Tab>) -> usize {
+pub(super) fn renders(window: &TestAppWindow<Tab>) -> usize {
     window.read(|tab, cx| tab.page.read(cx).renders())
 }
 

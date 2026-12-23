@@ -357,7 +357,6 @@ mod page {
     /// show, and reads the transcript of its session `resume`: the entries.
     async fn begin_following(resume: Option<&str>) -> (u32, Vec<Value>) {
         let (run, cwd) = chat::with(|c| (chat::begin(c), c.cwd.clone()));
-        chat::load_files(run, cwd.clone());
         chat::load_accounts(run, resume, cwd.clone());
         chat::load_git(run, cwd);
         let entries = match resume {

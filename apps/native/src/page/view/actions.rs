@@ -479,6 +479,7 @@ impl PageView {
             || focused == self.popup_focus
             || focused == self.menu_focus
             || self.holds_search_menu(&focused, cx)
+            || self.holds_rail_search(&focused, cx)
             || self.inputs.borrow().values().any(|state| state.field.read(cx).focus_handle(cx) == focused)
             || self.former_inputs.borrow().iter().any(|field| *field == focused)
             || self.sheet_focus.borrow().values().any(|handle| *handle == focused)
@@ -689,7 +690,7 @@ impl PageView {
         })
     }
 
-    /// Clicks the tick of prompt `index` on the first prompt rail, as a click there would. False when the page has none.
+    /// Picks prompt `index` on the first prompt rail, as a click on its row would. False when the page has none.
     #[cfg(feature = "test-support")]
     pub fn press_rail(&self, index: usize) -> bool {
         fn find(nodes: &[Node]) -> Option<&str> {

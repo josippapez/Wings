@@ -9,7 +9,7 @@
 //! `--tooltips` points at a titled Button and Text of a made-up page until their tooltips show.
 //! `--ui-gallery` renders the pages the Rust SDK's newer `ui` builders draw (`ui_gallery.json`, kept in step by a test in
 //! `packages/plugin-rs/src/ui/more.rs`).
-//! `--prompt-rail` renders a `PromptRail` of 40 prompts with one pointed at, and one of 300 that has scrolled.
+//! `--prompt-rail` renders a `PromptRail` closed, with its list open and searched, at both widths.
 //! Nothing shows on screen and focus doesn't move. macOS only (real Metal rendering).
 //! `--list` prints every flag and what it renders (`SCENES`). Each screen is checked for text and controls cut off at its
 //! width (`ui::cutoff`): a `CUT OFF` line under its PNG for each, all said again at the end, and the run exits with 1.
@@ -149,7 +149,7 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--external", help: "<folder>: the separately shipped Cyclops plugin, from its repo in <folder>, popovers too", run: external_plugins },
     Scene { flag: "--page-dialog", help: "a page's Dialog opening and closing, partway and settled", run: page_dialog },
     Scene { flag: "--tooltips", help: "a titled Button and Text, each pointed at until its tooltip shows", run: tooltips },
-    Scene { flag: "--prompt-rail", help: "a PromptRail of 40 prompts with one pointed at, and one of 300 that has scrolled", run: prompt_rail },
+    Scene { flag: "--prompt-rail", help: "a PromptRail closed, with its list open and searched", run: prompt_rail },
     Scene { flag: "--ui-gallery", help: "the pages the Rust SDK's `ui` builders draw (shot_plugins/ui_gallery.json)", run: ui_gallery },
     Scene { flag: "--chat", help: "The chat over a fake `claude`; --scene <name>[,...] renders those alone, --skip <name>[,...] all but those", run: chat },
     Scene { flag: "--tasks", help: "the Issues board, list, issue tab and block", run: tasks },

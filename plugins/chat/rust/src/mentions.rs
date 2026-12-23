@@ -26,12 +26,17 @@ pub struct Files {
 impl Files {
     /// From what `git ls-files -z` printed: paths ending in a NUL.
     pub fn from_git(stdout: &str) -> Files {
-        let paths: Vec<String> = stdout.split('\0').filter(|path| !path.is_empty()).take(MOST_FILES).map(str::to_owned).collect();
+        let paths: Vec<String> = listed(stdout).map(str::to_owned).collect();
         let lower = paths.iter().map(|path| path.to_lowercase()).collect();
         let set = paths.iter().cloned().collect();
         let dirs = folders(&paths);
         let dirs_lower = dirs.iter().map(|dir| dir.to_lowercase()).collect();
         Files { paths, lower, dirs, dirs_lower, set }
+    }
+
+    /// Whether these are already the files of `stdout`.
+    pub fn is_from(&self, stdout: &str) -> bool {
+        listed(stdout).eq(self.paths.iter().map(String::as_str))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -64,6 +69,11 @@ impl Files {
             .map(|(.., at)| self.paths.get(at).unwrap_or_else(|| &self.dirs[at - self.paths.len()]).as_str())
             .collect()
     }
+}
+
+/// The paths `git ls-files -z` printed that are kept.
+fn listed(stdout: &str) -> impl Iterator<Item = &str> {
+    stdout.split('\0').filter(|path| !path.is_empty()).take(MOST_FILES)
 }
 
 /// The folders the `paths` sit in, with their parents, sorted, each ending in `/`.

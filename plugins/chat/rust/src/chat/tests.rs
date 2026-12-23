@@ -1127,32 +1127,28 @@ fn a_resumed_sessions_kept_pick_goes_with_its_start() {
     assert!(with(|c| !c.choice_due), "not again once Claude Code runs");
 }
 
-/// A file Claude makes in the folder has git asked again whether it shows it, once, so the count can say.
+/// A reply links a file a shell command made after the chat started: git is asked for the files again as the command ends.
 #[test]
-fn a_file_claude_makes_in_the_folder_has_git_list_the_files_again_once() {
-    let calls = Rc::new(RefCell::new(Vec::new()));
-    let kept = calls.clone();
-    host::testing::answer(move |method, params| {
-        kept.borrow_mut().push((method.to_owned(), params.clone()));
-        Ok(Value::Null)
+fn a_file_a_command_made_is_a_link_in_the_reply() {
+    host::testing::answer(|method, params| {
+        Ok(match (method, params["args"][0].as_str()) {
+            ("exec", Some("ls-files")) => json!({ "code": 0, "stdout": "design/rail.html\0", "stderr": "" }),
+            ("exec", Some(_)) => json!({ "code": 0, "stdout": "", "stderr": "" }),
+            _ => Value::Null,
+        })
     });
     let run = with(|c| {
         c.session = crate::session::Session::default();
         c.cwd = "/shop".into();
         c.files = crate::mentions::Files::from_git("src/cart.rs\0");
-        c.files_asked.clear();
         c.run
     });
-    let edit = |path: &str| json!({ "type": "user", "tool_use_result": { "filePath": path, "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+a"] }] } });
-    let listed = || calls.borrow().iter().filter(|(method, params)| method == "exec" && params.to_string().contains("ls-files")).count();
-    super::hear(run, &edit("/shop/src/cart.rs"));
-    super::hear(run, &edit("/elsewhere/notes.md"));
+    let line = |kind: &str, block: Value| json!({ "type": kind, "message": { "role": kind, "content": [block] } });
+    super::hear(run, &line("assistant", json!({ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "cat > design/rail.html" } })));
+    super::hear(run, &line("user", json!({ "type": "tool_result", "tool_use_id": "b1", "content": "" })));
     wings_plugin::task::block_on(async {});
-    assert_eq!(listed(), 0, "a known file, or one outside the folder, asks nothing");
-    super::hear(run, &edit("/shop/src/new.rs"));
-    super::hear(run, &edit("/shop/src/new.rs"));
-    wings_plugin::task::block_on(async {});
-    assert_eq!(listed(), 1);
+    let reply = with(|c| wings_plugin::ui::tree_json(crate::edits_view::prose("Open `design/rail.html`.", c)).to_string());
+    assert!(reply.contains("\"href\":\"/shop/design/rail.html\""), "{reply}");
 }
 
 /// The page's button that reads `label`.

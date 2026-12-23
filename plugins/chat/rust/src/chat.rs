@@ -104,8 +104,6 @@ pub struct Chat {
     pub open_outputs: HashSet<String>,
     /// The project's files, for @-mentions.
     pub files: Files,
-    /// The files Claude made that git was asked about again (`hear`), once each.
-    pub files_asked: std::collections::HashSet<String>,
     /// The Wings and GitHub issues for #-references.
     pub issues: crate::issues::Issues,
     /// What you have picked and typed on the cards that wait for an answer, by request.
@@ -315,7 +313,6 @@ thread_local! {
         open_steps: HashSet::new(),
         open_outputs: HashSet::new(),
         files: Files::default(),
-        files_asked: Default::default(),
         issues: Default::default(),
         drafts: HashMap::new(),
         todos_folded: false,
@@ -735,7 +732,6 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
         }
         (begin(c), c.cwd.clone())
     });
-    load_files(run, cwd.clone());
     load_git(run, cwd.clone());
     if let Some(provider) = with(|c| c.provider.clone()) {
         return task::spawn(start_provider(run, provider, cwd, resume));
@@ -1245,23 +1241,6 @@ pub(crate) fn check_edited_files() {
     });
 }
 
-/// Lists the project's files for @-mentions: git's own list, so ignored files stay out. Done here, not by Claude Code's
-/// file suggestions.
-pub(crate) fn load_files(run: u32, cwd: String) {
-    task::spawn(async move {
-        // Not a git folder, or no git: no menu, and nothing to tell.
-        let files = git::raw(&cwd, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).await.ok().map(|out| Files::from_git(&out));
-        with(|c| {
-            if c.run == run {
-                c.files = files.unwrap_or_default();
-            }
-        });
-    });
-}
-
-/// What the working tree changed since the last commit, and the branch, for the side panel. Asked when the chat starts,
-/// when a call that can change files ends, and when a turn ends, not on a timer. One count runs at a time: one asked for
-/// meanwhile runs once after it.
 /// The accounts, with the one the chat runs `session` under marked, for the header's account button. A Wings that doesn't
 /// list them, or doesn't let the chat, leaves the button out. A chat that took over the Claude Code it ran before Wings
 /// restarted asks too, or it would lose the button with the update.
@@ -1315,6 +1294,10 @@ fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices, sessions: &prefs
     lines(c.session.provider().restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n))
 }
 
+/// What the working tree changed since the last commit and the branch, for the side panel, and the project's files, for
+/// @-mentions and the files a reply names. The files are git's own list, so ignored ones stay out, and one a shell command
+/// made is in it too. Asked when the chat starts, when a call that can change files ends, and when a turn ends, not on a
+/// timer. One count runs at a time: one asked for meanwhile runs once after it.
 pub(crate) fn load_git(run: u32, cwd: String) {
     let start = with(|c| {
         if c.counting {
@@ -1329,12 +1312,20 @@ pub(crate) fn load_git(run: u32, cwd: String) {
         let (mut run, mut cwd) = (run, cwd);
         loop {
             let branch = git::ok(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
-            let uncommitted = crate::uncommitted::read(&cwd).await;
+            let listed = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+            let (uncommitted, files) = wings_plugin::task::join(crate::uncommitted::read(&cwd), git::raw(&cwd, &listed)).await;
             let next = with(|c| {
                 if c.run == run {
                     // A detached head has no branch to name.
                     c.branch = branch.filter(|name| !name.is_empty() && name != "HEAD");
                     c.uncommitted = uncommitted;
+                    match &files {
+                        // The same list as before is kept: building it takes 100 ms for 200,000 paths.
+                        Ok(out) if c.files.is_from(out) => {}
+                        Ok(out) => c.files = Files::from_git(out),
+                        // Not a git folder, or no git: no menu, and nothing to tell.
+                        Err(_) => c.files = Files::default(),
+                    }
                 }
                 let next = c.count_next.take();
                 c.counting = next.is_some();
@@ -1388,7 +1379,6 @@ pub(crate) fn move_to(run: u32, folder: String) -> bool {
         (current, moved, c.home.is_some())
     });
     if moved {
-        load_files(run, folder.clone());
         load_git(run, folder.clone());
         save_tab();
     }
@@ -1408,17 +1398,8 @@ pub(crate) fn hear(run: u32, line: &Value) {
             return None;
         }
         c.session.now = host::now() as u64;
-        let edited = c.session.edits.files().len();
         let mut heard = c.session.hear(line);
         crate::findings_view::arrive(c, line);
-        // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
-        let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
-            let inside = crate::edits::relative(&c.cwd, path);
-            inside != path && !c.files.is_empty() && !c.files.contains(inside) && c.files_asked.insert(path.clone())
-        });
-        if made {
-            load_files(run, c.cwd.clone());
-        }
         // A rewound conversation gives the message it went back before to the message box, to edit and send again.
         if let Some(said) = heard.restored.take() {
             c.draft = said;

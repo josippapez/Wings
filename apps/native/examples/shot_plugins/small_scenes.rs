@@ -197,38 +197,82 @@ pub(super) fn tooltips(out: PathBuf) {
     }
 }
 
-/// A `PromptRail` in a slim split beside some text: 40 prompts with the 13th in view and the 23rd pointed at, so its
-/// card shows, and then 300 prompts with the 250th in view, so the rail has scrolled to keep it there.
+/// A `PromptRail`: closed at the first, a middle and the last of 214 prompts and with 12, then its list open, searched
+/// and with nothing found. At 1000 points it sits beside a column, at 640 in a slim split; the open list in the light
+/// theme too.
 pub(super) fn prompt_rail(out: PathBuf) {
-    use wings_native::page::tree::prompt_rail as rail;
+    use wings_native::theme::{self, Theme};
+    const TITLES: [&str; 7] = [
+        "Fix the build, it fails on CI",
+        "Why is the checkout total wrong with a coupon?",
+        "Add a test for that",
+        "Rename the cart module",
+        "Now the settings page, and make the empty state on it less plain than it is",
+        "Can you check the last commit?",
+        "Run the tests again",
+    ];
+    const REPLIES: [&str; 4] = [
+        "I read the cart module first. The total is computed twice, once when a coupon applies and once on submit, and the two disagree by the tax, so I moved it to one place.",
+        "Done. The tests pass, and I added one that fails on the old code.",
+        "The page now shows what to do first, with one button.",
+        "It comes from the resize step, which ran before the layout settled.",
+    ];
     let host = PluginHost::new(PluginConfig { id: "prompt-rail".into(), root: out.join("fixture-storage-prompt-rail"), scope: "shot".into() });
     let height = 560.0;
     let mut cx = app();
-    for (name, count, current, hover) in [("hover", 40_usize, 12_usize, Some(22_usize)), ("scrolled", 300, 249, None)] {
+    let shots: [(&str, usize, usize, f32, Theme, Option<&str>, bool); 11] = [
+        ("first", 214, 0, 1000.0, Theme::Wings, None, false),
+        ("middle", 214, 127, 1000.0, Theme::Wings, None, false),
+        ("last", 214, 213, 1000.0, Theme::Wings, None, false),
+        ("few", 12, 5, 1000.0, Theme::Wings, None, false),
+        ("open", 214, 127, 1000.0, Theme::Wings, None, true),
+        ("search", 214, 127, 1000.0, Theme::Wings, Some("coupon"), true),
+        ("none", 214, 127, 1000.0, Theme::Wings, Some("nothing like it"), true),
+        ("middle", 214, 127, 640.0, Theme::Wings, None, false),
+        ("open", 214, 213, 640.0, Theme::Wings, None, true),
+        ("search", 214, 127, 640.0, Theme::Wings, Some("tax"), true),
+        ("light-open", 214, 127, 1000.0, Theme::Light, None, true),
+    ];
+    for (name, count, current, width, palette, search, open) in shots {
+        theme::set(palette, false);
         let source = fake::page("page", move |_| {
             let marks: Vec<_> = (0..count)
                 .map(|n| json!({
-                    "title": format!("Prompt {} about the checkout flow", n + 1),
-                    "preview": "I read the cart module first. The total is computed twice, once when a coupon applies and once on submit, and the two disagree by the tax. I would fix it in one place."
+                    "title": TITLES[n % TITLES.len()],
+                    "preview": REPLIES[n % REPLIES.len()],
+                    "day": if n * 3 < count { "16 Dec" } else if n * 3 < count * 2 { "Yesterday" } else { "Today" },
+                    "time": format!("{:02}:{:02}", 9 + n % 9, n * 7 % 60),
                 }))
                 .collect();
-            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split", "props": { "defaultSize": 64 }, "children": [
-                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [
-                    { "id": 3, "type": "PromptRail", "props": { "marks": marks, "current": current, "onSelect": "3:onSelect" } }] },
-                { "id": 4, "type": "Slot", "props": { "name": "end" }, "children": [
-                    { "id": 5, "type": "Text", "children": [{ "id": 6, "type": "#text", "text": "The conversation sits here, to the right of the rail." }] }] }] }] })
+            let rail = |beside: Option<u32>| json!({ "id": 3, "type": "PromptRail", "props": { "marks": marks, "current": current, "beside": beside, "onSelect": "3:onSelect" } });
+            let words = |id: u64| json!({ "id": id, "type": "Text", "children": [{ "id": id + 1, "type": "#text", "text": "The conversation sits here, to the right of the rail, and runs under the list while it is open." }] });
+            let body = if width >= 1000.0 {
+                json!({ "id": 1, "type": "Stack", "props": { "fill": true, "gap": "none" }, "children": [rail(Some(700)),
+                    { "id": 5, "type": "Stack", "props": { "maxWidth": 700 }, "children": [words(10), words(12), words(14)] }] })
+            } else {
+                json!({ "id": 1, "type": "Split", "props": { "defaultSize": 64 }, "children": [
+                    { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [rail(None)] },
+                    { "id": 4, "type": "Slot", "props": { "name": "end" }, "children": [words(10), words(12), words(14)] }] })
+            };
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [body] })
         });
-        let handle = cx.open_offscreen_window(size(px(640.0), px(height)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
+        let handle = cx.open_offscreen_window(size(px(width), px(height)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
+        handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();
         let window = handle.into();
         wait(&mut cx, window, Duration::from_millis(800));
-        if let Some(at) = hover {
-            // The rail fills the window's height, so its ticks are where the layout puts them.
-            let pitch = rail::pitch(count, height);
-            let y = rail::row_top(at, pitch) + pitch / 2.0;
-            cx.simulate_mouse_move(window, point(px(rail::PAD_X + 4.0), px(y)), None, Modifiers::default());
-            wait(&mut cx, window, Duration::from_millis(300));
+        // The rail's left: hung off the column's, or the window's in the split.
+        let left = if width >= 1000.0 { (width - 700.0) / 2.0 - 92.0 } else { 0.0 };
+        if open {
+            cx.simulate_mouse_move(window, point(px(left + 12.0), px(height / 2.0)), None, Modifiers::default());
+            wait(&mut cx, window, Duration::from_millis(400));
         }
-        save(&mut cx, window, out.join(format!("prompt-rail-{name}.png")));
+        if let Some(typed) = search {
+            cx.simulate_click(window, point(px(left + 100.0), px(28.0)), Modifiers::default());
+            wait(&mut cx, window, Duration::from_millis(100));
+            cx.simulate_input(window, typed);
+            wait(&mut cx, window, Duration::from_millis(200));
+        }
+        save(&mut cx, window, out.join(format!("prompt-rail-{name}-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }

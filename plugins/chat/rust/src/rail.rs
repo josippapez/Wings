@@ -1,9 +1,10 @@
 //! The rail at the left of the conversation: one tick for each message you sent (queued ones aren't in the conversation
-//! yet, so they have none), the tick of the prompt you are reading long, a card on hover with the prompt's first line,
-//! the start of Claude's reply and when it answered, and a click that scrolls the conversation so that prompt is at its top.
+//! yet, so they have none), the tick of the prompt you are reading long, and on pointing at them a searchable list of the
+//! prompts by day, with each one's first line and time and the start of Claude's reply; picking one scrolls the
+//! conversation so that prompt is at its top.
 //!
 //! The page sends one `PromptRail` node (Wings 0.2.44) with each prompt's words. Wings draws the ticks, the fisheye and
-//! the hover card itself, so hovering never reaches the page, and a long session costs one node, not one for each prompt.
+//! the list itself, so hovering and searching never reach the page, and a long session costs one node, not one for each prompt.
 //!
 //! How it scrolls and knows where you are: the conversation's `Scroll` takes `scrollTo` (the child of its column to bring
 //! to the top, once for each token) and `track` with `onTrack` (which prompt's child the view has reached), both Wings
@@ -13,7 +14,11 @@
 use std::cell::RefCell;
 
 use serde_json::{Value, json};
-use wings_plugin::{format::truncate, ui::Node};
+use wings_plugin::{
+    format::{MONTHS, truncate},
+    local_time::local,
+    ui::Node,
+};
 
 use crate::{
     chat::{self, Chat},
@@ -22,7 +27,7 @@ use crate::{
 
 /// The most prompts sent to the rail, the newest: every render of the page carries them, and Wings takes 2,000.
 pub const MARKS: usize = 500;
-/// The longest first line, and the longest start of a reply, the card shows.
+/// The longest first line, and the longest start of a reply, the list shows.
 const LINE: usize = 200;
 const REPLY: usize = 300;
 
@@ -113,7 +118,7 @@ impl Rail {
     }
 }
 
-/// A click on a tick: the conversation scrolls so `item`, a message of yours, is at its top. A prompt outside what the
+/// A pick in the rail's list: the conversation scrolls so `item`, a message of yours, is at its top. A prompt outside what the
 /// page shows is brought in first.
 pub fn go(item: usize) {
     chat::with(|c| go_in(c, item));
@@ -177,7 +182,7 @@ pub fn watch(scroll: Node, rail: &Rail, last: usize) -> Node {
     }
 }
 
-/// The first line of a message, as the card says it.
+/// The first line of a message, as the list says it.
 fn first_line(item: &Item) -> String {
     let (Item::User(said) | Item::UserImages(said, _)) = item else {
         return String::new();
@@ -197,7 +202,7 @@ fn reply(items: &[Item], prompt: usize) -> String {
     let Some(text) = answer else {
         return String::new();
     };
-    // Only the start is read: a long answer isn't walked whole for a card that clamps at three lines.
+    // Only the start is read: a long answer isn't walked whole for a preview that clamps at three lines.
     let start: String = text.chars().take(REPLY * 2).collect();
     truncate(&start.split_whitespace().collect::<Vec<_>>().join(" "), REPLY)
 }
@@ -224,16 +229,35 @@ pub fn marks(c: &Chat, rail: &Rail) -> Vec<Node> {
 }
 
 /// What the node is sent for each prompt in `prompts` (their items' indexes): its first line, the start of the reply, and
-/// when Claude last answered it, as the time under that answer says (`done` gives an item's time).
+/// the day and clock time Claude last answered it (`done` gives an item's time).
 fn mark_values(items: &[Item], prompts: &[usize], done: impl Fn(usize) -> Option<u64>) -> Vec<Value> {
     let now = wings_plugin::host::now() as i64;
     prompts
         .iter()
         .map(|item| {
-            let time = last_reply(items, *item).and_then(&done).map(|at| crate::status_view::done_words(at as i64, now)).unwrap_or_default();
-            json!({ "title": first_line(&items[*item]), "preview": reply(items, *item), "time": time })
+            let (day, time) = last_reply(items, *item).and_then(&done).map(|at| day_and_time(at as i64, now)).unwrap_or_default();
+            json!({ "title": first_line(&items[*item]), "preview": reply(items, *item), "day": day, "time": time })
         })
         .collect()
+}
+
+/// The day of `at` as the list heads its group ("Today", "Yesterday", "16 Dec", "16 Dec 2025"), and its clock time.
+fn day_and_time(at: i64, now: i64) -> (String, String) {
+    let date = |ms| {
+        let at = local(ms);
+        (at.year, at.month, at.day)
+    };
+    let then = local(at);
+    let day = if date(at) == date(now) {
+        "Today".to_owned()
+    } else if date(at) == date(now - 86_400_000) {
+        "Yesterday".to_owned()
+    } else if then.year == local(now).year {
+        format!("{} {}", then.day, MONTHS[(then.month - 1) as usize])
+    } else {
+        format!("{} {} {}", then.day, MONTHS[(then.month - 1) as usize], then.year)
+    };
+    (day, format!("{:02}:{:02}", then.hour, then.minute))
 }
 
 /// The last thing Claude wrote in answer to the message at `prompt`, as its item's index.
@@ -321,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_is_the_prompts_first_line_over_the_start_of_the_reply() {
+    fn a_mark_is_the_prompts_first_line_and_the_start_of_the_reply_with_its_day_and_time() {
         assert_eq!(first_line(&said("Fix the build\nit fails on CI")), "Fix the build");
         assert_eq!(first_line(&said("\n  Ship it  ")), "Ship it");
         assert_eq!(first_line(&Item::UserImages(String::new(), Vec::new())), "Picture");
@@ -339,11 +363,14 @@ mod tests {
         assert_eq!(reply(&items, 0), "I found the bug in `build.rs`.");
         assert_eq!(reply(&items, 4), "", "a prompt Claude hasn't answered has no reply, not the next prompt's");
         assert!(reply(&items, 6).chars().count() <= REPLY + 1);
-        // The card says when the prompt's last reply was done, and nothing for one with no reply or no time.
+        // A mark says when the prompt's last reply was done, and nothing for one with no reply or no time.
         let done = |at: usize| (at == 3).then_some(1_000_000);
         let values = mark_values(&items, &[0, 4, 6], done);
-        assert_eq!(values[0], json!({ "title": "Fix it", "preview": "I found the bug in `build.rs`.", "time": "00:16" }));
-        assert_eq!(values[1], json!({ "title": "And now?", "preview": "", "time": "" }));
+        assert_eq!(values[0], json!({ "title": "Fix it", "preview": "I found the bug in `build.rs`.", "day": "Today", "time": "00:16" }));
+        assert_eq!(values[1], json!({ "title": "And now?", "preview": "", "day": "", "time": "" }));
+        let week = 7 * 86_400_000;
+        assert_eq!(day_and_time(1_000_000, 1_000_000 + 86_400_000), ("Yesterday".into(), "00:16".into()));
+        assert_eq!(day_and_time(1_000_000, 1_000_000 + week).0, "1 Jan");
         assert_eq!(values[2]["time"], "");
     }
 

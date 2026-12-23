@@ -14,8 +14,9 @@ const RUNS: &[&str] = &[
     "inetloc", "url", "desktop", "exe", "msi", "bat", "cmd", "ps1", "vbs", "lnk", "appimage", "saver", "prefpane", "workflowx", "shortcut",
 ];
 
-/// The real path of the file `params.path` names: absolute, past `..` and links, and a plain file.
-fn file_of(access: &Access, call: &str, params: &Value) -> Result<std::path::PathBuf, String> {
+/// The real path of the file `params.path` names: absolute, past `..` and links, and a plain file, or with
+/// `folders` a folder.
+fn file_of(access: &Access, call: &str, params: &Value, folders: bool) -> Result<std::path::PathBuf, String> {
     if !may_use_local_files(&access.plugin) {
         return Err(format!("{} may not use local files", access.plugin.manifest.id));
     }
@@ -24,13 +25,14 @@ fn file_of(access: &Access, call: &str, params: &Value) -> Result<std::path::Pat
     if !asked.is_absolute() {
         return Err(format!("{call} needs the file's full path"));
     }
-    asked.canonicalize().ok().filter(|file| file.is_file()).ok_or_else(|| format!("{path} isn't a file"))
+    let what = if folders { "a file or folder" } else { "a file" };
+    asked.canonicalize().ok().filter(|file| file.is_file() || (folders && file.is_dir())).ok_or_else(|| format!("{path} isn't {what}"))
 }
 
 /// `registerImageFile`: `id` and `path`. Reads the picture (png, jpeg, gif or webp of up to 5 MB, by its first bytes, not
 /// its name) and keeps it for the plugin's `Image` nodes as `registerImage` does.
 pub(super) fn register_image_file(access: &Access, params: &Value) -> Result<String, String> {
-    let file = file_of(access, "registerImageFile", params)?;
+    let file = file_of(access, "registerImageFile", params, false)?;
     let id = params.get("id").and_then(Value::as_str).ok_or("registerImageFile takes an id and a path")?;
     #[cfg(feature = "ui")]
     if !crate::page::tree::valid_image_id(id) {
@@ -147,11 +149,11 @@ fn shown_in_wings(file: &std::path::Path) -> Option<LocalFileView> {
     Some(if kind == Kind::Markdown { LocalFileView::Markdown(text) } else { LocalFileView::Text(text) })
 }
 
-/// `openLocalFile` (`reveal` false) and `revealFile` (`reveal` true): `path`. Opening is refused for what the system
+/// `openLocalFile` (`reveal` false) and `revealFile` (`reveal` true): `path`, which for `revealFile` may be a folder. Opening is refused for what the system
 /// would run or install; the frame has checked that you just clicked. Opening shows a file the window can draw
 /// (Markdown, text) in the window itself, and hands the rest to its default app.
 pub(super) fn open(access: &Access, params: &Value, reveal: bool) -> Result<String, String> {
-    let file = file_of(access, if reveal { "revealFile" } else { "openLocalFile" }, params)?;
+    let file = file_of(access, if reveal { "revealFile" } else { "openLocalFile" }, params, reveal)?;
     if !reveal {
         if runs_when_opened(&file) {
             return Err(format!("{} is a program or script, so it isn't opened: show it in Finder instead", file.display()));
@@ -271,6 +273,10 @@ mod tests {
         // Showing a program in Finder is fine.
         assert_eq!(page.call_after_click("revealFile", json!({ "path": script })), Ok(serde_json::Value::Null));
         assert!(page.call_after_click("openLocalFile", json!({ "path": dir })).unwrap_err().ends_with("isn't a file"));
+        // So is showing a folder, as the chat's folder button does.
+        assert_eq!(page.call_after_click("revealFile", json!({ "path": dir })), Ok(serde_json::Value::Null));
+        assert_eq!(rig.env.seen().last(), Some(&Seen::Local(dir.canonicalize().unwrap(), true)));
+        assert!(page.call_after_click("revealFile", json!({ "path": dir.join("gone") })).unwrap_err().ends_with("isn't a file or folder"));
         let real = page_file.canonicalize().unwrap();
         assert_eq!(rig.env.seen()[..2], [Seen::Local(real.clone(), false), Seen::Local(real, true)]);
         let _ = fs::remove_dir_all(&dir);

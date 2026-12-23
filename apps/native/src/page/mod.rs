@@ -23,6 +23,8 @@ pub mod links;
 mod live_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod menu_search_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod prompt_rail_tests;
 pub mod log;
 pub mod plugin;
 pub mod runtime;
