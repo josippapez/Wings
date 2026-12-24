@@ -90,13 +90,16 @@ fn noticed(text: &str) -> String {
         let (open, close) = (format!("<{name}>"), format!("</{name}>"));
         let from = text.find(&open)?;
         let to = from + text[from..].find(&close)?;
-        Some((from, from + open.len(), to, to + close.len()))
+        Some((from, to + close.len()))
     };
-    if let Some((_, from, to, _)) = around("event") {
-        return text[from..to].trim().to_owned();
+    // Up to the last closing tag: one the event printed itself must not hide what follows it.
+    if let Some((_, event)) = text.split_once("<event>")
+        && let Some((event, _)) = event.rsplit_once("</event>")
+    {
+        return event.trim().to_owned();
     }
     let mut said = text.to_owned();
-    for (from, _, _, to) in ["task-id", "tool-use-id", "output-file"].iter().filter_map(|name| around(name)) {
+    for (from, to) in ["task-id", "tool-use-id", "output-file"].iter().filter_map(|name| around(name)) {
         said = said.replacen(&text[from..to], "", 1);
     }
     untagged(&said)

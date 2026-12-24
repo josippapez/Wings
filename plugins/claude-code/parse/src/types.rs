@@ -158,8 +158,9 @@ pub fn commands(list: &Value) -> Vec<SlashCommand> {
 }
 
 /// A call's result without what Claude Code wraps it in for Claude: the `<tool_use_error>` tags of a refused call's error,
-/// the `<persisted-output>` tags of an output too long to give whole, and the `<system-reminder>` before the numbered
-/// lines of a file it read, or in place of them. An output that holds such a tag of its own stays as it is.
+/// the `<persisted-output>` tags of an output too long to give whole, and the `<system-reminder>` tags before the
+/// numbered lines of a file it read, or in place of them. Only the tags go: any tool can print them, so dropping what they
+/// hold would hide text Claude read. An output that holds such a tag of its own elsewhere stays as it is.
 pub fn unwrapped(output: &str) -> Cow<'_, str> {
     let trimmed = output.trim();
     if let Some(error) = trimmed.strip_prefix("<tool_use_error>").and_then(|rest| rest.strip_suffix("</tool_use_error>")) {
@@ -179,7 +180,7 @@ pub fn unwrapped(output: &str) -> Cow<'_, str> {
         }
         let numbered = file.split_once('\t').is_some_and(|(number, _)| number.trim().parse::<u64>().is_ok());
         if numbered {
-            return file.into();
+            return format!("{}\n{file}", reminder.trim()).into();
         }
     }
     output.into()

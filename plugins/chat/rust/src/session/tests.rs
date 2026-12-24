@@ -2734,7 +2734,7 @@ fn a_calls_output_shows_without_what_claude_code_wraps_it_in() {
     assert_eq!(shown(json!([{ "type": "tool_reference", "tool_name": "WebSearch" }, { "type": "tool_reference", "tool_name": "LSP" }])), "WebSearch\nLSP");
     assert_eq!(shown(json!("<persisted-output>\nOutput too large\n\nPreview:\none\n...\n</persisted-output>")), "Output too large\n\nPreview:\none\n...");
     assert_eq!(shown(json!("<persisted-output>\nOutput too large\n\nPreview:\non")), "Output too large\n\nPreview:\non");
-    assert_eq!(shown(json!("<system-reminder>This memory is old.</system-reminder>\n1\t---\n2\tname")), "1\t---\n2\tname");
+    assert_eq!(shown(json!("<system-reminder>This memory is old.</system-reminder>\n1\t---\n2\tname")), "This memory is old.\n1\t---\n2\tname");
     // A command that printed such a tag itself is shown as it printed it.
     let own = "<system-reminder>hello</system-reminder>\nworld";
     assert_eq!(shown(json!(own)), own);
@@ -2745,8 +2745,8 @@ fn a_note_leaves_out_what_is_only_for_claude() {
     let said = |text: &str| claude_code_parse::said(text);
     let note = |title: &str, body: &str| Some(claude_code_parse::Said::Note(title.into(), body.into()));
     assert_eq!(
-        said("<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: \"Watch\"</summary>\n<event>build ended</event>\nIf this event is something the user would act on, tell them.\n</task-notification>"),
-        note("Monitor event: \"Watch\"", "build ended")
+        said("<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: \"Watch\"</summary>\n<event>build</event> ended</event>\nIf this event is something the user would act on, tell them.\n</task-notification>"),
+        note("Monitor event: \"Watch\"", "build</event> ended")
     );
     assert_eq!(
         said("<command-name>/effort</command-name>\n            <command-message>effort</command-message>\n            <command-args>high</command-args>"),
