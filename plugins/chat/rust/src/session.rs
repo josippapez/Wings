@@ -214,6 +214,9 @@ pub struct Queued {
     pub images: Vec<(String, String)>,
     /// Text another agent wrote (`relayed`), which it is sent again as, not as one of yours.
     pub relayed: bool,
+    /// Sent again to be read at once (`send_now`). Not a second time: Claude may have read it before the page hears so, and
+    /// reads each copy.
+    pub now: bool,
 }
 
 /// One of your messages: the item it is, and the uuid Claude Code knows it by, which a rewind names.
@@ -1028,6 +1031,8 @@ pub(crate) use heard::Heard;
 pub(crate) use provider::{Outgoing, Provider, WriteId};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use rows::{Row, Walk};
+#[cfg(test)]
+pub(crate) use rows::ROWS_READ;
 
 #[cfg(test)]
 mod golden_tests;

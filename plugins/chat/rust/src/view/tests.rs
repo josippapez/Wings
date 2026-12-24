@@ -209,6 +209,20 @@ fn a_queued_plugin_command_says_it_runs_when_claude_finishes_and_a_message_does_
 }
 
 #[test]
+fn a_message_on_its_way_says_so_in_place_of_send_now() {
+    let shown = chat::with(|c| {
+        c.session.queued.clear();
+        c.session.queue("and lint", Vec::new(), 1, 1);
+        c.session.send_now(&c.session.queued[0].uuid.clone(), 2, 2).unwrap();
+        let shown = wings_plugin::ui::tree_json(queued(c).unwrap()).to_string();
+        c.session.queued.clear();
+        shown
+    });
+    assert!(shown.contains("Sending now") && shown.contains("Remove"), "{shown}");
+    assert!(!shown.contains("Send now") && !shown.contains("after its current step"), "{shown}");
+}
+
+#[test]
 fn a_huge_queued_message_has_a_short_tooltip_and_a_short_one_keeps_its_own() {
     let paste = "pasted line of a big log\n".repeat(1000);
     let tip = queued_tip(&paste);
@@ -3304,6 +3318,45 @@ fn bench_a_rows_page() {
     }
     let nodes = chat::with(|c| chat_page(c).count());
     println!("[measure] fastest page build {built:?}, {nodes} nodes in the page");
+    chat::with(|c| (c.session = Session::default(), c.until = None));
+}
+
+/// Times the page of a long session whose Claude sent helpers many messages, or of the transcript in `CHAT_TRANSCRIPT`.
+/// `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_page_of_many_messages_to_helpers() {
+    let turn = |n: usize| {
+        let (call, input) = if n % 25 == 0 {
+            ("SendMessage", serde_json::json!({ "to": format!("a{n}"), "message": "Also check the tab case." }))
+        } else {
+            ("Bash", serde_json::json!({ "command": format!("ls {n}") }))
+        };
+        [
+            serde_json::json!({ "type": "assistant", "message": { "id": format!("a{n}"), "content": [{ "type": "text", "text": format!("Step {n}") }, { "type": "tool_use", "id": format!("t{n}"), "name": call, "input": input }] } }),
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": format!("t{n}"), "content": "ok", "is_error": false }] } }),
+        ]
+    };
+    let lines: Vec<serde_json::Value> = match std::env::var("CHAT_TRANSCRIPT") {
+        Ok(file) => std::fs::read_to_string(file).unwrap().lines().filter_map(|line| serde_json::from_str(line).ok()).filter(|line: &serde_json::Value| line["isSidechain"] != true).collect(),
+        Err(_) => (0..4_000).flat_map(turn).collect(),
+    };
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        c.session.read_back(&lines);
+        c.session.take_in_read(&lines);
+        c.shown = PAGE;
+        c.until = None;
+    });
+    let mut built = std::time::Duration::MAX;
+    for _ in 0..8 {
+        let t = std::time::Instant::now();
+        std::hint::black_box(view());
+        built = built.min(t.elapsed());
+    }
+    let (rows, nodes) = chat::with(|c| (c.session.rows_in(..).count(), chat_page(c).count()));
+    println!("[measure] fastest page build {built:?}, {rows} rows, {nodes} nodes in the page");
     chat::with(|c| (c.session = Session::default(), c.until = None));
 }
 

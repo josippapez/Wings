@@ -419,6 +419,9 @@ fn hand_on(jobs: &mpsc::SyncSender<Job>, behind: &Mutex<Behind>) {
 #[derive(Clone)]
 pub struct Inbox {
     queue: Queue,
+    /// What you do on the page, and what must not wait behind what the frame streams (`send_ahead`): its own queue, which
+    /// the frame takes from before `queue`.
+    inputs: mpsc::SyncSender<Command>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -460,6 +463,27 @@ impl Inbox {
             Err(mpsc::TrySendError::Disconnected(_)) => Delivery::Stopped,
         }
     }
+
+    /// `send`, ahead of what the frame has queued, as a click goes. For a message from outside what the frame streams, that
+    /// someone waits on: a chat behind its agent has a full queue for as long as it is behind, and lost each one.
+    pub fn send_ahead(&self, message: Message, id: u32, text: String) -> Delivery {
+        self.ahead(Command::Deliver { message, id, text })
+    }
+
+    fn ahead(&self, command: Command) -> Delivery {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Delivery::Stopped;
+        }
+        match self.inputs.try_send(command) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => return Delivery::Full,
+            Err(mpsc::TrySendError::Disconnected(_)) => return Delivery::Stopped,
+        }
+        // Wakes a frame that waits on its queue. A full queue needs no wake: the frame is busy, and looks at its
+        // inputs before the next job.
+        let _ = self.queue.jobs.try_send(Job::Wake);
+        Delivery::Queued
+    }
 }
 
 pub struct PageRuntime {
@@ -470,8 +494,6 @@ pub struct PageRuntime {
     /// What the host keeps alive for as long as the frame is, like its place among a plugin's frames.
     _attached: Option<Box<dyn Any + Send>>,
     jobs: mpsc::SyncSender<Job>,
-    /// What you do on the page: its own queue, which the frame takes from before `jobs`.
-    inputs: mpsc::SyncSender<Command>,
 }
 
 impl Drop for PageRuntime {
@@ -523,13 +545,7 @@ impl PageRuntime {
             handler: handler.to_owned(),
             payload: payload.map(ToString::to_string).unwrap_or_default(),
         };
-        if self.inbox.stopped.load(Ordering::Relaxed) || self.inputs.try_send(event).is_err() {
-            return false;
-        }
-        // Wakes a frame that waits on its queue. A full queue needs no wake: the frame is busy, and looks at its
-        // inputs before the next job.
-        let _ = self.jobs.try_send(Job::Wake);
-        true
+        self.inbox.ahead(event) == Delivery::Queued
     }
 
     /// Uses up the click or key of yours the page was last handed, if it was just now (`Link::take_user_event`), for

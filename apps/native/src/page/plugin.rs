@@ -1256,7 +1256,7 @@ impl PluginHost {
             self.shared.grant_write(frame);
         }
         let message = serde_json::json!({ "text": text, "submit": submit }).to_string();
-        if inbox.send(Message::AgentMessage, token, message) != Delivery::Queued {
+        if inbox.send_ahead(Message::AgentMessage, token, message) != Delivery::Queued {
             if submit {
                 self.shared.take_grant(frame);
             }

@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.249 · 2026-12-24
+
+- **Another agent's message reaches a busy chat**: a chat that had fallen behind its agent lost the messages other agents sent it ("The tab's page didn't get the message"). It now gets them next, ahead of the output that waits.
+- **Plugins since 0.2.248**: Chat 0.117.2 stays quick in a long chat with many messages to helpers and other agents, which kept a core busy and fell minutes behind. Send now sends a message once, and shows "Sending now" until Claude takes it. Chat 0.117.1 scrolls the approval prompts of several helpers above the message box, and closes one once its helper has run the command or ended.
+
 ## 0.2.248 · 2026-12-23
 
 - **The chat's prompt rail opens into a list you can scroll and search**: in a long chat the wheel over the rail moved the conversation, so the prompts outside the rail couldn't be reached. The rail now shows up to 21 lines around the prompt you're reading, and pointing at them opens a list of the chat's prompts by day. The search looks through your prompts and the start of the replies, and a click on a prompt goes to it.

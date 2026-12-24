@@ -2458,7 +2458,8 @@ fn queued(c: &Chat) -> Option<Node> {
             .prop("align", "start")
             .child(stack().prop("grow", true).child(said).maybe(held.then(|| muted(HELD_NOTE))))
             // Sent now, Claude Code still holds a plugin's command for about 5 s and stops Claude's turn for it.
-            .maybe((!held).then(|| button("Send now", "ghost", false, move || chat::send_now(&now)).prop("size", "sm").prop("title", format!("{agent} puts what it runs aside and reads it now"))))
+            .maybe(queued.now.then(|| button("Sending now", "ghost", true, || {}).prop("size", "sm")))
+            .maybe((!held && !queued.now).then(|| button("Send now", "ghost", false, move || chat::send_now(&now)).prop("size", "sm").prop("title", format!("{agent} puts what it runs aside and reads it now"))))
             .child(
                 button("", "ghost", false, move || chat::unqueue(&remove))
                     .prop("size", "icon-sm")
@@ -2469,7 +2470,7 @@ fn queued(c: &Chat) -> Option<Node> {
             .key(queued.uuid.as_str())
     });
     // The card's line is about the messages Claude reads at its next step, so it goes when only held commands wait.
-    let read_soon = c.session.queued.iter().filter(|queued| !c.session.runs_after_turn(&queued.text)).count();
+    let read_soon = c.session.queued.iter().filter(|queued| !queued.now && !c.session.runs_after_turn(&queued.text)).count();
     Some(card().maybe((read_soon > 0).then(|| muted(queued_note(read_soon, &agent)))).child(stack().prop("gap", "xs").children(rows)))
 }
 

@@ -378,7 +378,7 @@ fn a_message_sent_while_claude_works_is_queued_for_claudes_next_step_with_a_uuid
         sent[0],
         json!({ "type": "user", "message": { "role": "user", "content": "and then stop" }, "parent_tool_use_id": null, "priority": "next", "uuid": uuid })
     );
-    assert_eq!(session.queued, [Queued { uuid: uuid.clone(), text: "and then stop".into(), images: Vec::new(), relayed: false }]);
+    assert_eq!(session.queued, [Queued { uuid: uuid.clone(), text: "and then stop".into(), images: Vec::new(), relayed: false, now: false }]);
     // Another write, even in the same millisecond, has another uuid.
     session.queue("more", Vec::new(), 1_700_000_000_123, 6);
     assert_ne!(session.queued[0].uuid, session.queued[1].uuid);
@@ -412,6 +412,19 @@ fn send_now_cancels_and_sends_again_to_be_read_at_once_in_one_write() {
     // Still queued, in its place, under the new uuid.
     assert_eq!((session.queued[1].uuid.as_str(), session.queued[1].text.as_str()), (fresh, "second"));
     assert_eq!(session.send_now("nope", 2, 4), None);
+}
+
+/// The page of a busy chat showed a message as waiting for a while after Claude read it. Each click on its Send now
+/// meanwhile sent it again, and Claude read it five times.
+#[test]
+fn a_message_is_sent_now_only_once() {
+    let mut session = Session::default();
+    session.queue("second", Vec::new(), 1, 1);
+    session.send_now(&session.queued[0].uuid.clone(), 2, 2).unwrap();
+    let sent = session.queued[0].uuid.clone();
+    assert_eq!(session.send_now(&sent, 3, 3), None);
+    assert_eq!(session.queued[0].uuid, sent, "still the one on its way");
+    assert!(session.unqueue(&sent, 4).is_some(), "it can still be taken back");
 }
 
 #[test]

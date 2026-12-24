@@ -276,11 +276,10 @@ pub(super) fn open(
     }
     PageRuntime {
         link: Some(link),
-        inbox: Inbox { queue, stopped },
+        inbox: Inbox { queue, inputs, stopped },
         closed,
         _attached: None,
         jobs,
-        inputs,
     }
 }
 

@@ -13,7 +13,10 @@ use crate::page::{
         FrameState, StatePlace,
         testing::{Caller, Frame, Heard, Rig, Seen, hears, pane, show},
     },
-    runtime::fake::{self, Cx, Hear},
+    runtime::{
+        Delivery, Message,
+        fake::{self, Cx, Hear},
+    },
 };
 
 const NO_CLICK: &str = "A page can hand on a write only right after you click or type in it";
@@ -107,6 +110,38 @@ fn another_agents_message_lets_the_tabs_page_write_once_only_when_it_is_sent() {
     let answer: Value = serde_json::from_str(&sent.wait(std::time::Duration::from_secs(10)).unwrap().unwrap()).unwrap();
     assert_eq!(answer, json!({ "text": "{\"submitted\":true}", "isError": false }));
     chat.send("processStop", json!({ "token": "chat" }));
+}
+
+/// A chat behind its agent has a full queue for as long as it is behind, and each message another agent sent it meanwhile
+/// was lost ("The tab's page didn't get the message"). It hears the message next, ahead of the output that waits.
+#[test]
+fn another_agents_message_reaches_a_page_that_is_far_behind() {
+    let rig = Rig::new(json!({}), vec![]);
+    let (heard, hears) = std::sync::mpsc::channel();
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(std::sync::Mutex::new(gate));
+    // Each line takes the page until the test opens the gate.
+    let source = fake::script("chat", move || {
+        let (heard, gate) = (heard.clone(), gate.clone());
+        move |_: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Deliver(kind @ ("output" | "agentMessage"), ..) = hear {
+                let _ = heard.send(kind.to_owned());
+                let _ = gate.lock().unwrap().recv();
+            }
+        }
+    });
+    let state = FrameState::new(StatePlace::Tab, None, |_| Ok(()));
+    let _page = rig.host.open_hidden_page_with_state(&source, None, state.clone(), |_| {}).unwrap();
+    let inbox = rig.host.shared.frames.lock().unwrap()[0].inbox.clone();
+    let line = || inbox.send(Message::Output, 1, "line".into());
+    let wait = std::time::Duration::from_secs(10);
+    assert_eq!(line(), Delivery::Queued);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "output");
+    while line() == Delivery::Queued {}
+    let (reply, _answer) = crate::page::runtime::Reply::channel();
+    rig.host.send_agent_message(&state, "hi", true, reply);
+    drop(open);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "agentMessage");
 }
 
 /// A subagent's sidebar is a page with no tab. It still takes a name, which the chat reaches it by, hears what the chat

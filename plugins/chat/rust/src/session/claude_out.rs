@@ -71,7 +71,7 @@ impl Session {
         self.naming.user_spoke();
         let shell = self.shell.take();
         let sent = Command::Send { uuid: uuid.clone(), text: text.to_owned(), images: images.clone(), shell, relayed, delivery: Delivery::Next };
-        self.queued.push(Queued { uuid, text: text.to_owned(), images, relayed });
+        self.queued.push(Queued { uuid, text: text.to_owned(), images, relayed, now: false });
         vec![sent]
     }
 
@@ -98,11 +98,12 @@ impl Session {
         lines(self.send_now_commands(uuid, stamp, n))
     }
 
-    /// The commands `send_now` writes: none when the message isn't there.
+    /// The commands `send_now` writes: none when the message isn't there, or is on its way already.
     pub(super) fn send_now_commands(&mut self, uuid: &str, stamp: u64, n: u32) -> Vec<Command> {
-        let Some(queued) = self.queued.iter_mut().find(|queued| queued.uuid == uuid) else {
+        let Some(queued) = self.queued.iter_mut().find(|queued| queued.uuid == uuid && !queued.now) else {
             return Vec::new();
         };
+        queued.now = true;
         let fresh = self::uuid(stamp, n);
         let again = Command::Send { uuid: fresh.clone(), text: queued.text.clone(), images: queued.images.clone(), shell: String::new(), relayed: queued.relayed, delivery: Delivery::Now };
         queued.uuid = fresh;

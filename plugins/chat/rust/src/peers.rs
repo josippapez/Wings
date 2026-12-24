@@ -7,7 +7,7 @@
 //! follows none of them tells the app nothing it shows changed (`ui::unchanged`), so another chat's every step doesn't build
 //! this page. The time of a working agent is a text with `since`, its mark a `Spinner`: the app draws both in its layers.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashSet};
 
 use serde_json::Value;
 use wings_plugin::{
@@ -164,19 +164,28 @@ pub struct Listed {
 
 /// The chat tab `id` named in the last `list_sessions` result before the row at `at`.
 fn listed(c: &Chat, at: usize, id: &str) -> Option<Listed> {
-    c.session.rows_in(..at).rev().find_map(|(_, row)| {
-        let Row::Call(tool) = row else { return None };
-        let (output, false) = tool.output.as_ref().filter(|_| tool.name.ends_with("list_sessions"))? else { return None };
-        let listed: Value = serde_json::from_str(output.trim()).ok()?;
-        let tab = listed["tabs"].as_array()?.iter().find(|tab| tab["tabId"] == id)?;
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        Some(Listed {
-            session: tab["agent"]["sessionId"].as_str()?.to_owned(),
-            name: text(&tab["agent"]["name"]),
-            project: text(&tab["project"]),
-            project_path: text(&tab["projectPath"]),
-            folder: tab["cwd"].as_str().or(tab["projectPath"].as_str()).unwrap_or_default().to_owned(),
-        })
+    c.session.rows_in(..at).rev().find_map(|(_, row)| match row {
+        Row::Call(tool) => listed_as(&list_of(tool)?, id),
+        _ => None,
+    })
+}
+
+/// What a `list_sessions` call gave back. None for any other call.
+fn list_of(tool: &Tool) -> Option<Value> {
+    let (output, false) = tool.output.as_ref().filter(|_| tool.name.ends_with("list_sessions"))? else { return None };
+    serde_json::from_str(output.trim()).ok()
+}
+
+/// The chat tab `id` in what a `list_sessions` gave back.
+fn listed_as(list: &Value, id: &str) -> Option<Listed> {
+    let tab = list["tabs"].as_array()?.iter().find(|tab| tab["tabId"] == id)?;
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    Some(Listed {
+        session: tab["agent"]["sessionId"].as_str()?.to_owned(),
+        name: text(&tab["agent"]["name"]),
+        project: text(&tab["project"]),
+        project_path: text(&tab["projectPath"]),
+        folder: tab["cwd"].as_str().or(tab["projectPath"].as_str()).unwrap_or_default().to_owned(),
     })
 }
 
@@ -184,9 +193,14 @@ fn listed(c: &Chat, at: usize, id: &str) -> Option<Listed> {
 /// whatever its tab is now, else, when `bare`, the agent with that id.
 fn who_at(c: &Chat, at: usize, id: &str, bare: bool) -> (Option<Peer>, Option<Listed>) {
     match listed(c, at, id) {
-        Some(listed) => (PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.session.as_deref() == Some(listed.session.as_str())).cloned()), Some(listed)),
+        Some(listed) => (running(&listed.session), Some(listed)),
         None => (peer(id).filter(|_| bare), None),
     }
+}
+
+/// The agent that runs `session` now.
+fn running(session: &str) -> Option<Peer> {
+    PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.session.as_deref() == Some(session)).cloned())
 }
 
 /// Whether the tab `tool` names is still the one its message went to: a call read back as the page opened may be from
@@ -402,18 +416,47 @@ pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
     card().prop("variant", "raised").child(stack().prop("gap", "s").child(head).maybe(to).child(crate::view::message_text(at, body, c)))
 }
 
-/// The agents Claude waits on: calls that went in, whose agent works or needs you and hasn't answered.
+/// The agents Claude waits on: calls that went in, whose agent works or needs you and hasn't answered. One pass from the
+/// newest row back: the strip draws with the page, and read again for each call, a chat of 9,400 rows and 164 messages to
+/// helpers took all of a core and fell minutes behind its session. A message to a helper is no wait of this strip's.
 fn waiting(c: &Chat) -> Vec<(Peer, String)> {
-    let mut seen: Vec<(Peer, String)> = Vec::new();
-    for (at, tool, call) in calls(c) {
-        let Some(id) = target_of(tool, call) else { continue };
-        if !matches!(sent_of(tool), Sent::Delivered) || replied_after(c, at, &id) || seen.iter().any(|(p, _)| p.id == id) {
-            continue;
+    let busy = |p: &Peer| matches!(p.state, State::Working | State::Needs);
+    if !PEERS.with(|peers| peers.borrow().iter().any(busy)) {
+        return Vec::new();
+    }
+    let mut answered: HashSet<&str> = HashSet::new();
+    // The calls whose tab no `list_sessions` read so far names, and who the others went to, by the call's place.
+    let mut unnamed: Vec<(usize, String, bool)> = Vec::new();
+    let mut found: Vec<(usize, Option<Peer>)> = Vec::new();
+    for (at, row) in c.session.rows_in(..).rev() {
+        match row {
+            Row::Message { said, .. } => answered.extend(reply_of(said).map(|(from, _)| from)),
+            Row::Call(tool) => match &tool.detail {
+                Detail::Peer(call) if !call.helper && matches!(sent_of(tool), Sent::Delivered) => {
+                    let to = target_of(tool, call).filter(|id| !answered.contains(id.as_str()));
+                    unnamed.extend(to.map(|id| (at, id, current(c, tool))));
+                }
+                _ if !unnamed.is_empty() => {
+                    if let Some(list) = list_of(tool) {
+                        unnamed.retain(|(at, id, _)| match listed_as(&list, id) {
+                            Some(listed) => {
+                                found.push((*at, running(&listed.session)));
+                                false
+                            }
+                            None => true,
+                        });
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
         }
-        if let (Some(p), _) = who_at(c, at, &id, current(c, tool))
-            && matches!(p.state, State::Working | State::Needs)
-            && !seen.iter().any(|(seen, _)| seen.id == p.id)
-        {
+    }
+    found.extend(unnamed.into_iter().map(|(at, id, bare)| (at, peer(&id).filter(|_| bare))));
+    found.sort_by_key(|(at, _)| *at);
+    let mut seen: Vec<(Peer, String)> = Vec::new();
+    for p in found.into_iter().filter_map(|(_, p)| p).filter(busy) {
+        if !seen.iter().any(|(seen, _)| seen.id == p.id) {
             let id = p.id.clone();
             seen.push((p, id));
         }
@@ -577,6 +620,35 @@ mod tests {
         });
         let strip = shown().expect("a message sent since waits on the chat it went to");
         assert!(strip.contains("Rerun the tests") && !strip.contains("Fix the login page"), "{strip}");
+        chat::with(|c| c.session = Session::default());
+        hear(Vec::new());
+    }
+
+    /// The strip read the conversation again for each message to an agent or a helper, on every draw: a chat with 164 of them
+    /// in 9,400 rows kept a core busy and fell minutes behind, so other agents' messages no longer reached it.
+    #[test]
+    fn the_strip_reads_each_row_of_a_long_chat_once() {
+        let helped = |n: usize| {
+            let input = json!({ "to": "a94c7ef", "message": "Also check the tab case." });
+            vec![
+                json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": format!("h{n}"), "name": crate::peer_call::HELPER, "input": input }] } }),
+                json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": format!("h{n}"), "content": "Message queued", "is_error": false }] } }),
+            ]
+        };
+        chat::with(|c| {
+            c.session = Session::default();
+            for n in 0..40 {
+                helped(n).iter().chain(&sent(&format!("p{n}"), &format!("tab-{n}"), "Rerun the tests")).for_each(|line| drop(c.session.hear(line)));
+            }
+        });
+        hear(vec![working("tab-4", "Rerun the tests", "s-new"), working("tab-30", "Fix the login page", "s-other")]);
+        let rows = chat::with(|c| c.session.rows_in(..).count());
+        crate::session::ROWS_READ.with(|read| read.set(0));
+        let strip = shown().expect("two agents work on an answer");
+        let read = crate::session::ROWS_READ.with(std::cell::Cell::get);
+        assert!(read <= rows, "{read} rows read of a chat of {rows}");
+        let (first, second) = (strip.find("Rerun the tests"), strip.find("Fix the login page"));
+        assert!(strip.contains("Waiting for 2 replies") && first < second, "in the order they were messaged: {strip}");
         chat::with(|c| c.session = Session::default());
         hear(Vec::new());
     }

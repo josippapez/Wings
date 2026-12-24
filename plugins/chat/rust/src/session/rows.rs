@@ -203,6 +203,12 @@ impl Walk<'_> {
 #[cfg(test)]
 const SHORT_SESSION: usize = 200;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a row was made from its entry, for a test that a screen doesn't read a long session over and over.
+    pub static ROWS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Session {
     /// The row at `at` of `items` as the view draws it, from its entry in the conversation. None for a row with none (a
     /// card).
@@ -222,6 +228,8 @@ impl Session {
     /// not made into its row yet.
     #[cfg(any(feature = "chat", test))]
     pub(crate) fn row_of_entry<'a>(&'a self, entry: &'a Entry) -> Option<Row<'a>> {
+        #[cfg(test)]
+        ROWS_READ.with(|read| read.set(read.get() + 1));
         let item = match entry {
             Entry::Item(item) => item,
             Entry::Notice { level: NoticeLevel::Error, text, .. } => return Some(Row::Error(text)),

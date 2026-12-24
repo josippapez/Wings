@@ -2275,6 +2275,8 @@ esac"##,
         ("steered", working.clone(), None, Some("type:keep the old export in checkout.ts too;keys:enter"), "Steer"),
         ("stopped", working.clone(), None, Some("press:Stop"), "You stopped it"),
         ("queue", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter"), "Claude reads them"),
+        // The same two, one of them sent now: it says so in place of its button until Claude takes it.
+        ("queue-now", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line;keys:enter;press:Send now;wait:300"), "Sending now"),
         // The same two, each opened to its whole message by its More button, which reads Less once it is open.
         ("queue-open", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter;more:"), "Claude reads them"),
         // A big paste queued: 300 lines, then one long line. Cut short it takes a few lines, opened it scrolls inside the card.
