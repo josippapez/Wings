@@ -14,6 +14,7 @@ use crate::{
     event::{Block, Event, LiveTask, Permission, Revert, Window},
     images,
     said::{local_failure, sent_by, unmarked},
+    signature,
     spend::{AgentProgress, bills_per_token},
     usage::{ContextDetail, Usage},
 };
@@ -145,8 +146,10 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         "attachment" if queued => {
             let queued = &line["attachment"];
             let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
+            // One Wings passed on from another agent is `unclassified`, and the chat shows it as it did when it came.
+            let passed_on = queued["origin"]["kind"] == "unclassified";
             match queued["commandMode"].as_str() {
-                Some("prompt") if yours => vec![Event::Attached { content: &queued["prompt"], uuid: uuid() }],
+                Some("prompt") if yours || passed_on => vec![Event::Attached { content: &queued["prompt"], uuid: uuid() }],
                 Some("task-notification") => vec![Event::Attached { content: &queued["prompt"], uuid: uuid() }],
                 _ => Vec::new(),
             }
@@ -176,16 +179,30 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         "stream_event" => stream(&line["event"]),
         // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
         "assistant" if local_failure(line).is_some() => local_failure(line).map(Event::Failure).into_iter().collect(),
+        // An API error, which a transcript keeps as a reply.
+        "assistant" if line["isApiErrorMessage"] == true => {
+            let said = texts(line["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default()).join("\n");
+            (!said.trim().is_empty()).then(|| Event::Failure(said.trim().to_owned())).into_iter().collect()
+        }
         "assistant" => {
             let message = &line["message"];
             let mut events = vec![Event::Assistant { id: message["id"].as_str().map(str::to_owned), model: message["model"].as_str().map(str::to_owned), usage: &message["usage"], at: at() }];
             blocks.message(message["id"].as_str(), line["uuid"].as_str());
-            for block in message["content"].as_array().into_iter().flatten() {
+            for (index, block) in message["content"].as_array().into_iter().flatten().enumerate() {
                 // Every block takes its place in the message, also one the chat doesn't show.
                 let item = blocks.next();
                 match block["type"].as_str().unwrap_or_default() {
+                    // What Claude Code writes itself to close a turn nobody answered.
+                    "text" if message["model"] == "<synthetic>" && block["text"] == NOT_ANSWERED => {}
                     "text" => events.push(Event::Said { item, text: block["text"].as_str().unwrap_or_default().trim().to_owned(), at: at() }),
-                    "thinking" => events.push(Event::Thought { item, text: block["thinking"].as_str().unwrap_or_default().trim().to_owned() }),
+                    "thinking" if narrates(line, index, block) => {
+                        events.push(Event::Said { item, text: block["thinking"].as_str().unwrap_or_default().trim().to_owned(), at: at() })
+                    }
+                    "thinking" => events.push(Event::Thought {
+                        item,
+                        text: block["thinking"].as_str().unwrap_or_default().trim().to_owned(),
+                        took: line["thinking_duration_ms"].as_u64().or(line["thinkingDurationMs"].as_u64()),
+                    }),
                     // A call is its own item, by its call id.
                     "tool_use" => events.push(Event::ToolStarted {
                         // A gateway can send a call with no name, which Claude Code answers with an error.
@@ -203,6 +220,10 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         "last-prompt" if line["rewound"] == true => line["cutUuid"].as_str().map(|uuid| Event::Rewound { uuid: uuid.to_owned() }).into_iter().collect(),
         // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`.
         "user" if line["isReplay"] == true => vec![Event::Echo { uuid: line["uuid"].as_str().unwrap_or_default().to_owned(), content: &line["message"]["content"], yours: matches!(line["origin"]["kind"].as_str(), None | Some("human")) }],
+        // The summary a compacted conversation goes on from is in your name in a transcript, but isn't yours.
+        "user" if line["isCompactSummary"] == true => {
+            if line["isSynthetic"] == true { Vec::new() } else { vec![Event::Compacted { uuid: uuid() }] }
+        }
         // What Claude Code adds in a turn on its own, like a skill's text once the Skill tool loads it (`isSynthetic` as it
         // prints it, `isMeta` in the transcript), isn't yours to see as a message.
         "user" if (line["isMeta"] != true && line["isSynthetic"] != true) || (line["isMeta"] == true && unmarked(&line["message"]["content"]).is_some()) => {
@@ -219,12 +240,13 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
             for block in line["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result") {
                 let output = match &block["content"] {
                     Value::String(text) => text.clone(),
-                    Value::Array(parts) => texts(parts).join("\n"),
+                    // ToolSearch answers with the tools it found, by name.
+                    Value::Array(parts) => parts.iter().filter_map(|part| part["text"].as_str().or(part["tool_name"].as_str())).collect::<Vec<_>>().join("\n"),
                     _ => String::new(),
                 };
                 events.push(Event::ToolOutput {
                     id: block["tool_use_id"].as_str().unwrap_or_default().to_owned(),
-                    output: unwrapped(&output).to_owned(),
+                    output: unwrapped(&output).into_owned(),
                     // A Read of an image, a screenshot or an MCP tool gives pictures back as image blocks.
                     images: block["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").take(images::PER_RESULT).filter_map(images::of_block).collect(),
                     failed: block["is_error"] == true,
@@ -245,6 +267,17 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         }],
         _ => Vec::new(),
     }
+}
+
+/// The reply Claude Code writes in Claude's name when a turn ends with none.
+const NOT_ANSWERED: &str = "No response requested.";
+
+/// Whether the `thinking` block at `index` of `line`'s message holds what Claude said between its calls, not what it
+/// thought: the API sends some of those words as a `thinking` block. The stream lists them in `narration_block_indexes`,
+/// and a transcript has only the block's signature to tell them by.
+fn narrates(line: &Value, index: usize, block: &Value) -> bool {
+    let listed = line["narration_block_indexes"].as_array().is_some_and(|listed| listed.iter().any(|at| at.as_u64() == Some(index as u64)));
+    listed || block["signature"].as_str().is_some_and(signature::is_narration)
 }
 
 /// A subagent's report, as the `origin` of the line that carries it says it. None when it has no text.

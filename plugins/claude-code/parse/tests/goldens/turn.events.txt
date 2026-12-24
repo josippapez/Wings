@@ -44,7 +44,7 @@ line 23
 line 24
 line 25
   Assistant { id: Some("msg_011ChABAidYE9VoxUV6NqBbL"), model: Some("claude-haiku-5-5"), usage: Null, at: Some(1794994983181.0) }
-  Thought { item: "msg_011ChABAidYE9VoxUV6NqBbL/0", text: "" }
+  Thought { item: "msg_011ChABAidYE9VoxUV6NqBbL/0", text: "", took: Some(511) }
 line 26
   BlockStopped
 line 27

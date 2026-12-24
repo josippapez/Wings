@@ -173,8 +173,8 @@ pub enum Event<'a> {
     Assistant { id: Option<String>, model: Option<String>, usage: &'a Value, at: Option<f64> },
     /// A block of text the agent wrote, the item `item`.
     Said { item: String, text: String, at: Option<f64> },
-    /// A block of the agent's thinking, the item `item`.
-    Thought { item: String, text: String },
+    /// A block of the agent's thinking, the item `item`, and how long it took (ms) when the line says.
+    Thought { item: String, text: String, took: Option<u64> },
     /// `tool.started`: a call, by its id and tool name; the id is its item's. `input` is the tool's arguments as Claude
     /// Code names them: the tool pictures and the checklist read it.
     ToolStarted { id: String, name: String, input: &'a Value, at: Option<f64> },
@@ -201,6 +201,8 @@ pub enum Event<'a> {
     HandedBack { from: String, name: String, text: String, note: Option<String>, call: String, at: Option<f64> },
     /// A command that failed.
     Failure(String),
+    /// The conversation was compacted here, as a transcript's entry `uuid` with the summary says it.
+    Compacted { uuid: Option<String> },
     /// The conversation was rewound to before your message `uuid`; the rest of the transcript is what was cut.
     Rewound { uuid: String },
     /// A background task started, under the call `call` when it says.

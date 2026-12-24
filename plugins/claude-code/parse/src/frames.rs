@@ -404,9 +404,9 @@ impl Frames {
             Event::Said { item, text, at: when } if !text.is_empty() => {
                 self.item(Some(item), ItemStatus::Done, at(when), ItemBody::AssistantMessage { text: text.clone(), phase: None })
             }
-            Event::Thought { item, text } => {
+            Event::Thought { item, text, took } => {
                 // How long it took, from its block's start, as the chat times it: unknown for one read whole.
-                let took = if self.thought_since > 0 { now.saturating_sub(self.thought_since) } else { 0 };
+                let took = took.unwrap_or(if self.thought_since > 0 { now.saturating_sub(self.thought_since) } else { 0 });
                 self.thought_since = 0;
                 if text.is_empty() {
                     return Vec::new();
@@ -472,6 +472,9 @@ impl Frames {
                 let id = Some(format!("{call}/report")).filter(|_| !call.is_empty());
                 let body = ItemBody::Subagent { name: name.clone(), session: from.clone(), summary: Some(text.clone()), note: note.clone() };
                 self.item(id.as_ref(), ItemStatus::Done, at(when), body)
+            }
+            Event::Compacted { uuid } => {
+                self.item(uuid.as_ref(), ItemStatus::Done, now, ItemBody::Compaction { summary: None, trigger: None, tokens_before: None, tokens_after: None })
             }
             Event::Failure(said) => vec![wire::Event::Notice { level: NoticeLevel::Error, text: said.clone(), retry_at: None, id: None, after: None }],
             _ => Vec::new(),

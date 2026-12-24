@@ -188,7 +188,7 @@ fn a_resumed_sessions_transcript_reads_like_the_stream() {
     assert_eq!(
         added.items,
         [
-            Item::Note("Survey stopped".into(), "b1\nSurvey stopped".into()),
+            Item::Note("Survey stopped".into(), "Survey stopped".into()),
             Item::Note("Ran /reload-plugins".into(), "/reload-plugins".into()),
             Item::User("<b>bold</b> is mine".into()),
         ]
@@ -2664,4 +2664,94 @@ fn what_a_task_made_and_echoed_is_not_shown_as_a_message_of_yours() {
     let mut session = Session::default();
     session.hear(&json!({ "type": "user", "isReplay": true, "uuid": "t", "origin": { "kind": "task-notification" }, "message": { "role": "user", "content": "x" } }));
     assert!(session.items.is_empty(), "{:?}", session.items);
+}
+
+/// The start of a signature Claude Code 2.1.358 kept for a `thinking` block that holds what Claude said between its calls.
+const NARRATION: &str = "CAQS6gcKEQgkGAI4AUIJbmFycmF0aW9u";
+
+#[test]
+fn what_claude_says_between_its_calls_is_a_reply_though_it_comes_as_thinking() {
+    let block = |signature: &str| json!({ "type": "thinking", "thinking": "Resetting the scale.\n\n", "signature": signature });
+    let line = |content: Value| json!({ "type": "assistant", "message": { "id": "m1", "content": [content] } });
+    // A transcript has only the signature to tell it by.
+    let mut read = Session::default();
+    read.hear(&line(block("sig")));
+    read.hear(&line(block(NARRATION)));
+    assert_eq!(read.items, [Item::Thought("Resetting the scale.".into(), 0), Item::Text("Resetting the scale.".into())]);
+    // The stream lists it.
+    let mut live = Session::default();
+    let mut listed = line(block(""));
+    listed["narration_block_indexes"] = json!([0]);
+    live.hear(&listed);
+    assert_eq!(live.items, [Item::Text("Resetting the scale.".into())]);
+}
+
+#[test]
+fn a_thought_read_back_says_how_long_it_took() {
+    let session = heard(r#"{"type":"assistant","thinkingDurationMs":12076,"message":{"content":[{"type":"thinking","thinking":"Checking.","signature":"sig"}]}}"#);
+    assert_eq!(session.items, [Item::Thought("Checking.".into(), 12_076)]);
+}
+
+#[test]
+fn a_compactions_summary_read_back_is_a_divider_not_your_message() {
+    let entry = |kind: &str, at: &str, content: Value| json!({ "type": kind, "timestamp": format!("2026-01-01T10:00:{at}.000Z"), "message": { "content": content } });
+    let mut summary = entry("user", "20", json!("This session is being continued from a previous conversation."));
+    summary["isCompactSummary"] = json!(true);
+    let mut session = Session::default();
+    let last = session.take_in_read(&[entry("user", "00", json!("Fix it")), entry("assistant", "10", json!([{ "type": "text", "text": "Done." }])), summary]);
+    assert_eq!(session.items, [Item::User("Fix it".into()), Item::Text("Done.".into()), Item::Divider("Compacted".into())]);
+    // The turn before it still ended with its answer.
+    assert!(last.is_some_and(|turn| turn.answered && turn.to - turn.from == 10_000.0), "{last:?}");
+}
+
+#[test]
+fn an_agents_message_wings_passed_on_while_claude_worked_comes_back_from_the_transcript() {
+    let said = "(Message from the agent in Wings tab t1, sent through Wings.)\nRun the tests.";
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": said, "commandMode": "prompt", "origin": { "kind": "unclassified" }, "isMeta": true } }));
+    assert_eq!(session.items, [Item::User(said.into())]);
+}
+
+#[test]
+fn what_claude_code_writes_as_a_reply_of_its_own_is_an_error_or_nothing() {
+    let session = heard(concat!(
+        r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
+        "\n",
+        r#"{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"Can't reach the API server"}]}}"#,
+    ));
+    assert_eq!(session.items, [Item::Error("Can't reach the API server".into())]);
+}
+
+#[test]
+fn a_calls_output_shows_without_what_claude_code_wraps_it_in() {
+    let shown = |content: Value| {
+        let mut session = Session::default();
+        tool_call(&mut session, "t1", "Bash", json!({}));
+        session.hear(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": content }] } }));
+        let Some(Item::Tool(Tool { output: Some((output, _)), .. })) = session.items.pop() else { panic!("no output") };
+        output
+    };
+    assert_eq!(shown(json!([{ "type": "tool_reference", "tool_name": "WebSearch" }, { "type": "tool_reference", "tool_name": "LSP" }])), "WebSearch\nLSP");
+    assert_eq!(shown(json!("<persisted-output>\nOutput too large\n\nPreview:\none\n...\n</persisted-output>")), "Output too large\n\nPreview:\none\n...");
+    assert_eq!(shown(json!("<persisted-output>\nOutput too large\n\nPreview:\non")), "Output too large\n\nPreview:\non");
+    assert_eq!(shown(json!("<system-reminder>This memory is old.</system-reminder>\n1\t---\n2\tname")), "1\t---\n2\tname");
+    // A command that printed such a tag itself is shown as it printed it.
+    let own = "<system-reminder>hello</system-reminder>\nworld";
+    assert_eq!(shown(json!(own)), own);
+}
+
+#[test]
+fn a_note_leaves_out_what_is_only_for_claude() {
+    let said = |text: &str| claude_code_parse::said(text);
+    let note = |title: &str, body: &str| Some(claude_code_parse::Said::Note(title.into(), body.into()));
+    assert_eq!(
+        said("<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: \"Watch\"</summary>\n<event>build ended</event>\nIf this event is something the user would act on, tell them.\n</task-notification>"),
+        note("Monitor event: \"Watch\"", "build ended")
+    );
+    assert_eq!(
+        said("<command-name>/effort</command-name>\n            <command-message>effort</command-message>\n            <command-args>high</command-args>"),
+        note("Ran /effort", "/effort high")
+    );
+    assert_eq!(said("<local-command-stdout>(no content)</local-command-stdout>"), None);
+    assert_eq!(said("<fork-boilerplate>\nYou are a worker fork.\n</fork-boilerplate>\n\nYour directive: Check the issues."), Some(claude_code_parse::Said::User("Check the issues.".into())));
 }

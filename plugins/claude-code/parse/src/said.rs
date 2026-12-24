@@ -54,6 +54,13 @@ pub fn said(text: &str) -> Option<Said> {
     let inner = |name: &str| text.split_once(&format!("<{name}>"))?.1.split_once(&format!("</{name}>")).map(|(inside, _)| inside.trim());
     let title = match tag {
         "local-command-caveat" => return None,
+        // What a fork is told before its task, which is all there is to show.
+        "fork-boilerplate" => {
+            let task = text.split_once("</fork-boilerplate>").map_or("", |(_, task)| task.trim());
+            let task = task.strip_prefix("Your directive:").unwrap_or(task).trim();
+            return (!task.is_empty()).then(|| Said::User(task.to_owned()));
+        }
+        "local-command-stdout" if inner("local-command-stdout") == Some("(no content)") => return None,
         "task-notification" => match inner("summary") {
             Some(summary) => summary.to_owned(),
             None => "A background task finished".to_owned(),
@@ -68,7 +75,31 @@ pub fn said(text: &str) -> Option<Said> {
         // A tag of your own, like a bit of HTML you pasted.
         _ => return Some(Said::User(text.to_owned())),
     };
-    Some(Said::Note(cut(&title, SUMMARY_KEPT), cut(&untagged(text), OUTPUT_KEPT)))
+    let body = match tag {
+        "command-name" | "command-message" => format!("{} {}", inner("command-name").unwrap_or_default(), inner("command-args").unwrap_or_default()).trim().to_owned(),
+        "task-notification" => noticed(text),
+        _ => untagged(text),
+    };
+    Some(Said::Note(cut(&title, SUMMARY_KEPT), cut(&body, OUTPUT_KEPT)))
+}
+
+/// What a background task's notice says to you: a monitor's event alone, without what it tells Claude to do about it, else
+/// all of it but the ids and paths Claude finds the task by.
+fn noticed(text: &str) -> String {
+    let around = |name: &str| {
+        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+        let from = text.find(&open)?;
+        let to = from + text[from..].find(&close)?;
+        Some((from, from + open.len(), to, to + close.len()))
+    };
+    if let Some((_, from, to, _)) = around("event") {
+        return text[from..to].trim().to_owned();
+    }
+    let mut said = text.to_owned();
+    for (from, _, _, to) in ["task-id", "tool-use-id", "output-file"].iter().filter_map(|name| around(name)) {
+        said = said.replacen(&text[from..to], "", 1);
+    }
+    untagged(&said)
 }
 
 /// What a slash command that failed says, from the line Claude Code prints for it: the text goes to `stderr`, or its

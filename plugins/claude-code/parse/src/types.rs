@@ -1,6 +1,8 @@
 //! The words and shapes Claude Code's lines are read in: the sizes the chat keeps, the ids of the requests the chat makes and
 //! its answers come back under, the models and slash commands `initialize` lists, and the small readers of a result.
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 /// The most of a tool's output the chat keeps. A whole file read or a long build log is more than anyone reads in a card.
@@ -155,10 +157,32 @@ pub fn commands(list: &Value) -> Vec<SlashCommand> {
         .collect()
 }
 
-/// A call's result without the `<tool_use_error>` tags Claude Code wraps a refused call's error in.
-pub fn unwrapped(output: &str) -> &str {
+/// A call's result without what Claude Code wraps it in for Claude: the `<tool_use_error>` tags of a refused call's error,
+/// the `<persisted-output>` tags of an output too long to give whole, and the `<system-reminder>` before the numbered
+/// lines of a file it read, or in place of them. An output that holds such a tag of its own stays as it is.
+pub fn unwrapped(output: &str) -> Cow<'_, str> {
     let trimmed = output.trim();
-    trimmed.strip_prefix("<tool_use_error>").and_then(|rest| rest.strip_suffix("</tool_use_error>")).map_or(output, str::trim)
+    if let Some(error) = trimmed.strip_prefix("<tool_use_error>").and_then(|rest| rest.strip_suffix("</tool_use_error>")) {
+        return error.trim().into();
+    }
+    if let Some(kept) = trimmed.strip_prefix("<persisted-output>") {
+        return match kept.split_once("</persisted-output>") {
+            Some((kept, after)) => format!("{}{after}", kept.trim()).into(),
+            // A transcript read back cut to a length can lack the end.
+            None => kept.trim_start().into(),
+        };
+    }
+    if let Some((reminder, file)) = trimmed.strip_prefix("<system-reminder>").and_then(|rest| rest.split_once("</system-reminder>")) {
+        let file = file.trim_start_matches('\n');
+        if file.is_empty() {
+            return reminder.trim().into();
+        }
+        let numbered = file.split_once('\t').is_some_and(|(number, _)| number.trim().parse::<u64>().is_ok());
+        if numbered {
+            return file.into();
+        }
+    }
+    output.into()
 }
 
 /// A model as a person says it: `claude-haiku-5-5` is "Haiku 5.5", `claude-opus-4-1-20250805` is "Opus 4.1". A name that

@@ -509,9 +509,9 @@ impl Session {
                     self.push_done(Item::Text(text), at);
                 }
             }
-            Event::Thought { text, .. } => {
+            Event::Thought { text, took, .. } => {
                 if !text.is_empty() {
-                    let took = if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 };
+                    let took = took.unwrap_or(if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 });
                     self.items.push(Item::Thought(cut(&text, OUTPUT_KEPT), took));
                 }
                 self.thought_since = 0;
@@ -566,6 +566,7 @@ impl Session {
             },
             Event::Relayed { from, said, .. } => self.items.push(Item::Note(from, said)),
             Event::HandedBack { from, name, text, note, call, at } => self.handed_back(from, name, text, note, call, at),
+            Event::Compacted { .. } => self.items.push(Item::Divider(notices::compacted(None, None, None))),
             Event::Failure(said) => self.items.push(Item::Error(said)),
             // After a rewind Claude Code leaves the dropped entries in the transcript and says what it cut after them.
             Event::Rewound { uuid } => {
@@ -1046,7 +1047,7 @@ fn opens_turn(entry: &Value) -> bool {
 /// Whether a transcript entry is part of a turn's work: Claude's, or a call's result. Not what Claude Code notes beside it,
 /// like the session's name, which it writes after the answer.
 fn in_turn(entry: &Value) -> bool {
-    entry["type"] == "assistant" || (entry["type"] == "user" && entry["isMeta"] != true && entry["isSynthetic"] != true)
+    entry["type"] == "assistant" || (entry["type"] == "user" && entry["isMeta"] != true && entry["isSynthetic"] != true && entry["isCompactSummary"] != true)
 }
 
 /// Whether a transcript entry ends a turn as its answer: words of Claude's with no call after them.

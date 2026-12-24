@@ -13,6 +13,7 @@ pub mod lines;
 pub mod refusal;
 pub mod retry;
 pub mod said;
+mod signature;
 pub mod spend;
 pub mod tool;
 pub mod types;

@@ -156,7 +156,8 @@ these, with the texts the chat shows:
 
 | line | frame |
 |---|---|
-| `status` `compacting`, `compact_boundary` | `session.status` `working` with `detail` "Compacting the conversation", until `compact_boundary` ends it; the boundary is a `compaction` item (`trigger`, `tokens_before`, `tokens_after`) |
+| `status` `compacting`, `compact_boundary` | `session.status` `working` with `detail` "Compacting the conversation", until `compact_boundary` ends it; the boundary is a `compaction` item (`trigger`, `tokens_before`, `tokens_after`). A transcript's summary entry (`isCompactSummary`) is one too, without them |
+| a `thinking` block that `narration_block_indexes` lists, or whose signature says `narration` | an `assistant_message` item: what Claude said between its calls |
 | `api_retry` | `session.status` `retrying` with `detail` ("Retrying in 3s, attempt 2 of 5") and `retry_at`; the next message of Claude's ends it |
 | `hook_started`, `hook_response` | `session.status` `working` with `detail` "Running lint hook"; a failed hook (not a stop hook, which `stop_hook_summary` says) is a notice |
 | `api_error`, `model_fallback`, `model_refusal_fallback`, `model_refusal_no_fallback`, `notification`, `informational`, `per_turn_effort_changed`, `stop_hook_summary`, `memory_saved`, `instruction_size_warning`, `file_attachments_missing`, `agents_killed` | `notice` `info`, left out when it repeats the one before |
