@@ -275,6 +275,19 @@ pub fn reply_of(said: &str) -> Option<(&str, &str)> {
     Some((id.trim(), body.trim_start_matches('\n').trim_end()))
 }
 
+/// A message a plugin sent this chat ("(Message from the Schedules plugin, sent through Wings.)" and the message), like a
+/// wake-up call: the plugin's name, and what it said.
+pub fn plugin_message(said: &str) -> Option<(&str, &str)> {
+    let (name, body) = said.strip_prefix("(Message from the ")?.split_once(" plugin, sent through Wings.)")?;
+    (!name.contains(['\n', '(', ')'])).then(|| (name, body.trim()))
+}
+
+/// The card for a message a plugin sent this chat.
+pub fn plugin_card(at: usize, name: &str, body: &str, c: &Chat) -> Node {
+    let head = row().prop("gap", "s").prop("align", "center").child(muted("Message from").prop("size", "small")).child(name_chip(name, None));
+    card().prop("variant", "raised").child(stack().prop("gap", "s").child(head).child(crate::view::message_text(at, body, c)))
+}
+
 /// Whether the agent `id` has answered since the row at `at`.
 fn replied_after(c: &Chat, at: usize, id: &str) -> bool {
     c.session.rows_in(at + 1..).any(|(_, row)| matches!(row, Row::Message { said, .. } if reply_of(said).is_some_and(|(from, _)| from == id)))

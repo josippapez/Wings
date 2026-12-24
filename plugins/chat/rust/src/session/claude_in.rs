@@ -109,6 +109,10 @@ impl Session {
                 self.take_in(entry);
                 continue;
             }
+            // Of what a transcript keeps about the session itself, only what your slash commands printed is read back.
+            if entry["type"] == "system" && entry["subtype"] != "local_command" {
+                continue;
+            }
             let at = entry["timestamp"].as_str().and_then(wings_plugin::format::parse_time);
             // A message that came while Claude worked is part of that turn. Once Claude has answered, it starts one.
             let queued = entry["type"] == "attachment" && entry["attachment"]["type"] == "queued_command";

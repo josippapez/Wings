@@ -13,7 +13,7 @@ use crate::{
     elicitation::Elicitation,
     event::{Block, Event, LiveTask, Permission, Revert, Window},
     images,
-    said::{local_failure, sent_by, unmarked},
+    said::{local_failure, printed, sent_by, unmarked},
     signature,
     spend::{AgentProgress, bills_per_token},
     usage::{ContextDetail, Usage},
@@ -155,6 +155,15 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
             }
         }
         "user" if sent_by(line, &line["message"]["content"]).is_some() => sent_by(line, &line["message"]["content"]).map(|(from, said)| Event::Relayed { from, said, uuid: uuid() }).into_iter().collect(),
+        // A slash command and what it printed, as a transcript keeps them: the stream prints the output as a reply.
+        "system" if line["subtype"] == "local_command" => {
+            let content = &line["content"];
+            if content.as_str().is_some_and(|said| said.trim_start().starts_with("<local-command-stdout>")) {
+                content.as_str().and_then(printed).map(|text| Event::Said { item: uuid().unwrap_or_default(), text, at: at() }).into_iter().collect()
+            } else {
+                vec![Event::Attached { content, uuid: uuid() }]
+            }
+        }
         "system" if line["subtype"] == "task_progress" => vec![Event::TaskProgress { task: line["task_id"].as_str().map(str::to_owned), call: line["tool_use_id"].as_str().map(str::to_owned), progress: agent_progress(line) }],
         "system" if line["subtype"] == "task_started" => vec![Event::TaskStarted { task: line["task_id"].as_str().unwrap_or_default().to_owned(), call: line["tool_use_id"].as_str().map(str::to_owned) }],
         "system" if line["subtype"] == "task_updated" || line["subtype"] == "task_notification" => {

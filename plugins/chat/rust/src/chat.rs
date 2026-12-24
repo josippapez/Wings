@@ -39,8 +39,8 @@ pub const PAGE: usize = 80;
 pub(crate) const HISTORY_ALL: u32 = crate::session::HISTORY_ALL;
 pub(crate) const HISTORY_CUT: u32 = 4_000;
 /// What a session read back is made of: your messages (those sent while Claude worked are attachments), Claude's, where a
-/// rewind cut it, and its name.
-pub(crate) const HISTORY_KINDS: [&str; 6] = ["user", "assistant", "last-prompt", "attachment:queued_command", "ai-title", "custom-title"];
+/// rewind cut it, its name, and what your slash commands printed (`system`).
+pub(crate) const HISTORY_KINDS: [&str; 7] = ["user", "assistant", "system", "last-prompt", "attachment:queued_command", "ai-title", "custom-title"];
 
 #[derive(Debug, PartialEq)]
 pub enum State {

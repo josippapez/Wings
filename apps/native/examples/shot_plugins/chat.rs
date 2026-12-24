@@ -1322,6 +1322,7 @@ esac"##,
         lines.extend(sent("pr1", "tab-4", "Rebase on main and rerun the payment tests, then tell me which ones still fail and why.", "{\"sent\":true,\"submitted\":true}", false));
         lines.push(text("Asked. I'll pick it up when it answers."));
         lines.push(user("(Message from the agent in Wings tab tab-4, sent through Wings.)\nRebased and reran. 2 of 14 payment tests still fail: `refund_partial` and `refund_twice`. Both expect the old rounding. Want me to update them?"));
+        lines.push(user("(Message from the Schedules plugin, sent through Wings.)\nYour wake-up call, set for: Once, 16 Dec 2026 at 09:30.\nCheck whether the release build passed. If it did, start the smoke test."));
         lines.push(text("Yes, update both."));
         lines
     };

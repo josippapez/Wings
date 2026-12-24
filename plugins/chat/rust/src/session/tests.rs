@@ -2755,3 +2755,27 @@ fn a_note_leaves_out_what_is_only_for_claude() {
     assert_eq!(said("<local-command-stdout>(no content)</local-command-stdout>"), None);
     assert_eq!(said("<fork-boilerplate>\nYou are a worker fork.\n</fork-boilerplate>\n\nYour directive: Check the issues."), Some(claude_code_parse::Said::User("Check the issues.".into())));
 }
+
+#[test]
+fn a_reopened_chat_shows_what_a_slash_command_printed_and_nothing_else_of_the_sessions_own_entries() {
+    let system = |subtype: &str, content: &str| json!({ "type": "system", "subtype": subtype, "uuid": format!("s-{}", content.len()), "content": content });
+    let mut session = Session::default();
+    session.take_in_read(&[
+        json!({ "type": "user", "message": { "content": "<command-name>/mcp</command-name>\n<command-args></command-args>" } }),
+        system("local_command", "<local-command-stdout>\u{1b}[1m2 servers\u{1b}[22m. Usage: /mcp &lt;server&gt;</local-command-stdout>"),
+        system("local_command", "<command-name>/diff</command-name>"),
+        system("local_command", "<local-command-stdout>(no content)</local-command-stdout>"),
+        system("local_command", "<local-command-stderr>Not in a repo</local-command-stderr>"),
+        system("informational", "A note"),
+        json!({ "type": "system", "subtype": "api_error", "error": { "formatted": "Can't reach the API server" } }),
+    ]);
+    assert_eq!(
+        session.items,
+        [
+            Item::Note("Ran /mcp".into(), "/mcp".into()),
+            Item::Text("2 servers. Usage: /mcp <server>".into()),
+            Item::Note("Ran /diff".into(), "/diff".into()),
+            Item::Error("Command failed: Not in a repo".into()),
+        ]
+    );
+}

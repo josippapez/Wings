@@ -120,6 +120,20 @@ pub fn local_failure(line: &Value) -> Option<String> {
     })
 }
 
+/// What a slash command printed, from a transcript's `local_command` entry, as the chat showed it live: without the tag
+/// around it, its escapes and its terminal styles. None when it printed nothing.
+pub fn printed(entry: &str) -> Option<String> {
+    let text = entry.trim().strip_prefix("<local-command-stdout>")?.strip_suffix("</local-command-stdout>")?;
+    let mut parts = text.split("\u{1b}[");
+    let mut said = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        // A style is its numbers up to an `m`.
+        said.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').strip_prefix('m').unwrap_or(part));
+    }
+    let said = said.trim().replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    (!said.is_empty() && said != "(no content)").then_some(said)
+}
+
 /// Who sent a prompt that isn't yours, and what it said, from the line or attachment that has it (`origin.kind` of Claude Code
 /// 2.1.334: `peer` another session, `channel` an MCP server's channel, `task-notification` with the subkind
 /// `scheduled-trigger` a scheduled task's stored prompt, which also carries `scheduledTaskId`). None for yours, for a

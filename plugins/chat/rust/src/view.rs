@@ -1188,6 +1188,10 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             let (from, body) = crate::peers::reply_of(said).unwrap_or_default();
             crate::peers::reply_card(at, from, body, c)
         }
+        Row::Message { said, pictures: [] } if crate::peers::plugin_message(said).is_some() => {
+            let (name, body) = crate::peers::plugin_message(said).unwrap_or_default();
+            crate::peers::plugin_card(at, name, body, c)
+        }
         Row::Message { said, pictures: [] } => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));

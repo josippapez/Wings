@@ -3633,6 +3633,13 @@ mod peers {
     }
 
     #[test]
+    fn a_wake_up_call_is_a_card_from_schedules_and_not_your_words() {
+        let page = start(vec![reply("(Message from the Schedules plugin, sent through Wings.)\nYour wake-up call, set for: Every hour.\nCheck the build.")], vec![]);
+        assert!(page.contains("Message from") && page.contains("Schedules") && page.contains("Check the build."), "{page}");
+        assert!(!page.contains("(Message from the"), "{page}");
+    }
+
+    #[test]
     fn a_chat_opened_for_an_agent_is_followed_by_the_tab_its_result_names() {
         let output = "Opened a chat tab in shop-web. Its tabId is tab-5: send_to_agent with it sends the chat a message.";
         let lines = called("o1", crate::peer_call::OPEN, json!({ "project": "shop-web", "prompt": "Review the retry work" }), output, false);
