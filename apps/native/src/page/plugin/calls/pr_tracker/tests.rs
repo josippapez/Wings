@@ -226,7 +226,11 @@ fn a_message_reaches_the_agent_in_a_pane_with_the_plugins_name_when_the_plugin_m
             why
         );
     }
+    let rig_by_session = banked(false);
+    assert_eq!(rig_by_session.allows("sendToAgent", json!({ "sessionId": "s-1", "text": "Wake up." })), json!({ "submitted": true }));
+    assert_eq!(rig_by_session.env.seen(), [Seen::SendToSession("s-1".into(), "(Message from the Probe plugin, sent through Wings.)\nWake up.".into())]);
     let rig = Rig::new(json!({}), vec![]);
+    assert_eq!(rig.refuses("sendToAgent", json!({ "sessionId": "s-1", "text": "hi" })), "probe may not send messages to agents");
     assert_eq!(
         rig.refuses("sendToAgent", json!({ "paneId": "3", "text": "hi" })),
         "probe may not send messages to agents"

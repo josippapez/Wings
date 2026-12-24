@@ -50,6 +50,9 @@ fn details(a: &Approval) -> Node {
         What::Schedule { current, proposed: p } => {
             let c = current.as_ref();
             items.push(("Runs".to_owned(), changed(describe_when(&p.when), c.map(|c| describe_when(&c.when)))));
+            if let Some(session) = &p.wakes {
+                items.push(("Wakes".to_owned(), text(session.label()).prop("size", "small")));
+            }
             items.push(("Agent".to_owned(), changed(p.agent.label().to_owned(), c.map(|c| c.agent.label().to_owned()))));
             if p.run_in == RunIn::Chat || c.is_some_and(|c| c.run_in == RunIn::Chat) {
                 items.push(("Run in".to_owned(), changed(run_in_label(p.run_in).to_owned(), c.map(|c| run_in_label(c.run_in).to_owned()))));
@@ -94,9 +97,13 @@ fn view() -> Vec<Node> {
         let more = approvals.len() - 1;
         let who = first.asker.as_ref().map_or("An agent".to_owned(), |asker| format!("\"{asker}\""));
         let (what, note) = match &first.what {
+            What::Schedule { proposed, .. } if proposed.wakes.is_some() => (
+                format!("change another session's wake-up call in {}", first.project_name),
+                "It sends this message to that session by itself, without asking again, while Wings runs.",
+            ),
             What::Schedule { current, .. } => (
                 format!("{} a schedule in {}", if current.is_some() { "change" } else { "add" }, first.project_name),
-                "It starts the agent with this prompt by itself, without asking again, while Wings runs.",
+                "It starts the agent with this prompt by itself, without asking again, while Wings runs. To let agents add and change schedules without this dialog, use the switches on the Schedules page.",
             ),
             What::Start(s) => (
                 format!("start an agent on {} in {}", ticket_line(s), first.project_name),

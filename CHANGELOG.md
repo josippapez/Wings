@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.250 · 2026-12-24
+
+- **An agent can set a wake-up call for itself**: with Schedules 0.12.0 an agent picks a time and a message, and Wings sends it into the same session then, in a terminal or a chat. It opens no tab and starts no agent, so you aren't asked, and the Schedules page lists each one to change, pause or delete. The session has to be open: a call that can't get in is tried again for an hour, then a notification says so. It needs "Let agents message each other" in Settings, Agents: without it the message waits in the session's message box.
+- **Agents can add schedules without asking you**: two switches at the bottom of the Schedules page, for the project you're in and for every project, both off until you turn them on. While one is on, agents add and change that project's schedules without the "Allow this?" dialog, the ones you made too. Changing another session's wake-up call still asks.
+- **Plugins since 0.2.249**: Chat 0.118.0 shows what a slash command printed when you reopen a chat, and shows a message from a plugin as the plugin's. Chat and Schedules ask for your approval again: Chat reads the session's own entries, and Schedules sends messages to agents. Their tabs come back once you approve. Chat 0.117.3 and 0.117.4 show what Claude says between its calls as messages, not thoughts, and all the text of a tool's output that Claude read.
+
 ## 0.2.249 · 2026-12-24
 
 - **Another agent's message reaches a busy chat**: a chat that had fallen behind its agent lost the messages other agents sent it ("The tab's page didn't get the message"). It now gets them next, ahead of the output that waits.

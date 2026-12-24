@@ -60,7 +60,7 @@ const CALL_TIMEOUT_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long a plugin has to answer a Claude Code hook. `wings hook` gives up on Wings after 2 s.
 const HOOK_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a request waits for the window. Opening a pane or reading one is quick; a window that is stuck says so.
-const WINDOW_WAIT: Duration = Duration::from_secs(10);
+pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(10);
 
 /// How long a tool list waits for the window, which the bridge gives 5 s.
 const LIST_WAIT: Duration = Duration::from_secs(3);
@@ -216,6 +216,14 @@ impl Snapshot {
             session,
         }
     }
+}
+
+/// What a tab's page said to a message for its agent: it answers as a tool does, `{ text, isError }`, the text being its
+/// `{ submitted }`.
+pub(super) fn tab_answer(answer: &str) -> Result<Value, String> {
+    let answer: Value = serde_json::from_str(answer).map_err(|e| e.to_string())?;
+    let said = answer["text"].as_str().unwrap_or_default();
+    if answer["isError"] == true { Err(said.to_owned()) } else { serde_json::from_str(said).map_err(|e| e.to_string()) }
 }
 
 impl Workspace {
@@ -911,16 +919,8 @@ impl Host for NativeHost<'_> {
             })?;
         // With Enter on, the answer comes once Enter was pressed or skipped, a moment after the paste.
         let answer = answer.wait(WINDOW_WAIT);
-        let mut answer: Value = serde_json::from_str(&answer.ok_or("The window didn't answer")??)
-            .map_err(|e| e.to_string())?;
-        // A tab's page answers as a tool does: `{ text, isError }`, the text being its `{ submitted }`.
-        if tab.is_some() {
-            let said = answer["text"].as_str().unwrap_or_default().to_owned();
-            if answer["isError"] == true {
-                return Err(said);
-            }
-            answer = serde_json::from_str(&said).map_err(|e| e.to_string())?;
-        }
+        let answer = answer.ok_or("The window didn't answer")??;
+        let answer: Value = if tab.is_some() { tab_answer(&answer)? } else { serde_json::from_str(&answer).map_err(|e| e.to_string())? };
         Ok(answer["submitted"] == true)
     }
 

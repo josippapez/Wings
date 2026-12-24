@@ -3,7 +3,7 @@ use super::*;
 
 /// Schedules' real main (`plugins/schedules/rust`) over made-up schedules and one paused "assigned" entry with tickets,
 /// and its pages. The entries are kept in a storage folder of their own, so nothing runs: no schedule is due, and the
-/// entry is paused. Then the same pages over nothing at all, and the modals that ask to allow a schedule an agent adds, and a start it asks for.
+/// entry is paused. Then the same pages over nothing at all, the list with the project's switch for agents' schedules pressed on, and the modals that ask to allow a schedule an agent adds, and a start it asks for.
 pub(super) fn schedules(out: PathBuf) {
     let project = out.join("fixture-project");
     std::fs::create_dir_all(&project).unwrap();
@@ -32,6 +32,7 @@ pub(super) fn schedules(out: PathBuf) {
             },
         );
         host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: id.clone(), name: "shop".into(), parent_id: None, path: id.clone() }]);
+        host.publish_project(Some(&project));
         (host, wings_plugin_storage::Storage::new(storage))
     };
     let (host, store) = host_over("fixture-storage-schedules");
@@ -52,6 +53,11 @@ pub(super) fn schedules(out: PathBuf) {
                 { "id": "a3", "name": "Year-end check", "projectId": id, "agent": "claude",
                   "prompt": "Check that the release notes list every change since the last tag.",
                   "when": { "kind": "once", "date": "2099-12-16", "time": "09:00" }, "enabled": true, "anchor": now },
+                { "id": "a5", "name": "", "projectId": id, "agent": "claude",
+                  "wakes": { "id": "00000000-0000-4000-8000-000000000001", "name": "Fix the checkout totals" },
+                  "prompt": "Check whether the release build passed.\nIf it did, start the smoke test.",
+                  "when": { "kind": "every", "hours": 1 }, "enabled": true, "anchor": now,
+                  "lastRun": { "at": now - hour, "ok": true } },
                 { "id": "a4", "name": "Migration dry run", "projectId": id, "agent": "claude",
                   "prompt": "Dry-run the pending migrations against the staging copy.",
                   "when": { "kind": "once", "date": "2026-11-03", "time": "09:00" }, "enabled": true, "anchor": now,
@@ -95,13 +101,15 @@ pub(super) fn schedules(out: PathBuf) {
     let mut cx = app();
     let source = module("schedules");
     // What to press to reach each view, and a text it shows.
-    let views: [(&str, &PluginHost, &str, Option<(&str, usize)>, &str); 8] = [
+    let views: [(&str, &PluginHost, &str, Option<(&str, usize)>, &str); 10] = [
         ("list", &host, &source, None, "Frontend tickets"),
         ("new", &host, &source, Some(("Add entry", 0)), "Start an agent"),
         ("edit-schedule", &host, &source, Some(("Edit Morning review", 0)), "Prompt"),
         ("edit-once", &host, &source, Some(("Edit Year-end check", 0)), "Year, month, day"),
+        ("edit-wake", &host, &source, Some(("Edit Check whether the release build passed. If it d…", 0)), "Message"),
         ("edit-entry", &host, &source, Some(("Edit Frontend tickets in shop", 0)), "Keep free"),
         ("empty", &empty_host, &source, None, "Nothing set up yet"),
+        ("unasked", &start_host, &source, Some(("Allow without asking in shop", 0)), "Frontend tickets"),
         ("approve", &host, &module("approve"), None, "asks to add a schedule"),
         ("approve-start", &start_host, &module("approve"), None, "asks to start an agent"),
     ];
@@ -112,6 +120,9 @@ pub(super) fn schedules(out: PathBuf) {
     start_host.run_tool("start", json!({ "id": "w1", "ticket": "42" }), None, reply);
     for width in [1000.0, 640.0] {
         for (name, host, source, press, expected) in views {
+            if name == "unasked" {
+                start_store.set("schedules", "shot", "unasked", json!({})).unwrap();
+            }
             let handle = cx
                 .open_offscreen_window(size(px(width), px(if name.starts_with("approve") { 420.0 } else { 900.0 })), |_, cx| {
                     cx.new(|cx| PageView::in_plugin(host, source, cx))
@@ -139,13 +150,17 @@ pub(super) fn schedules(out: PathBuf) {
             until(&mut cx, if name.starts_with("approve") || name == "empty" { expected } else { "Frontend tickets" });
             if let Some((label, nth)) = press {
                 let pressed = handle
-                    .read_with(&cx, |view, _| view.press(label, nth))
+                    .read_with(&cx, |view, _| if name == "unasked" { view.turn_on_chip(label) } else { view.press(label, nth) })
                     .unwrap();
                 assert!(pressed, "no button {label}");
             }
             until(&mut cx, expected);
             // Allow waits a second after the ask shows.
             wait(&mut cx, window, Duration::from_millis(if name.starts_with("approve") { 1300 } else { 300 }));
+            if name == "unasked" {
+                let saved = start_store.get("schedules", "shot", "unasked").unwrap();
+                assert_eq!(saved, Some(json!({ "everywhere": false, "projects": [id] })), "the switch wasn't saved");
+            }
             save(
                 &mut cx,
                 window,

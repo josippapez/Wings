@@ -4540,6 +4540,16 @@ fn another_session_lists_a_chat_tabs_agent_and_messages_it() {
     assert_eq!(data.saved("chatty", "chatty-scope", "message").unwrap()["submit"], true);
     let busy = ask_socket(&app, &mut window, &socket, json!({ "id": 1, "op": "pane_busy", "pane": tab }));
     assert_eq!(busy["result"], json!({ "busy": true, "agent": true, "tab": true, "sessionId": "s-1" }));
+
+    // A plugin's message by the session's id finds the tab it is open in, and one that isn't open starts nothing.
+    let mut to_session = |session: &str| {
+        let (reply, answer) = crate::page::runtime::Reply::channel();
+        window.update(|w, _, cx| w.send_to_session(session, "Wake up.", reply, cx));
+        answer.wait(Duration::from_secs(10)).expect("the message was never answered")
+    };
+    assert_eq!(serde_json::from_str::<Value>(&to_session("s-1").unwrap()).unwrap(), json!({ "submitted": true }));
+    assert_eq!(data.saved("chatty", "chatty-scope", "message").unwrap(), json!({ "text": "Wake up.", "submit": true }));
+    assert_eq!(to_session("s-gone").unwrap_err(), "That session isn't open in Wings");
 }
 
 /// An agent whose turn ended with a question to the user needs them as one on a permission prompt does, but no message

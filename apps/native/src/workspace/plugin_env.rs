@@ -560,6 +560,13 @@ impl Env for AppEnv {
         self.note_secret(plugin, scope, name, false)
     }
 
+    fn send_to_session(&self, session: &str, text: &str, reply: crate::page::runtime::Reply) {
+        let event = UiEvent::SendToSession { session: session.to_owned(), text: text.to_owned(), reply: reply.clone() };
+        if self.events.try_send(event).is_err() {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
     fn send_to_agent(&self, pane: &str, text: &str, reply: crate::page::runtime::Reply) {
         if self
             .events
@@ -1195,6 +1202,31 @@ impl Workspace {
             reply.ok(serde_json::json!({ "submitted": submitted }).to_string());
         })
         .detach();
+    }
+
+    /// `send_to_agent` to the agent whose session is `session`: in the pane it runs in, or the tab whose page runs it, like a
+    /// chat's Claude, with the same checks. A session that isn't open gets nothing, and none is started for it.
+    pub(super) fn send_to_session(&mut self, session: &str, text: &str, reply: crate::page::runtime::Reply, cx: &mut Context<Self>) {
+        let pane = self.agents.iter().find(|(_, agent)| agent.session_id.as_deref() == Some(session)).map(|(id, _)| id.to_string());
+        if let Some(pane) = pane {
+            return self.send_to_agent(&pane, text, reply, cx);
+        }
+        let Some(tab) = self.agent_tabs().into_iter().find(|tab| tab.session_id.as_deref() == Some(session)) else {
+            return reply.err("That session isn't open in Wings".into());
+        };
+        if tab.asking {
+            return reply.err(format!("The agent in that session is waiting for an answer ({}). Try again once it's past that.", tab.summary.as_deref().unwrap_or("a prompt")));
+        }
+        let Some(id) = super::agent_terminals::page_of_caller(&tab.id) else {
+            return reply.err("That session isn't open in Wings".into());
+        };
+        let (page_reply, answer) = crate::page::runtime::Reply::channel();
+        self.send_to_tab_agent(id, text, page_reply);
+        // The page answers from its own thread, once it is through what it has to do first.
+        std::thread::spawn(move || {
+            let said = answer.wait(super::claude::WINDOW_WAIT).unwrap_or_else(|| Err("The tab's page didn't answer".into()));
+            reply.done(said.and_then(|said| super::claude::tab_answer(&said)).map(|said| said.to_string()));
+        });
     }
 
     /// Clicks on the system's notifications come to `notification_clicked`. Registering wakes the notification centre,

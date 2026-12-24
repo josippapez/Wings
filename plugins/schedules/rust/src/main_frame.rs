@@ -8,8 +8,8 @@ use crate::{
     approvals,
     assigned::{Project, Watch, WatchDraft},
     dock::{dock_status, dock_view, mark_running, running},
-    schedule::{Draft, Run, RunIn, Schedule, When, claim, clean_draft, clean_prompt, describe_when, due_at, finished, on_start, refuse_past},
-    store::{read_schedules, read_watches, save_schedules, save_watches},
+    schedule::{Draft, Run, RunIn, Schedule, Session, When, claim, clean_draft, clean_prompt, describe_when, due_at, finished, holds, on_start, refuse_past},
+    store::{read_schedules, read_watches, save_schedules, save_watches, set_unasked},
     tools,
     watches::{CHECK_MS, add_watch, check_all, check_one, check_watch, dismiss, install, remove_watch, save_watch, sign_in, sign_in_code, start_ticket, targets_of, toggle_watch},
 };
@@ -30,6 +30,8 @@ fn base36(mut n: u64) -> String {
 }
 
 thread_local! {
+    /// When this main started.
+    static STARTED: Cell<i64> = const { Cell::new(0) };
     static SEED: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -91,7 +93,7 @@ async fn sync_sections() {
     for project in Project::list(&projects) {
         let mut rows: Vec<Value> = Vec::new();
         for s in schedules.iter().filter(|s| s.project_id == project.id) {
-            let mut row = json!({ "id": format!("s:{}", s.id), "label": s.title(), "detail": describe_when(&s.when), "open": { "view": "schedules" } });
+            let mut row = json!({ "id": format!("s:{}", s.id), "label": s.title(), "detail": s.what(), "open": { "view": "schedules" } });
             if !s.enabled {
                 row["badge"] = json!({ "text": "Paused" });
             }
@@ -118,7 +120,7 @@ pub fn save_schedule(id: Option<&str>, draft: &Draft) -> Result<Schedule, String
     let now = host::now() as i64;
     let Some(id) = id else {
         refuse_past(&clean.when, now)?;
-        let added = Schedule { id: new_id(now), name: clean.name, project_id: clean.project_id, agent: clean.agent, run_in: clean.run_in, prompt: clean.prompt, when: clean.when, enabled: true, anchor: now, last_run: None };
+        let added = Schedule { id: new_id(now), name: clean.name, project_id: clean.project_id, agent: clean.agent, run_in: clean.run_in, wakes: clean.wakes, prompt: clean.prompt, when: clean.when, enabled: true, anchor: now, last_run: None };
         write_schedules(&[list, vec![added.clone()]].concat())?;
         return Ok(added);
     };
@@ -127,13 +129,25 @@ pub fn save_schedule(id: Option<&str>, draft: &Draft) -> Result<Schedule, String
         refuse_past(&clean.when, now)?;
     }
     // A changed time counts from now, so it never runs for a time it was already past when you saved it.
-    let saved = Schedule { name: clean.name, project_id: clean.project_id, agent: clean.agent, run_in: clean.run_in, prompt: clean.prompt, when: clean.when, anchor: now, ..old.clone() };
+    let saved = Schedule { name: clean.name, project_id: clean.project_id, agent: clean.agent, run_in: clean.run_in, wakes: clean.wakes, prompt: clean.prompt, when: clean.when, anchor: now, ..old.clone() };
     write_schedules(&list.iter().map(|s| if s.id == id { saved.clone() } else { s.clone() }).collect::<Vec<_>>())?;
     Ok(saved)
 }
 
 pub fn remove_schedule(id: &str) -> Result<(), String> {
     write_schedules(&read_schedules()?.into_iter().filter(|s| s.id != id).collect::<Vec<_>>())
+}
+
+/// Sends the wake-up call `s` to its session, wherever that is open. It never opens one: a session that isn't open is a
+/// failed run.
+async fn wake(s: &Schedule, session: &Session) -> Run {
+    let at = host::now() as i64;
+    let text = format!("Your wake-up call, set for: {}.\n{}", describe_when(&s.when), s.prompt);
+    match host::call("sendToAgent", json!({ "sessionId": session.id, "text": text })).await {
+        Ok(answer) if answer["submitted"] == true => Run { at, pane_id: None, ok: true, error: None },
+        Ok(_) => Run { at, pane_id: None, ok: true, error: Some("It waits in the session's message box until you send it. To have Wings send it, turn on \"Let agents message each other\" in Settings, Agents.".into()) },
+        Err(error) => Run { at, pane_id: None, ok: false, error: Some(error) },
+    }
 }
 
 /// Starts the agent for `s`, in a new tab in its project. Never fails: a failure is the run's result. A run set for
@@ -148,6 +162,9 @@ async fn open_agent(s: &Schedule) -> Run {
 }
 
 async fn start_agent(s: &Schedule) -> Run {
+    if let Some(session) = &s.wakes {
+        return wake(s, session).await;
+    }
     let at = host::now() as i64;
     let opened = async {
         let projects = Project::list(&host::projects().await?);
@@ -183,6 +200,17 @@ fn record(id: &str, run: Run) {
     }
 }
 
+/// Makes the wake-up call `s` due again, as it was before it was `claimed`, for the next tick to try. One you changed or
+/// removed meanwhile stays as you left it.
+fn hold(s: &Schedule, claimed: &Schedule) {
+    let Ok(list) = read_schedules() else {
+        return;
+    };
+    if list.iter().any(|x| x == claimed) {
+        drop(write_schedules(&list.into_iter().map(|x| if x == *claimed { s.clone() } else { x }).collect::<Vec<_>>()));
+    }
+}
+
 /// Claims what is due, so it can't be due again, then starts each and tells you.
 async fn tick() {
     let now = host::now() as i64;
@@ -191,28 +219,42 @@ async fn tick() {
     };
     // "Next Tomorrow 09:00" is today's after midnight: the timer keeps it current. An unchanged status isn't sent.
     host::set_dock_status(None, &dock_status(&list, &running(), now));
-    let mut found: Vec<Schedule> = Vec::new();
+    let mut found: Vec<(Schedule, i64)> = Vec::new();
     let next: Vec<Schedule> = list
         .into_iter()
         .map(|s| {
             let Some(at) = due_at(&s, now) else {
                 return s;
             };
-            found.push(s.clone());
+            found.push((s.clone(), at));
             claim(&s, at, now)
         })
         .collect();
     if !found.is_empty() && write_schedules(&next).is_err() {
         return;
     }
-    for s in found {
+    for (s, due) in found {
         let run = open_agent(&s).await;
+        if s.wakes.is_some() && !run.ok && holds(due, STARTED.get(), now) {
+            hold(&s, &claim(&s, due, now));
+            continue;
+        }
+        // The session itself shows the message it got.
+        if s.wakes.is_some() && run.ok && run.error.is_none() {
+            record(&s.id, run);
+            continue;
+        }
         record(&s.id, run.clone());
         let projects = Project::list(&host::projects().await.unwrap_or_default());
         let project = projects.iter().find(|p| p.id == s.project_id);
         let mut note = json!({
-            "title": if run.ok { format!("Started {}", s.title()) } else { format!("Couldn't start {}", s.title()) },
-            "body": if run.ok { format!("{} in {}", s.agent.label(), project.map_or("its project", |p| p.name.as_str())) } else { run.error.clone().unwrap_or_default() },
+            "title": match (s.wakes.is_some(), run.ok) {
+                (false, true) => format!("Started {}", s.title()),
+                (false, false) => format!("Couldn't start {}", s.title()),
+                (true, true) => format!("Wake-up call waits for you to send it: {}", s.title()),
+                (true, false) => format!("Couldn't deliver the wake-up call: {}", s.title()),
+            },
+            "body": if run.ok && s.wakes.is_none() { format!("{} in {}", s.agent.label(), project.map_or("its project", |p| p.name.as_str())) } else { run.error.clone().unwrap_or_default() },
             "actions": [{ "label": "Open Schedules", "open": { "view": "schedules" } }],
         });
         if let Some(project) = project {
@@ -266,6 +308,11 @@ async fn run_op(ask: &Value) -> Result<(), String> {
         "dismissWaiting" => dismiss(&id, &text("ticket")),
         "install" => install(&id).await,
         "signIn" => sign_in(&id).await,
+        "setUnasked" => {
+            set_unasked(ask["project"].as_str(), ask["on"] == true)?;
+            changed();
+            Ok(())
+        }
         "answerApproval" => approvals::answer(&text("approval"), ask["allow"] == true),
         other => Err(format!("The plugin has no {other}.")),
     }
@@ -287,6 +334,7 @@ pub fn start() {
     // A schedule that came due while Wings was closed counts from now, and a once schedule that already ran leaves the list,
     // then the timer starts.
     let now = host::now() as i64;
+    STARTED.set(now);
     if let Ok(list) = read_schedules() {
         let next: Vec<Schedule> = list.iter().filter(|s| !finished(s)).map(|s| on_start(s, now)).collect();
         if next != list {
@@ -320,6 +368,7 @@ mod tests {
             project_id: "p".into(),
             agent,
             run_in,
+            wakes: None,
             prompt: "Review the open PRs".into(),
             when: When::Every { hours: 1 },
             enabled: true,
@@ -393,5 +442,57 @@ mod tests {
         let run = block_on(open_agent(Box::leak(Box::new(schedule(crate::schedule::Agent::Claude, RunIn::Chat)))));
         let why = run.error.unwrap();
         assert!(!run.ok && why.contains("no chat") && why.contains("no terminal"), "{why}");
+    }
+
+    /// Wings answering a message to a session with `sent`, with one wake-up call in the list, set for minute `due`.
+    fn waking(sent: Result<Value, String>, due: i64) -> Rc<RefCell<Vec<(String, Value)>>> {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            match method {
+                "projects" => Ok(json!([{ "id": "p", "path": "/work", "name": "Work" }])),
+                "sendToAgent" => sent.clone(),
+                _ => Ok(Value::Null),
+            }
+        });
+        let set = Schedule { wakes: Some(Session { id: "s-1".into(), name: None }), when: crate::schedule::in_minutes(due, 0), ..schedule(crate::schedule::Agent::Claude, RunIn::Terminal) };
+        save_schedules(&[set]).unwrap();
+        calls
+    }
+
+    fn at_minute(minute: i64) {
+        host::testing::set_now((minute * 60_000) as f64);
+        block_on(tick());
+    }
+
+    #[test]
+    fn a_wake_up_call_messages_its_session_once_opens_nothing_and_leaves_the_list() {
+        let calls = waking(Ok(json!({ "submitted": true })), 20);
+        at_minute(19);
+        assert!(methods(&calls).iter().all(|method| method != "sendToAgent"), "not before its time");
+        at_minute(20);
+        at_minute(21);
+        let calls = calls.borrow();
+        let sent: Vec<_> = calls.iter().filter(|(method, _)| method == "sendToAgent").collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["sessionId"], "s-1");
+        assert!(sent[0].1["text"].as_str().unwrap().ends_with("\nReview the open PRs"), "{}", sent[0].1);
+        assert!(calls.iter().all(|(method, _)| !matches!(method.as_str(), "openPane" | "openView" | "notify")));
+        assert!(read_schedules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_wake_up_call_that_cant_get_in_is_tried_again_for_an_hour_and_then_fails_and_says_so() {
+        let calls = waking(Err("That session isn't open in Wings".into()), 20);
+        let count = |name: &str| calls.borrow().iter().filter(|(method, _)| method == name).count();
+        at_minute(20);
+        at_minute(50);
+        assert_eq!((count("sendToAgent"), count("notify")), (2, 0));
+        at_minute(81);
+        assert_eq!((count("sendToAgent"), count("notify")), (3, 1));
+        at_minute(82);
+        assert_eq!((count("sendToAgent"), count("openPane"), count("openView")), (3, 0, 0), "it gave up, and started nothing in its place");
+        assert_eq!(read_schedules().unwrap()[0].last_run.as_ref().unwrap().error.as_deref(), Some("That session isn't open in Wings"));
     }
 }

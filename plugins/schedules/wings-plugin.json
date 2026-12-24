@@ -1,13 +1,13 @@
 {
   "id": "schedules",
   "name": "Schedules",
-  "version": "0.11.11",
-  "minWingsVersion": "0.2.202",
+  "version": "0.12.0",
+  "minWingsVersion": "0.2.250",
   "icon": "icon.svg",
-  "description": "Starts a coding agent (Claude Code or OpenCode) with a prompt in one of your projects by itself: every few hours, at a set time on the days you pick, or once on a date. It can also watch a project's Azure DevOps, GitHub or GitLab for tickets assigned to you, and offer to start an agent on each in a new worktree. Each run opens in a new tab and you get a notification. Wings has to be running, and a run missed while it was closed isn't made up, except a one-off date, which runs when Wings next starts.",
+  "description": "Starts a coding agent (Claude Code or OpenCode) with a prompt in one of your projects by itself: every few hours, at a set time on the days you pick, or once on a date. It can also watch a project's Azure DevOps, GitHub or GitLab for tickets assigned to you, and offer to start an agent on each in a new worktree. Each run opens in a new tab and you get a notification. An agent can also set a wake-up call for itself: a message that comes into its own session at a time it picks, and starts no other agent. Wings has to be running, and a run missed while it was closed isn't made up, except a one-off date, which runs when Wings next starts.",
   "api": 1,
   "native": true,
-  "mcpInstructions": "Schedules: for an agent run on a schedule, or tickets assigned to the user, run `wings schedules list`, `add`, `add_assigned`, `update` or `remove` in Bash; `wings schedules <tool> --help` shows the arguments.",
+  "mcpInstructions": "Schedules: to be woken up later in this same session (check a build, go on tomorrow), run `wings schedules wake in_minutes=<n> message=<what to do then>` in Bash and end your turn. For an agent run on a schedule, or tickets assigned to the user, run `wings schedules list`, `add`, `add_assigned`, `update` or `remove`; `wings schedules <tool> --help` shows the arguments.",
   "main": "dist/native/main.wasm",
   "permissions": {
     "panes": [
@@ -31,6 +31,7 @@
       "https://gitlab.com/"
     ],
     "notify": true,
+    "sendToAgents": true,
     "worktrees": true,
     "diskUsage": true,
     "callTools": [
@@ -88,7 +89,7 @@
       {
         "name": "add",
         "cliOnly": true,
-        "description": "Adds a timed schedule: Wings starts an agent with this prompt in a new tab of the project every few hours, at a time of day on the days given, or once on a date (date with time, then it never runs again), while Wings runs. It starts by itself, so the user has to allow it in a dialog in Wings first: the call waits up to 100 seconds for their answer and fails, saving nothing, when they deny or don't answer.",
+        "description": "Adds a timed schedule: Wings starts an agent with this prompt in a new tab of the project every few hours, at a time of day on the days given, or once on a date (date with time, then it never runs again), while Wings runs. It starts by itself, so the user has to allow it in a dialog in Wings first, unless they turned that off for the project on the Schedules page: the call waits up to 100 seconds for their answer and fails, saving nothing, when they deny or don't answer. To go on in this session later instead, use wake.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -153,6 +154,70 @@
           },
           "required": [
             "prompt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "wake",
+        "cliOnly": true,
+        "description": "Sets a wake-up call for this session: Wings sends your message into this same session, a terminal's or a chat's, after in_minutes, at a time on the days given, every few hours, or once on a date (date with time). It opens no tab and starts no agent, so the user isn't asked, and they see it on the Schedules page. It needs Wings running and the session still open: a call that can't get in is tried again for an hour, then fails and tells the user. End your turn after setting it. A repeating one goes on until you remove it with its id.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 7000,
+              "description": "What you are told then. Write it for yourself with nothing assumed: what to check, where, and what to do next. Line breaks are kept."
+            },
+            "in_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10080,
+              "description": "Once, this many minutes from now, up to a week. Leave out to give a time."
+            },
+            "every_hours": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 24,
+              "description": "Run every this many hours: 1, 2, 3, 4, 6, 8, 12, 24. Leave out for a time of day."
+            },
+            "time": {
+              "type": "string",
+              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+              "description": "Run at this time of day, HH:MM in the Mac's local time, like 09:00. With date, the time of the single run on that date."
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Run once on this day, YYYY-MM-DD in the Mac's local time, like 2026-12-16, at time. It can't be in the past and can't go with every_hours or days. Once it has started, it leaves the list. A run that failed stays, with why."
+            },
+            "days": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "sun",
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat"
+                ]
+              },
+              "maxItems": 7,
+              "description": "The days time runs on, like [\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"]. Leave out for every day."
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 80,
+              "description": "What the lists call it. Leave out to show the start of the message."
+            }
+          },
+          "required": [
+            "message"
           ],
           "additionalProperties": false
         }
@@ -280,7 +345,7 @@
       {
         "name": "update",
         "cliOnly": true,
-        "description": "Changes a schedule or an assigned entry: only the fields given change, and an empty string or list clears one. For a schedule, a new agent, prompt or timing waits for the user to allow it in a dialog in Wings (up to 100 seconds) and fails, changing nothing, when they deny or don't answer; a new name alone doesn't ask. For an assigned entry, the tickets it already asked about or started stay as they are.",
+        "description": "Changes a schedule or an assigned entry: only the fields given change, and an empty string or list clears one. For a schedule, a new agent, prompt or timing waits for the user to allow it in a dialog in Wings (up to 100 seconds) and fails, changing nothing, when they deny or don't answer; a new name alone doesn't ask, and neither does your session's own wake-up call or a project the user turned asking off for. A wake-up call's prompt is its message. For an assigned entry, the tickets it already asked about or started stay as they are.",
         "inputSchema": {
           "type": "object",
           "properties": {

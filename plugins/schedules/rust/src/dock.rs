@@ -81,7 +81,7 @@ mod tests {
     use wings_plugin::local_time::{at, testing};
 
     fn make(name: &str, when: When, anchor: i64, last_run: Option<Run>) -> Schedule {
-        Schedule { id: name.into(), name: name.into(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "x".into(), when, enabled: true, anchor, last_run }
+        Schedule { id: name.into(), name: name.into(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "x".into(), when, enabled: true, anchor, last_run }
     }
 
     fn daily(name: &str, anchor: i64, last_run: Option<Run>) -> Schedule {

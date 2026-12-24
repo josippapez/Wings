@@ -211,14 +211,13 @@ fn send_to_agent(access: &Access, params: &Value, reply: Reply) {
         }
     });
     match checked {
-        Ok(text) => access.env.send_to_agent(
-            &pane,
-            &format!(
-                "(Message from the {} plugin, sent through Wings.)\n{text}",
-                plugin.manifest.name
-            ),
-            reply,
-        ),
+        Ok(text) => {
+            let text = format!("(Message from the {} plugin, sent through Wings.)\n{text}", plugin.manifest.name);
+            match params.get("sessionId").and_then(Value::as_str) {
+                Some(session) => access.env.send_to_session(session, &text, reply),
+                None => access.env.send_to_agent(&pane, &text, reply),
+            }
+        }
         Err(error) => reply.err(error),
     }
 }

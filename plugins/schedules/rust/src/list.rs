@@ -9,7 +9,8 @@ pub fn format_list(schedules: &[Schedule], watches: &[Watch], project_name: impl
     let mut lines: Vec<String> = Vec::new();
     let state = |enabled: bool| if enabled { "enabled" } else { "paused" };
     for s in schedules {
-        lines.push(format!("{} · schedule · {} · {} · {} · {} · {}", s.id, project_name(&s.project_id), s.agent.id(), state(s.enabled), s.title(), describe_when(&s.when)));
+        let kind = s.wakes.as_ref().map_or_else(|| "schedule".to_owned(), |session| format!("wake-up call for session {}", session.id));
+        lines.push(format!("{} · {kind} · {} · {} · {} · {} · {}", s.id, project_name(&s.project_id), s.agent.id(), state(s.enabled), s.title(), describe_when(&s.when)));
     }
     for w in watches {
         let checked = match &w.last_check {

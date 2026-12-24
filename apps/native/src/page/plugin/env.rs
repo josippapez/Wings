@@ -659,6 +659,10 @@ pub trait Env: Send + Sync + 'static {
     fn send_to_agent(&self, _pane: &str, _text: &str, reply: crate::page::runtime::Reply) {
         reply.err("Sending messages to agents isn't available in this host".into());
     }
+    /// `send_to_agent`, to the agent whose session is `session`, in whichever pane or tab it is open now.
+    fn send_to_session(&self, _session: &str, _text: &str, reply: crate::page::runtime::Reply) {
+        reply.err("Sending messages to agents isn't available in this host".into());
+    }
     /// Shows the settings page of `plugin`, which the host has checked it has.
     fn open_settings(&self, _plugin: &str) -> Result<(), String> {
         Err("Plugin settings aren't available in this host".into())

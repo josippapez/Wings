@@ -104,6 +104,12 @@ pub(in crate::workspace) enum UiEvent {
         text: String,
         reply: crate::page::runtime::Reply,
     },
+    /// The same for the agent whose session is `session`, wherever it is open.
+    SendToSession {
+        session: String,
+        text: String,
+        reply: crate::page::runtime::Reply,
+    },
     /// Show a plugin's settings page.
     OpenSettings {
         plugin: String,
@@ -275,6 +281,7 @@ impl Workspace {
             UiEvent::SendToAgent { pane, text, reply } => {
                 self.send_to_agent(&pane, &text, reply, cx)
             }
+            UiEvent::SendToSession { session, text, reply } => self.send_to_session(&session, &text, reply, cx),
             UiEvent::OpenSettings { plugin } => self.open_plugin_settings(&plugin, window, cx),
             UiEvent::OpenPlugin { plugin } => self.show_plugin_in_settings(&plugin, window, cx),
             UiEvent::Badge {

@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn only_what_runs_where_or_when_needs_the_users_approval_not_a_new_name() {
-        let draft = Draft { name: String::new(), project_id: "p1".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "Check the board.".into(), when: daily() };
+        let draft = Draft { name: String::new(), project_id: "p1".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "Check the board.".into(), when: daily() };
         let with = |change: &dyn Fn(&mut Draft)| {
             let mut next = draft.clone();
             change(&mut next);
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn an_ask_to_add_or_to_start_reads_back_as_it_was_told_and_a_schedule_ask_keeps_its_old_shape() {
-        let draft = Draft { name: String::new(), project_id: "p1".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "Check the board.".into(), when: daily() };
+        let draft = Draft { name: String::new(), project_id: "p1".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "Check the board.".into(), when: daily() };
         let schedule = Approval { id: "1".into(), asker: Some("api".into()), project_name: "web".into(), what: What::Schedule { current: None, proposed: draft.clone() } };
         let json = schedule.to_json();
         assert!(json.get("start").is_none());

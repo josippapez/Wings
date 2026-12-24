@@ -751,7 +751,7 @@ impl PageView {
         })
     }
 
-    /// Turns on the `Chip` or the `Checkbox` that shows `label`, as a click on it would, unless it's on already, or presses
+    /// Turns on the `Chip` or the `Checkbox` that shows `label`, or the switch named `label`, as a click on it would, unless it's on already, or presses
     /// the icon `Button` named `label`. False when the page has no such chip, tick or button.
     #[cfg(feature = "test-support")]
     pub fn turn_on_chip(&self, label: &str) -> bool {
@@ -763,7 +763,7 @@ impl PageView {
                 {
                     Some((button.pressed, button.on_click.clone(), None))
                 }
-                Node::Checkbox(tick) if plain_text(&tick.children).starts_with(label) => {
+                Node::Checkbox(tick) if plain_text(&tick.children).starts_with(label) || (tick.switch && tick.label == label) => {
                     Some((tick.checked, tick.on_change.clone(), Some(serde_json::json!({ "checked": true }))))
                 }
                 // An icon button, by the name it is read out by, like a header's New issue.

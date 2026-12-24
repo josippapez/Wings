@@ -3,10 +3,10 @@
 
 use crate::{
     STATE,
-    assigned::{AssignedTicket, DEFAULT_MIN_FREE_GB, DEFAULT_PROMPT, Project, Waiting, Watch, WatchDraft, WATCH_NAME, describe_check, started_elsewhere, state_options, title_wanted},
+    assigned::{AssignedTicket, DEFAULT_MIN_FREE_GB, DEFAULT_PROMPT, Project, Waiting, Watch, WatchDraft, WATCH_NAME, describe_check, home_project, started_elsewhere, state_options, title_wanted},
     page_ask::{ask, ask_quiet, busy, clear_error, error},
-    schedule::{Agent, DAYS, DAY_NUMBERS, Draft, EVERY_HOURS, Run, RunIn, Schedule, When, describe_moment, describe_next, describe_once_next, describe_when, next_run},
-    store::{read_schedules, read_watches},
+    schedule::{Agent, DAYS, DAY_NUMBERS, Draft, EVERY_HOURS, Run, RunIn, Schedule, Session, When, describe_moment, describe_next, describe_once_next, next_run},
+    store::{Unasked, read_schedules, read_unasked, read_watches},
     view::{RESUME, RUN_NOW, busy_button, button, field, field_group, icon_button, small_badge, textarea},
     worktree_setup::{WorktreeSetup, include_text, worktree_change},
 };
@@ -16,7 +16,7 @@ use wings_plugin::{
     format::ago,
     git, host, messages, poll,
     task::spawn,
-    ui::{Choice, Combobox, Entry, Node, card, column_page, checkbox, chip, chips, combobox, confirm, disclosure, empty, entry, error_state, icons, list, list_row, loading, muted, notice, page, row, rows_card, section, select, slot, stack, text, text_input, title, toolbar},
+    ui::{Choice, Combobox, Entry, Node, card, column_page, checkbox, chip, chips, combobox, confirm, disclosure, empty, entry, error_state, icons, list, list_row, loading, muted, notice, page, row, rows_card, section, select, setting_toggle, slot, stack, text, text_input, title, toolbar},
 };
 
 /// How often "in 2 h" is worked out again.
@@ -65,6 +65,8 @@ struct Form {
     project_id: String,
     agent: Agent,
     run_in: RunIn,
+    /// The session a wake-up call messages, which the form keeps as it is.
+    wakes: Option<Session>,
     prompt: String,
     mode: Mode,
     hours: i64,
@@ -95,6 +97,7 @@ impl Form {
             project_id: schedule.map(|s| s.project_id.clone()).or_else(|| watch.map(|w| w.project_id.clone())).or_else(|| here.map(str::to_owned)).or_else(|| projects.first().map(|p| p.id.clone())).unwrap_or_default(),
             agent: schedule.map(|s| s.agent).or_else(|| watch.map(|w| w.agent)).unwrap_or(Agent::Claude),
             run_in: schedule.map_or(RunIn::Terminal, |s| s.run_in),
+            wakes: schedule.and_then(|s| s.wakes.clone()),
             prompt: schedule.map(|s| s.prompt.clone()).unwrap_or_default(),
             mode: match when {
                 Some(When::Every { .. }) => Mode::Every,
@@ -126,6 +129,8 @@ impl Form {
 struct Page {
     schedules: Vec<Schedule>,
     watches: Vec<Watch>,
+    /// Where agents add and change schedules without asking.
+    unasked: Unasked,
     /// None until Wings has listed them.
     projects: Option<Vec<Project>>,
     /// Why the entries couldn't be read.
@@ -149,7 +154,7 @@ struct Page {
 
 thread_local! {
     static PAGE: RefCell<Page> = RefCell::new(Page {
-        schedules: Vec::new(), watches: Vec::new(), projects: None, load_error: None, targets: HashMap::new(), sign_in_code: None, here: None, everywhere: false,
+        schedules: Vec::new(), watches: Vec::new(), unasked: Unasked::default(), projects: None, load_error: None, targets: HashMap::new(), sign_in_code: None, here: None, everywhere: false,
         focus_watch: None, inbox: None, editing: Editing::List, deleting: None, checking: None, menu: None, form: Form::new(None, None, &[], None),
     });
 }
@@ -166,9 +171,9 @@ fn name_of_project(projects: &[Project], id: &str) -> String {
 
 /// Reads the saved entries again.
 fn reload() {
-    let read = read_schedules().and_then(|schedules| Ok((schedules, read_watches()?)));
+    let read = read_schedules().and_then(|schedules| Ok((schedules, read_watches()?, read_unasked()?)));
     with(|p| match read {
-        Ok((schedules, watches)) => (p.schedules, p.watches, p.load_error) = (schedules, watches, None),
+        Ok((schedules, watches, unasked)) => (p.schedules, p.watches, p.unasked, p.load_error) = (schedules, watches, unasked, None),
         Err(error) => p.load_error = Some(error),
     });
 }
@@ -187,7 +192,7 @@ fn load_form_data() {
     let Some((loads, project)) = with(|p| {
         p.form.loads += 1;
         p.form.loaded = None;
-        (p.form.kind == Kind::Assigned && !p.form.project_id.is_empty()).then(|| (p.form.loads, p.projects.iter().flatten().find(|x| x.id == p.form.project_id).cloned().unwrap_or(Project { id: p.form.project_id.clone(), name: String::new(), path: String::new() })))
+        (p.form.kind == Kind::Assigned && !p.form.project_id.is_empty()).then(|| (p.form.loads, p.projects.iter().flatten().find(|x| x.id == p.form.project_id).cloned().unwrap_or(Project { id: p.form.project_id.clone(), name: String::new(), path: String::new(), parent: None })))
     }) else {
         return;
     };
@@ -244,7 +249,7 @@ fn save() {
                 Mode::Every => When::Every { hours: f.hours },
                 Mode::Once => When::Once { date: f.date.trim().to_owned(), time: f.time.clone() },
             };
-            let draft = Draft { name: f.name.clone(), project_id: f.project_id.clone(), agent: f.agent, run_in: f.run_in, prompt: f.prompt.clone(), when };
+            let draft = Draft { name: f.name.clone(), project_id: f.project_id.clone(), agent: f.agent, run_in: f.run_in, wakes: f.wakes.clone(), prompt: f.prompt.clone(), when };
             return ("save", json!({ "entry": editing, "draft": draft.to_json() }));
         }
         let moved = p.watches.iter().find(|w| Some(&w.id) == editing.as_ref()).is_some_and(|w| w.project_id != f.project_id);
@@ -309,8 +314,13 @@ fn schedule_fields(f: &Form) -> Vec<Node> {
     } else {
         row().child(field("Every", None, select("Every", &hours, &f.hours.to_string(), |hours| with(|p| p.form.hours = hours.parse().unwrap_or(24)))))
     };
+    let prompt = if let Some(session) = &f.wakes {
+        field("Message", Some(format!("What {} is told, up to 7 KB. It goes to that session while it is open, and never starts another.", session.label())), textarea("Message", &f.prompt, 4, false, |prompt| with(|p| p.form.prompt = prompt)))
+    } else {
+        field("Prompt", Some(if f.run_in.for_agent(f.agent) == RunIn::Chat { "What the agent is asked to do, up to 20,000 characters. It goes in as you wrote it.".into() } else { "What the agent is asked to do, up to 4 KB. It goes in as one line: line breaks become spaces.".into() }), textarea("Prompt", &f.prompt, 4, false, |prompt| with(|p| p.form.prompt = prompt)))
+    };
     let mut fields = vec![
-        field("Prompt", Some(if f.run_in.for_agent(f.agent) == RunIn::Chat { "What the agent is asked to do, up to 20,000 characters. It goes in as you wrote it.".into() } else { "What the agent is asked to do, up to 4 KB. It goes in as one line: line breaks become spaces.".into() }), textarea("Prompt", &f.prompt, 4, false, |prompt| with(|p| p.form.prompt = prompt))),
+        prompt,
         field_group(
             "When",
             None,
@@ -335,7 +345,7 @@ fn schedule_fields(f: &Form) -> Vec<Node> {
         ),
     ];
     // The chat is Claude Code's: another agent has nothing to choose.
-    if f.agent == Agent::Claude {
+    if f.agent == Agent::Claude && f.wakes.is_none() {
         fields.insert(
             1,
             field_group(
@@ -436,7 +446,8 @@ fn form_view(p: &Page) -> Node {
         Some(if f.kind == Kind::Schedule { "Optional. Without one, the list shows the start of the prompt.".to_owned() } else { format!("Optional. Without one, the list says \"{WATCH_NAME}\".") }),
         text_input("Name", &f.name, |name| with(|p| p.form.name = name)).prop("maxLength", 80).prop("placeholder", if f.kind == Kind::Schedule { "Morning review" } else { "Frontend tickets" }),
     ));
-    fields.push(
+    // A wake-up call goes to its session, whatever project and agent that is.
+    let place = f.wakes.is_none().then(|| {
         row()
             .prop("gap", "l")
             .prop("wrap", true)
@@ -445,8 +456,9 @@ fn form_view(p: &Page) -> Node {
                 with(|p| p.form.project_id = id.to_owned());
                 load_form_data();
             })))
-            .child(field("Agent", None, agent_chips(f))),
-    );
+            .child(field("Agent", None, agent_chips(f)))
+    });
+    fields.extend(place);
     fields.extend(if f.kind == Kind::Schedule { schedule_fields(f) } else { watch_fields(f, watch) });
     if projects.is_empty() {
         fields.push(notice("warn", "Add a project in Wings first. An entry runs inside one."));
@@ -497,20 +509,20 @@ fn ago_text(prefix: &str, at: i64, now: i64) -> Node {
     muted(format!("{prefix}{}", ago(at as f64, now as f64))).prop("size", "small")
 }
 
-fn last_run(run: Option<&Run>, now: i64, prefix: &str) -> Node {
+fn last_run(run: Option<&Run>, now: i64, prefix: &str, done: &str) -> Node {
     let Some(run) = run else {
         return muted("Not run yet").prop("size", "small");
     };
-    run_line(run, ago_text(prefix, run.at, now))
+    run_line(run, ago_text(prefix, run.at, now), done)
 }
 
-/// `label` for a run, with how it went.
-fn run_line(run: &Run, label: Node) -> Node {
+/// `label` for a run, with how it went: `done` when it did.
+fn run_line(run: &Run, label: Node, done: &str) -> Node {
     row()
         .prop("gap", "s")
         .prop("wrap", true)
         .child(label)
-        .child(if run.ok { small_badge("Started", Some("success"), None) } else { small_badge("Failed", Some("danger"), None) })
+        .child(if run.ok { small_badge(done, Some("success"), None) } else { small_badge("Failed", Some("danger"), None) })
         .maybe(run.error.as_ref().map(|error| text(error.clone()).prop("tone", if run.ok { "muted" } else { "danger" }).prop("size", "small")))
 }
 
@@ -521,9 +533,10 @@ fn schedule_item(s: &Schedule, project: &str, now: i64, working: bool) -> Node {
     let mut actions = vec![icon_button(&format!("Run {name} now"), &RUN_NOW, working, move || ask("runNow", json!({ "entry": run_id }), || {}))];
     actions.extend(entry_actions(&s.id, s.enabled, &name, working, "toggle"));
     let once = matches!(s.when, When::Once { .. });
+    let done = if s.wakes.is_some() { "Sent" } else { "Started" };
     let lines = if once && next.is_none() {
         // A single run that has started is done for good: the list keeps it to show it ran.
-        vec![s.last_run.as_ref().map_or_else(|| muted("Did not run").prop("size", "small"), |run| run_line(run, muted(format!("Ran {}", describe_moment(run.at))).prop("size", "small")))]
+        vec![s.last_run.as_ref().map_or_else(|| muted("Did not run").prop("size", "small"), |run| run_line(run, muted(format!("Ran {}", describe_moment(run.at))).prop("size", "small"), done))]
     } else {
         let when = match next {
             _ if !s.enabled => "Next run when resumed".to_owned(),
@@ -531,9 +544,9 @@ fn schedule_item(s: &Schedule, project: &str, now: i64, working: bool) -> Node {
             Some(at) => format!("Next run {}", describe_next(at, now)),
             None => "No day picked".to_owned(),
         };
-        vec![text(when).prop("size", "small"), last_run(s.last_run.as_ref(), now, "Last run ")]
+        vec![text(when).prop("size", "small"), last_run(s.last_run.as_ref(), now, "Last run ", done)]
     };
-    entry_row(s.id.clone(), s.enabled, &name, project, s.agent, &describe_when(&s.when), lines, actions, None)
+    entry_row(s.id.clone(), s.enabled, &name, project, s.agent, &s.what(), lines, actions, None)
 }
 
 fn ticket_row(w: &Watch, t: &AssignedTicket, p: &Page, working: bool, now: i64) -> Node {
@@ -643,7 +656,7 @@ fn watch_item(w: &Watch, p: &Page, now: i64, working: bool) -> Node {
         lines.push(text(if w.waiting.len() == 1 { "1 ticket is waiting for you".to_owned() } else { format!("{} tickets are waiting for you", w.waiting.len()) }).prop("size", "small"));
     }
     if w.last_run.is_some() {
-        lines.push(last_run(w.last_run.as_ref(), now, "Last started "));
+        lines.push(last_run(w.last_run.as_ref(), now, "Last started ", "Started"));
     }
     entry_row(w.id.clone(), w.enabled, w.title(), &project, w.agent, w.source.as_ref().map_or("Checking the remote", |source| source.label()), lines, actions, below)
 }
@@ -737,7 +750,31 @@ fn list_view(p: &Page, now: i64) -> Node {
     } else {
         body.push(section("Entries", None, [rows_card(schedules.iter().map(|s| schedule_item(s, &name_of_project(projects, &s.project_id), now, working)).chain(watches.iter().map(|w| watch_item(w, p, now, working))))]));
     }
+    body.push(section("Schedules from agents", None, [rows_card(unasked_rows(p))]));
     stack().prop("gap", "l").children(body)
+}
+
+/// The switches that let agents add and change schedules without the "Allow this?" dialog: the project the tab is in, each
+/// other one that has it on while the page shows every project, and all of them at once, which makes the rest moot.
+fn unasked_rows(p: &Page) -> Vec<Node> {
+    let projects = p.projects.as_deref().unwrap_or_default();
+    let home = p.here.as_deref().map(|here| home_project(projects, here));
+    let shown = projects.iter().filter(|x| home == Some(x.id.as_str()) || ((p.everywhere || home.is_none()) && p.unasked.projects.contains(&x.id)));
+    let mut rows: Vec<Node> = Vec::new();
+    if !p.unasked.everywhere {
+        rows.extend(shown.map(|x| {
+            let id = x.id.clone();
+            setting_toggle(
+                &format!("Allow without asking in {}", x.name),
+                "Agents add and change this project's schedules without showing you first. Each one then runs its prompt by itself.",
+                p.unasked.covers(&x.id),
+                move |on| ask("setUnasked", json!({ "project": id, "on": on }), || {}),
+            )
+            .key(x.id.clone())
+        }));
+    }
+    rows.push(setting_toggle("Allow without asking in every project", "The same for all your projects, and the ones you add later.", p.unasked.everywhere, |on| ask("setUnasked", json!({ "on": on }), || {})).key("every project"));
+    rows
 }
 
 fn toolbar_actions(p: &Page) -> Option<Node> {
@@ -823,7 +860,7 @@ mod tests {
         }))
         .unwrap();
         with(|p| {
-            p.projects = Some(vec![Project { id: "p".into(), name: "shop".into(), path: String::new() }]);
+            p.projects = Some(vec![Project { id: "p".into(), name: "shop".into(), path: String::new(), parent: None }]);
             (p.schedules, p.watches) = (vec![schedule], vec![watch]);
             p.editing = Editing::List;
         });
@@ -846,8 +883,8 @@ mod tests {
         let drawn = PAGE.with(|p| tree_json(list_view(&p.borrow(), 1_000)));
         let json = drawn.to_string();
         assert!(!json.contains(r#""type":"Heading""#), "a section is a small label, not a heading: {json}");
-        assert_eq!(json.matches(r#""type":"Section""#).count(), 2, "{json}");
-        assert_eq!(json.matches(r#""variant":"rows""#).count(), 2, "{json}");
+        assert_eq!(json.matches(r#""type":"Section""#).count(), 3, "{json}");
+        assert_eq!(json.matches(r#""variant":"rows""#).count(), 3, "{json}");
         let mut icons = Vec::new();
         icon_buttons(&drawn, &mut icons);
         for name in ["Run Morning review now", "Edit Morning review", "Pause Morning review", "Delete Morning review", "Resume Frontend in shop", "Open FE: coupon", "Dismiss FE: coupon"] {
@@ -856,6 +893,29 @@ mod tests {
         for text in ["Run now", "Pause", "Resume", "Edit", "Open", "Dismiss"] {
             assert!(!json.contains(&format!(r#""text":"{text}""#)), "{text} is no text button: {json}");
         }
+    }
+
+    #[test]
+    fn the_switches_for_asking_are_the_tabs_project_and_every_project() {
+        fill();
+        let labels = |here: &str, everywhere: bool, unasked: Unasked| {
+            with(|p| {
+                let project = |id: &str, name: &str, parent: Option<&str>| Project { id: id.into(), name: name.into(), path: String::new(), parent: parent.map(str::to_owned) };
+                p.projects = Some(vec![project("p", "shop", None), project("w", "shop-fix", Some("p")), project("q", "docs", None)]);
+                (p.here, p.everywhere, p.unasked) = (Some(here.into()), everywhere, unasked);
+            });
+            PAGE.with(|p| {
+                let rows = tree_json(stack().children(unasked_rows(&p.borrow())));
+                let json = rows.to_string();
+                ["shop-fix", "shop", "docs", "every project"].into_iter().filter(|name| json.contains(&format!(r#""text":"Allow without asking in {name}""#))).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(labels("p", false, Unasked::default()), ["shop", "every project"]);
+        assert_eq!(labels("w", false, Unasked::default()), ["shop", "every project"], "a worktree follows its project");
+        let docs = Unasked { everywhere: false, projects: vec!["q".into()] };
+        assert_eq!(labels("p", false, docs.clone()), ["shop", "every project"]);
+        assert_eq!(labels("p", true, docs), ["shop", "docs", "every project"]);
+        assert_eq!(labels("p", true, Unasked { everywhere: true, projects: vec!["q".into()] }), ["every project"]);
     }
 
     /// An off day had no box of its own and read as a label beside the tinted ones: every day is a button, outlined while off.
@@ -904,5 +964,20 @@ mod tests {
         let json = tree_json(view().remove(0)).to_string();
         assert_eq!(json.matches("Schedules").count(), 1, "the page name is said once: {json}");
         assert!(json.contains("← Schedules") && json.contains("Morning review"), "{json}");
+    }
+
+    /// The form had only an agent's fields: saving one there would have made it start a new agent.
+    #[test]
+    fn a_wake_up_call_names_its_session_and_its_form_has_a_message_and_a_time_and_keeps_the_session() {
+        fill();
+        with(|p| {
+            p.schedules[0].wakes = Some(Session { id: "s-1".into(), name: Some("Fix checkout".into()) });
+            p.editing = Editing::Entry("a1".into());
+            p.form = Form::new(p.schedules.first(), None, p.projects.as_deref().unwrap_or_default(), None);
+        });
+        let (list, form) = PAGE.with(|p| (tree_json(list_view(&p.borrow(), 1_000)).to_string(), tree_json(form_view(&p.borrow())).to_string()));
+        assert!(list.contains("Wake-up call for \u{201c}Fix checkout\u{201d}"), "{list}");
+        assert!(form.contains("\"Message\"") && !form.contains("\"Run in\"") && !form.contains("\"Agent\"") && !form.contains("\"Project\""), "{form}");
+        assert!(with(|p| p.form.wakes.is_some()));
     }
 }

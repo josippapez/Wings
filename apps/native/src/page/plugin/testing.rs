@@ -70,6 +70,7 @@ pub(super) enum Seen {
     /// The file picker opened, for several files or one.
     PickFiles(bool),
     SendToAgent(String, String),
+    SendToSession(String, String),
     OpenSettings(String),
     OpenPlugin(String),
     /// A plugin's section under a project: plugin, project, section, rows.
@@ -340,6 +341,11 @@ impl Env for FakeEnv {
     fn send_to_agent(&self, pane: &str, text: &str, reply: crate::page::runtime::Reply) {
         self.record(Seen::SendToAgent(pane.into(), text.into()));
         reply.ok(json!({ "submitted": false }).to_string());
+    }
+
+    fn send_to_session(&self, session: &str, text: &str, reply: crate::page::runtime::Reply) {
+        self.record(Seen::SendToSession(session.into(), text.into()));
+        reply.ok(json!({ "submitted": true }).to_string());
     }
 
     fn open_settings(&self, plugin: &str) -> Result<(), String> {

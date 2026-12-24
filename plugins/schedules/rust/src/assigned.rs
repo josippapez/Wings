@@ -680,11 +680,18 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub path: String,
+    /// The project a worktree belongs to.
+    pub parent: Option<String>,
+}
+
+/// The project `id` stands for: a worktree's own project, else itself.
+pub fn home_project<'a>(projects: &'a [Project], id: &'a str) -> &'a str {
+    projects.iter().find(|p| p.id == id).and_then(|p| p.parent.as_deref()).unwrap_or(id)
 }
 
 impl Project {
     pub fn list(value: &Value) -> Vec<Project> {
-        value.as_array().map(|list| list.iter().map(|p| Project { id: text(&p["id"]), name: text(&p["name"]), path: text(&p["path"]) }).collect()).unwrap_or_default()
+        value.as_array().map(|list| list.iter().map(|p| Project { id: text(&p["id"]), name: text(&p["name"]), path: text(&p["path"]), parent: p["parentId"].as_str().map(str::to_owned) }).collect()).unwrap_or_default()
     }
 }
 
@@ -923,7 +930,7 @@ mod tests {
 
     #[test]
     fn a_project_is_found_by_path_or_name_and_a_miss_lists_the_projects() {
-        let project = |id: &str, name: &str, path: &str| Project { id: id.into(), name: name.into(), path: path.into() };
+        let project = |id: &str, name: &str, path: &str| Project { id: id.into(), name: name.into(), path: path.into(), parent: None };
         let projects = [project("p1", "acme-web", "/code/acme-web"), project("p2", "api", "/code/api"), project("p3", "api", "/work/api")];
         assert_eq!(resolve_project(&projects, "ACME-web").unwrap().id, "p1");
         assert_eq!(resolve_project(&projects, "/code/acme-web/").unwrap().id, "p1");

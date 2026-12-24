@@ -131,6 +131,29 @@ impl Run {
     }
 }
 
+/// The agent session a wake-up call messages: a run of one sends its prompt there and opens nothing.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Session {
+    pub id: String,
+    /// What it was called when the call was set, for the list.
+    pub name: Option<String>,
+}
+
+impl Session {
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let id = value["id"].as_str().filter(|id| !id.is_empty())?;
+        Some(Session { id: id.to_owned(), name: value["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned) })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name })
+    }
+
+    pub fn label(&self) -> String {
+        self.name.as_ref().map_or_else(|| "its session".to_owned(), |name| format!("\u{201c}{name}\u{201d}"))
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Schedule {
     pub id: String,
@@ -140,6 +163,8 @@ pub struct Schedule {
     pub agent: Agent,
     /// Where a run opens: a terminal, or for Claude Code a Claude chat tab.
     pub run_in: RunIn,
+    /// The session it messages, for a wake-up call; none starts an agent.
+    pub wakes: Option<Session>,
     pub prompt: String,
     pub when: When,
     pub enabled: bool,
@@ -154,6 +179,7 @@ pub struct Draft {
     pub project_id: String,
     pub agent: Agent,
     pub run_in: RunIn,
+    pub wakes: Option<Session>,
     pub prompt: String,
     pub when: When,
 }
@@ -166,6 +192,7 @@ impl Schedule {
             project_id: text(&value["projectId"]),
             agent: Agent::from_id(value["agent"].as_str()?)?,
             run_in: RunIn::from_id(value["runIn"].as_str()),
+            wakes: Session::from_json(&value["wakes"]),
             prompt: text(&value["prompt"]),
             when: When::from_json(&value["when"])?,
             enabled: value["enabled"] != false,
@@ -182,6 +209,9 @@ impl Schedule {
         if self.run_in == RunIn::Chat {
             out["runIn"] = self.run_in.id().into();
         }
+        if let Some(session) = &self.wakes {
+            out["wakes"] = session.to_json();
+        }
         if let Some(run) = &self.last_run {
             out["lastRun"] = run.to_json();
         }
@@ -189,7 +219,7 @@ impl Schedule {
     }
 
     pub fn draft(&self) -> Draft {
-        Draft { name: self.name.clone(), project_id: self.project_id.clone(), agent: self.agent, run_in: self.run_in, prompt: self.prompt.clone(), when: self.when.clone() }
+        Draft { name: self.name.clone(), project_id: self.project_id.clone(), agent: self.agent, run_in: self.run_in, wakes: self.wakes.clone(), prompt: self.prompt.clone(), when: self.when.clone() }
     }
 }
 
@@ -200,6 +230,7 @@ impl Draft {
             project_id: text(&value["projectId"]),
             agent: Agent::from_id(value["agent"].as_str()?)?,
             run_in: RunIn::from_id(value["runIn"].as_str()),
+            wakes: Session::from_json(&value["wakes"]),
             prompt: text(&value["prompt"]),
             when: When::from_json(&value["when"])?,
         })
@@ -209,6 +240,9 @@ impl Draft {
         let mut out = json!({ "name": self.name, "projectId": self.project_id, "agent": self.agent.id(), "prompt": self.prompt, "when": self.when.to_json() });
         if self.run_in == RunIn::Chat {
             out["runIn"] = self.run_in.id().into();
+        }
+        if let Some(session) = &self.wakes {
+            out["wakes"] = session.to_json();
         }
         out
     }
@@ -223,7 +257,13 @@ pub const MAX_PROMPT_BYTES: usize = 4000;
 /// The longest prompt of a run in the Claude chat, in characters: the chat tab gets it as an arg, no shell reads it.
 pub const MAX_CHAT_PROMPT_CHARS: usize = 20_000;
 
+/// The longest message of a wake-up call, in bytes: Wings takes 8 KB, and what says what it is goes before it.
+pub const MAX_WAKE_BYTES: usize = 7_500;
+
 const HOUR: i64 = 3_600_000;
+/// How long a wake-up call that can't get in (the agent waits on a prompt, you are typing, its chat isn't open yet) is
+/// tried again before it fails.
+const HOLD_MS: i64 = HOUR;
 /// A run that starts later than this after its time was held up (the Mac slept), so the next one counts from now.
 const LATE_MS: i64 = 120_000;
 
@@ -301,6 +341,19 @@ pub fn claim(s: &Schedule, due: i64, now: i64) -> Schedule {
     Schedule { anchor: if now - due < LATE_MS { due } else { now }, ..s.clone() }
 }
 
+/// Whether the wake-up call due at `due` is still worth another try at `now`, when Wings has run since `started`: one that
+/// came due while Wings was closed has its time from then, since its session opens again only then.
+pub fn holds(due: i64, started: i64, now: i64) -> bool {
+    now - due.max(started) < HOLD_MS
+}
+
+/// The once schedule `minutes` from `now`, on the minute after it: a schedule has no seconds.
+pub fn in_minutes(minutes: i64, now: i64) -> When {
+    let moment = (now + minutes * 60_000 + 59_999) / 60_000 * 60_000;
+    let d = local(moment);
+    When::Once { date: format!("{:04}-{:02}-{:02}", d.year, d.month, d.day), time: format!("{:02}:{:02}", d.hour, d.minute) }
+}
+
 /// On start, a schedule that came due while Wings was closed counts from now: nothing is made up. A once schedule is the
 /// exception: its moment doesn't come again, so it runs at the first tick instead of being lost.
 pub fn on_start(s: &Schedule, now: i64) -> Schedule {
@@ -327,6 +380,14 @@ pub fn name_of(name: &str, prompt: &str) -> String {
 }
 
 impl Schedule {
+    /// When it runs, and for a wake-up call what it is.
+    pub fn what(&self) -> String {
+        match &self.wakes {
+            Some(session) => format!("Wake-up call for {} · {}", session.label(), describe_when(&self.when)),
+            None => describe_when(&self.when),
+        }
+    }
+
     pub fn title(&self) -> String {
         name_of(&self.name, &self.prompt)
     }
@@ -371,6 +432,19 @@ pub fn clean_prompt(raw: &str, run_in: RunIn) -> Result<String, String> {
     Ok(prompt.to_owned())
 }
 
+/// A wake-up call's message: its lines are kept, and what could drive the agent's prompt is not.
+fn clean_message(raw: &str) -> Result<String, String> {
+    let message: String = raw.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Write what the session should be told.".into());
+    }
+    if message.len() > MAX_WAKE_BYTES {
+        return Err("The message is too long. Keep it under 7 KB.".into());
+    }
+    Ok(message.to_owned())
+}
+
 /// A draft that is safe to save, or the reason it isn't.
 pub fn clean_draft(d: &Draft) -> Result<Draft, String> {
     if d.project_id.is_empty() {
@@ -409,7 +483,7 @@ pub fn clean_draft(d: &Draft) -> Result<Draft, String> {
             When::Once { date: date.clone(), time: time.clone() }
         }
     };
-    Ok(Draft { name: d.name.trim().chars().take(80).collect(), project_id: d.project_id.clone(), agent: d.agent, run_in: d.run_in.for_agent(d.agent), prompt: clean_prompt(&d.prompt, d.run_in.for_agent(d.agent))?, when })
+    Ok(Draft { name: d.name.trim().chars().take(80).collect(), project_id: d.project_id.clone(), agent: d.agent, run_in: d.run_in.for_agent(d.agent), wakes: d.wakes.clone(), prompt: if d.wakes.is_some() { clean_message(&d.prompt)? } else { clean_prompt(&d.prompt, d.run_in.for_agent(d.agent))? }, when })
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -505,7 +579,7 @@ mod tests {
     }
 
     fn make(when: When, anchor: i64) -> Schedule {
-        Schedule { id: "a".into(), name: String::new(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "Review".into(), when, enabled: true, anchor, last_run: None }
+        Schedule { id: "a".into(), name: String::new(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "Review".into(), when, enabled: true, anchor, last_run: None }
     }
 
     fn daily(time: &str, days: &[i64]) -> When {
@@ -636,7 +710,7 @@ mod tests {
         assert!(refuse_past(&once("2026-12-16", "09:01"), now).is_ok());
         assert!(refuse_past(&once("2026-12-15", "23:59"), now).is_err());
         assert!(refuse_past(&daily("09:00", &ALL), now).is_ok());
-        let draft = |when| Draft { name: String::new(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "Go".into(), when };
+        let draft = |when| Draft { name: String::new(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "Go".into(), when };
         assert!(clean_draft(&draft(once("2026-02-30", "09:00"))).unwrap_err().contains("YYYY-MM-DD"));
         assert_eq!(clean_draft(&draft(once("2026-12-16", "9:00"))).unwrap_err(), "Pick a time of day.");
         assert_eq!(clean_draft(&draft(once("2026-12-16", "09:00"))).unwrap().when, once("2026-12-16", "09:00"));
@@ -668,7 +742,7 @@ mod tests {
         assert!(chat(&"é".repeat(MAX_CHAT_PROMPT_CHARS + 1)).unwrap_err().contains("20,000"));
         // The same prompt in a terminal is held to 4 KB, and a draft takes the limit of where it runs.
         assert!(clean_prompt(&"a".repeat(5000), RunIn::Terminal).unwrap_err().contains("4 KB"));
-        let draft = |agent, run_in| Draft { name: String::new(), project_id: "p".into(), agent, run_in, prompt: "a".repeat(5000), when: When::Every { hours: 6 } };
+        let draft = |agent, run_in| Draft { name: String::new(), project_id: "p".into(), agent, run_in, wakes: None, prompt: "a".repeat(5000), when: When::Every { hours: 6 } };
         assert!(clean_draft(&draft(Agent::Claude, RunIn::Chat)).is_ok());
         assert!(clean_draft(&draft(Agent::Claude, RunIn::Terminal)).is_err());
         assert!(clean_draft(&draft(Agent::OpenCode, RunIn::Chat)).is_err(), "only Claude Code runs in the chat");
@@ -678,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_draft_keeps_the_picked_days_in_the_weeks_order_and_refuses_what_the_form_names() {
-        let draft = |when| Draft { name: "  Review  ".into(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, prompt: "Go".into(), when };
+        let draft = |when| Draft { name: "  Review  ".into(), project_id: "p".into(), agent: Agent::Claude, run_in: RunIn::Terminal, wakes: None, prompt: "Go".into(), when };
         let cleaned = clean_draft(&draft(daily("09:00", &[0, 5, 1, 1, 9]))).unwrap();
         assert_eq!((cleaned.name.as_str(), cleaned.when), ("Review", daily("09:00", &[1, 5, 0])));
         assert_eq!(clean_draft(&draft(daily("9:00", &[1]))).unwrap_err(), "Pick a time of day.");
@@ -704,7 +778,7 @@ mod tests {
         assert_eq!(Draft::from_json(&chat.draft().to_json()).unwrap().run_in, RunIn::Chat);
         assert_eq!(Schedule::from_json(&json!({ "id": "a", "agent": "claude", "runIn": "x", "when": old["when"], "anchor": 0 })).unwrap().run_in, RunIn::Terminal);
         // Saving keeps the chat for Claude and turns it into a terminal for another agent.
-        let draft = |agent| Draft { name: String::new(), project_id: "p".into(), agent, run_in: RunIn::Chat, prompt: "Go".into(), when: When::Every { hours: 1 } };
+        let draft = |agent| Draft { name: String::new(), project_id: "p".into(), agent, run_in: RunIn::Chat, wakes: None, prompt: "Go".into(), when: When::Every { hours: 1 } };
         assert_eq!(clean_draft(&draft(Agent::Claude)).unwrap().run_in, RunIn::Chat);
         assert_eq!(clean_draft(&draft(Agent::OpenCode)).unwrap().run_in, RunIn::Terminal);
     }
