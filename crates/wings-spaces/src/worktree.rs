@@ -8,12 +8,12 @@
 use std::{
     io::Write,
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use serde::Serialize;
 
-use wings_plugins::exec::find_program;
+use wings_plugins::exec::{find_program, quiet};
 
 const BRANCH_MAX: usize = 200;
 /// Folders a worktree must never end up in or under: dependencies and build output get wiped and re-created.
@@ -112,7 +112,7 @@ pub fn parse_branches(text: &str) -> Vec<String> {
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let git = find_program("git").ok_or("git isn't installed, or isn't on your PATH")?;
-    let out = Command::new(git).args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    let out = quiet(git).args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
     }
@@ -202,7 +202,7 @@ pub struct Created {
 /// Runs git with raw output, optionally feeding `input` to stdin. `ok` lists exit codes that aren't failures.
 fn git_bytes(root: &Path, args: &[String], input: Option<&[u8]>, ok: &[i32]) -> Result<Vec<u8>, String> {
     let git = find_program("git").ok_or("git isn't installed, or isn't on your PATH")?;
-    let mut child = Command::new(git)
+    let mut child = quiet(git)
         .args(args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -535,6 +535,7 @@ pub fn clear_aside(aside: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     /// `canonicalize` without Windows' `\\?\` prefix, which git's own paths don't have.
     fn real(path: &Path) -> PathBuf {

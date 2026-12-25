@@ -299,6 +299,10 @@ fn main() {
         unsafe { std::env::set_var("SHOT_THEME", "light") };
     }
     // Pages drawn without a workspace (the components page) take the theme in use, which a workspace would set itself.
+    // Lays the windows out as on Windows, with its caption buttons, whose glyphs only Windows' fonts have.
+    if std::env::var_os("SHOT_WINDOWS").is_some() {
+        wings_native::ui::caption::as_windows(true);
+    }
     if let Ok(name) = std::env::var("SHOT_THEME") {
         wings_native::theme::set(wings_native::theme::Theme::from_key(Some(&name)), false);
     }

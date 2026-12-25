@@ -2,7 +2,9 @@
 //! (`src-tauri/src/menu.rs`). App shortcuts are Cmd on macOS and Ctrl-Shift elsewhere, where plain Ctrl
 //! belongs to the shell.
 
-use gpui::{Action, App, KeyBinding, Menu, MenuItem, SystemMenuType, actions};
+use gpui::{
+    Action, App, KeyBinding, Keystroke, Menu, MenuItem, Modifiers, SystemMenuType, actions,
+};
 
 actions!(
     wings,
@@ -78,6 +80,44 @@ fn key<A: Action>(mac: &'static str, other: &'static str, action: A) -> KeyBindi
 /// Inside a terminal, where the find field handles Paste and Find for itself.
 fn terminal_key<A: Action>(mac: &'static str, other: &'static str, action: A) -> KeyBinding {
     KeyBinding::new(if MAC { mac } else { other }, action, Some("Terminal"))
+}
+
+/// Whether the main modifier is held: Command on macOS, Ctrl elsewhere. Ctrl with Alt is AltGr, which types characters.
+pub fn primary(modifiers: Modifiers) -> bool {
+    primary_on(modifiers, MAC)
+}
+
+fn primary_on(modifiers: Modifiers, mac: bool) -> bool {
+    if mac { modifiers.platform } else { modifiers.control && !modifiers.alt }
+}
+
+/// Whether a binding of `key` goes by where the key is on a US keyboard. Windows reports the character the layout puts
+/// on a key, and Shift with a digit or a punctuation key as the shifted character, so the mapper turns "ctrl-shift-1"
+/// into what arrives. A character the layout types only with Shift or AltGr, or not at all, has no key of its own to
+/// bind: its US key stands for it.
+fn by_position(map: impl Fn(Keystroke) -> Keystroke, key: &str) -> bool {
+    let mapped = map(Keystroke { modifiers: Modifiers::shift(), key: key.to_owned(), key_char: None });
+    // A character no key has comes back with the Shift it was asked with, a shifted one as itself.
+    mapped.modifiers.shift || mapped.key == key
+}
+
+/// `binding` as the keyboard layout delivers its keys (Windows).
+fn for_layout(binding: KeyBinding, cx: &App) -> KeyBinding {
+    let [stroke] = binding.keystrokes() else {
+        return binding;
+    };
+    let stroke = stroke.inner();
+    let layout = |probe| cx.keyboard_mapper().map_key_equivalent(probe, false).inner().clone();
+    let position = by_position(layout, &stroke.key);
+    KeyBinding::load(
+        &stroke.unparse(cx.platform_info().os),
+        binding.action().boxed_clone(),
+        binding.predicate(),
+        position,
+        None,
+        cx,
+    )
+    .expect("a binding's own keys parse")
 }
 
 /// Binds the keys and the app-wide commands. The window's commands are handled by the workspace.
@@ -175,6 +215,9 @@ pub fn bind(cx: &mut App) {
             })
             .collect(),
     );
+    if cfg!(windows) {
+        bindings = bindings.into_iter().map(|binding| for_layout(binding, cx)).collect();
+    }
     cx.bind_keys(bindings);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -270,6 +313,37 @@ pub fn menus() -> Vec<Menu> {
 mod tests {
     use super::*;
     use gpui::TestApp;
+
+    /// A Croatian layout as GPUI's Windows mapper reads it: Shift-0 types "=", and "[" and "]" take AltGr.
+    fn croatian(mut stroke: Keystroke) -> Keystroke {
+        // As gpui-pre-windows maps: a key no layout key types comes back as asked.
+        let shifted = [("1", "!"), ("0", "="), ("-", "_"), ("+", "*")];
+        if let Some((_, on_shift)) = shifted.iter().find(|(key, on)| *key == stroke.key || *on == stroke.key) {
+            stroke.key = (*on_shift).to_owned();
+            stroke.modifiers.shift = false;
+        }
+        stroke
+    }
+
+    #[test]
+    fn a_key_the_layout_cannot_type_alone_is_bound_where_a_us_keyboard_has_it() {
+        for key in ["1", "0", "-", "+"] {
+            assert!(!by_position(croatian, key), "{key} has a key of its own");
+        }
+        for key in ["=", "[", "]", "\\"] {
+            assert!(by_position(croatian, key), "{key} has none");
+        }
+    }
+
+    #[test]
+    fn the_main_modifier_is_command_on_macos_and_ctrl_without_alt_elsewhere() {
+        let ctrl_alt = Modifiers { control: true, alt: true, ..Modifiers::none() };
+        assert!(primary_on(Modifiers::command(), true));
+        assert!(!primary_on(Modifiers::control(), true));
+        assert!(primary_on(Modifiers::control(), false));
+        assert!(!primary_on(Modifiers::command(), false));
+        assert!(!primary_on(ctrl_alt, false), "AltGr types");
+    }
 
     /// The desktop shows a shortcut beside every menu item that has one, so the native menus must too.
     #[test]

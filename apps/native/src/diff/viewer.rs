@@ -223,7 +223,7 @@ impl Render for Viewer {
                     .items_center()
                     .gap(px(4.0))
                     .py(px(if docked { 8.0 } else { 12.0 }))
-                    .pr(px(if docked { 8.0 } else { 12.0 }))
+                    .pr(px(if docked { 8.0 } else { 12.0 + ui::caption::width(window) }))
                     .pl(px(if self.back {
                         8.0
                     } else if docked {

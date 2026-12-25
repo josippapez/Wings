@@ -3,6 +3,8 @@
 //! arrow keys (Shift extends, Alt and Cmd move by word and line), Backspace and Delete, copy, cut, paste,
 //! select-all and an input method's composing text. It leaves the keys it doesn't use to its owner.
 
+mod undo;
+
 use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range};
 
 use gpui::{
@@ -111,6 +113,8 @@ pub struct TextField {
     /// from the anchor to it. Both start past the end, so a field with a text set from outside has its caret after it.
     anchor: usize,
     head: usize,
+    /// What Ctrl-Z and Ctrl-Y step through, off macOS.
+    history: undo::History,
     /// What an input method is composing, shown at the caret and not yet part of `text`.
     marked: String,
     /// How far a one-line text is scrolled left, to keep the caret in view.
@@ -179,6 +183,7 @@ impl TextField {
             pending: false,
             anchor: usize::MAX,
             head: usize::MAX,
+            history: Default::default(),
             marked: String::new(),
             scroll: px(0.0),
             scroll_y: px(0.0),
@@ -389,12 +394,32 @@ impl TextField {
         if range.is_empty() && with.is_empty() {
             return;
         }
+        let before = (!cfg!(target_os = "macos")).then(|| (self.text.clone(), self.anchor(), self.head()));
         self.text.replace_range(range.clone(), with);
         let caret = range.start + with.len();
         (self.anchor, self.head) = (caret, caret);
+        if let Some(before) = before {
+            self.history.record(before, range, with, &self.text);
+        }
         window.notify_text_input_changed(&self.focus);
         cx.emit(FieldEvent::Changed);
         self.redraw(true, window, cx);
+    }
+
+    /// Undo, or `redo`. False when there is nothing to step to.
+    fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.disabled {
+            return false;
+        }
+        let now = (self.text.clone(), self.anchor(), self.head());
+        let Some((text, anchor, head)) = self.history.step(now, redo) else {
+            return false;
+        };
+        (self.text, self.anchor, self.head) = (text, anchor, head);
+        window.notify_text_input_changed(&self.focus);
+        cx.emit(FieldEvent::Changed);
+        self.redraw(true, window, cx);
+        true
     }
 
     /// The composing text becomes text.
@@ -476,11 +501,9 @@ impl TextField {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let mods = key.modifiers;
-        let secondary = if cfg!(target_os = "macos") {
-            mods.platform
-        } else {
-            mods.control
-        };
+        let secondary = actions::primary(mods);
+        // macOS has no undo in a field; elsewhere Ctrl-Z and Ctrl-Y (or Ctrl-Shift-Z) are part of any text box.
+        let undo = !cfg!(target_os = "macos") && secondary;
         if self.time && self.marked.is_empty() && self.time_key(key.key.as_str(), mods, window, cx)
         {
             window.prevent_default();
@@ -513,6 +536,7 @@ impl TextField {
             }
             "x" if secondary => {}
             "v" if secondary => self.paste(window, cx),
+            "z" | "y" if undo && self.step_history(key.key == "y" || mods.shift, window, cx) => {}
             "left" | "right" | "up" | "down" | "home" | "end" => {
                 self.travel(key.key.as_str(), mods, window, cx)
             }
@@ -564,6 +588,9 @@ impl TextField {
             "right" if line => line_end(text, head),
             "right" if word => word_after(text, head),
             "right" => after(text, head),
+            // Ctrl-Home and Ctrl-End go to the text's ends, where macOS uses Cmd with the arrows.
+            "home" if !cfg!(target_os = "macos") && mods.control => 0,
+            "end" if !cfg!(target_os = "macos") && mods.control => text.len(),
             "home" => line_start(text, head),
             "end" => line_end(text, head),
             // Up and down are the start and end of a one-line text, and of a text with Cmd.

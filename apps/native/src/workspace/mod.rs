@@ -401,10 +401,29 @@ pub struct Workspace {
 }
 
 fn shortcut_label(key: &str, extra: bool) -> String {
-    if cfg!(target_os = "macos") {
+    shortcut_label_on(key, extra, cfg!(target_os = "macos"))
+}
+
+fn shortcut_label_on(key: &str, extra: bool, mac: bool) -> String {
+    if mac {
         format!("{}⌘{key}", if extra { "⇧" } else { "" })
+    } else if key == "," {
+        // Settings is plain Ctrl (`actions.rs`).
+        "Ctrl+,".into()
     } else {
         format!("Ctrl+Shift{}+{key}", if extra { "+Alt" } else { "" })
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn a_label_names_the_platforms_keys() {
+        let label = super::shortcut_label_on;
+        assert_eq!(label("B", true, true), "⇧⌘B");
+        assert_eq!(label("B", true, false), "Ctrl+Shift+Alt+B");
+        assert_eq!(label(",", false, false), "Ctrl+,");
+        assert_eq!(label(",", false, true), "⌘,");
     }
 }
 
@@ -913,6 +932,7 @@ impl Render for Workspace {
             return div()
                 .size_full()
                 .child(viewer.clone())
+                .children(ui::caption::buttons(window))
                 .child(ui::spinner_sync(window))
                 .child(crate::web::sync(window))
                 .into_any_element();
@@ -961,7 +981,10 @@ impl Render for Workspace {
         };
         // The title bar leaves its place in the column to a spacer, and is drawn over the main column after it.
         let (title_bar, floating_title) = if headed {
-            (div().w_full().h(px(title_bar::TITLE_BAR_HEIGHT)).flex_none().into_any_element(), Some(title_bar))
+            let spacer = div().w_full().h(px(title_bar::TITLE_BAR_HEIGHT)).flex_none();
+            // Above the right panel, which on Windows stays under the title row, the row still moves the window.
+            let spacer = spacer.when(ui::caption::shown(), |row| row.window_control_area(gpui::WindowControlArea::Drag));
+            (spacer.into_any_element(), Some(title_bar))
         } else {
             (title_bar, None)
         };
@@ -972,7 +995,8 @@ impl Render for Workspace {
         let right = self.right_panel(window.viewport_size().width, window.window_handle().window_id(), cx);
         // Up beside the head too, its first header level with it, as it is with the project bar in Terminals.
         let right = right.map(|panel| {
-            if headed {
+            // Not on Windows, whose caption buttons would lie over its header.
+            if headed && !ui::caption::shown() {
                 div().flex_none().flex().mt(px(-title_bar::TITLE_BAR_HEIGHT)).child(panel).into_any_element()
             } else {
                 panel
@@ -1068,6 +1092,7 @@ impl Render for Workspace {
             .children(self.parts.as_ref().map(|parts| deferred(parts.popups.clone()).with_priority(2)))
             .child(deferred(crate::ui::tooltip_exit()).with_priority(10))
             .child(deferred(self.launch.clone()).with_priority(20))
+            .children(ui::caption::buttons(window))
             // Last: hands the spinners this draw shows to what turns them over the window's drawing, once every
             // overlay above has its place.
             .child(ui::spinner_sync(window))

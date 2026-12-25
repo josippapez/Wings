@@ -63,7 +63,8 @@ impl Workspace {
     /// Option as Meta, Shift-Return, and the global and quick terminal shortcuts.
     pub(super) fn keyboard_cards(&self, cx: &mut Context<Self>) -> Vec<Vec<AnyElement>> {
         let current = look(cx);
-        vec![vec![
+        // Windows' Alt is always Meta (`TerminalView::key_down`), and it has no Option key.
+        let option = (!cfg!(windows)).then(|| {
             self.select_row(
                 "option-as-meta",
                 "Use Option as Meta",
@@ -74,7 +75,9 @@ impl Workspace {
                     |look, choice| look.option_as_meta = choice,
                 ),
                 cx,
-            ),
+            )
+        });
+        let rows = vec![
             self.switch_row(
                 "shift-return-meta",
                 "Shift-Return sends Meta Return",
@@ -110,7 +113,8 @@ impl Workspace {
                         ),
                     ),
             ),
-        ]]
+        ];
+        vec![option.into_iter().chain(rows).collect()]
     }
 
     /// The editor a project's Open in menu starts with.
@@ -135,8 +139,10 @@ impl Workspace {
             "Open projects in",
             if current.is_some() {
                 "The first item of a project's Open in menu. The others are one click further."
-            } else {
+            } else if cfg!(target_os = "macos") {
                 "No editor found. Install VS Code, Cursor or Zed, or an editor app in /Applications."
+            } else {
+                "No editor found. Install VS Code, Cursor or Zed."
             },
             None,
             div().children(control),

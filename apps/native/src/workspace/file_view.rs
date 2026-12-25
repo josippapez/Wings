@@ -268,7 +268,7 @@ impl FileView {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .pr(px(8.0))
+            .pr(px(8.0 + if self.docked { 0.0 } else { ui::caption::width(window) }))
             .pl(px(if self.docked { SIDE } else { ui::zoom::traffic_lights(window) }))
             .border_b_1()
             .border_color(rgba(ui::HAIRLINE))

@@ -144,8 +144,8 @@ impl Config {
         let project = match project {
             Some(path) => absolute(path, cwd)?,
             // Opened from Finder or the Dock, the app starts in `/`, which is no project: open the one
-            // the desktop app showed last, else the home folder.
-            None if cwd == Path::new("/") => crate::projects::desktop_dir()
+            // the desktop app showed last, else the home folder. The same on Windows for a double-clicked exe.
+            None if no_project(cwd, std::env::current_exe().ok().as_deref(), cfg!(windows)) => crate::projects::desktop_dir()
                 .and_then(|dir| last_project(&dir.join("workspace.json")))
                 .or_else(std::env::home_dir)
                 .unwrap_or_else(|| cwd.to_owned()),
@@ -189,6 +189,12 @@ fn absolute(value: OsString, cwd: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Whether the folder the app started in is one nobody chose. Windows starts a double-clicked exe, or a shortcut to it,
+/// in the exe's own folder.
+fn no_project(cwd: &Path, exe: Option<&Path>, windows: bool) -> bool {
+    cwd == Path::new("/") || (windows && exe.and_then(Path::parent) == Some(cwd))
+}
+
 /// The project the desktop app showed last, from its workspace file, if that folder still exists.
 fn last_project(workspace: &Path) -> Option<PathBuf> {
     let file: serde_json::Value = serde_json::from_slice(&std::fs::read(workspace).ok()?).ok()?;
@@ -198,6 +204,15 @@ fn last_project(workspace: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_double_clicked_exe_on_windows_opens_no_project_of_its_own_folder() {
+        let exe = std::path::Path::new("/apps/wings/wings-native.exe");
+        assert!(super::no_project(std::path::Path::new("/apps/wings"), Some(exe), true));
+        assert!(!super::no_project(std::path::Path::new("/apps/wings"), Some(exe), false), "elsewhere it was chosen");
+        assert!(!super::no_project(std::path::Path::new("/work/repo"), Some(exe), true));
+        assert!(super::no_project(std::path::Path::new("/"), None, false));
+    }
+
     use super::*;
     use serde_json::json;
     use std::fs;

@@ -32,7 +32,7 @@ pub const DISCONNECTED: &str = "claude-disconnected";
 
 /// `claude` for an account: a named one runs under its own config folder, the default one under whatever Wings runs under.
 pub fn claude_command(claude: &Path, account: Option<&str>) -> Command {
-    let mut command = Command::new(claude);
+    let mut command = wings_plugins::exec::quiet(claude);
     if let Some(name) = account {
         command.env("CLAUDE_CONFIG_DIR", claude_accounts::dir(Some(name)));
     }

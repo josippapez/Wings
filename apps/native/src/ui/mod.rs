@@ -4,6 +4,8 @@
 mod backdrop;
 pub mod behaviors;
 mod button;
+/// Windows' caption buttons (`title_bar`).
+pub mod caption;
 #[cfg(feature = "test-support")]
 pub mod cutoff;
 /// Without `test-support`, nothing notes what a frame cuts off: the pieces `cutoff` reads add nothing to a frame.

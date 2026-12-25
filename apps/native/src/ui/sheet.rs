@@ -49,7 +49,9 @@ pub fn sheet(
         .bg(rgba(theme::palette().popover | 0xff));
     // `dialog`'s backdrop keeps 32 points off the window's top and foot so a panel doesn't reach the composer; a sheet is
     // the height of what it covers.
-    (backdrop.py_0().items_stretch().justify_end(), panel)
+    // Below Windows' caption buttons, which lie over the window's top right corner (`caption`).
+    let top = if super::caption::shown() { super::caption::HEIGHT } else { 0.0 };
+    (backdrop.py_0().pt(px(top)).items_stretch().justify_end(), panel)
 }
 
 /// The sheet's top: its title over a line saying what it lists, then what the caller adds (a search, filters), 12

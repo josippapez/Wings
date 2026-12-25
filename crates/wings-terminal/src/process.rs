@@ -5,15 +5,24 @@ use std::{
     thread,
 };
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
+use anyhow::Context;
+#[cfg(unix)]
+use portable_pty::Child;
+#[cfg(windows)]
+use portable_pty::ChildKiller;
+use portable_pty::{native_pty_system, CommandBuilder, ExitStatus, MasterPty, PtySize};
 
 use crate::shell::{pane_command, pane_env};
 
 /// Owns a PTY and its child. The host owns the only output read loop.
 pub struct PtyProcess {
     writer: Mutex<Box<dyn Write + Send>>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// Only Windows takes it out, to close the pseudoconsole (`windows::Console`).
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    #[cfg(unix)]
     child: Arc<Mutex<Option<Box<dyn Child + Send + Sync>>>>,
+    #[cfg(windows)]
+    console: windows::Console,
     pid: Option<u32>,
     exit: Arc<Mutex<Option<std::io::Result<ExitStatus>>>>,
 }
@@ -38,17 +47,28 @@ impl PtyProcess {
     }
 
     pub fn spawn_command(command: CommandBuilder, size: PtySize) -> anyhow::Result<Self> {
+        #[cfg(windows)]
+        windows::keep_dlls_out_of_the_current_folder();
         let pair = native_pty_system().openpty(size)?;
         // Take the writer before spawning so a handle failure cannot orphan a child.
         let writer = pair.master.take_writer()?;
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
+        let pid = child.process_id();
+        let exit = Arc::new(Mutex::new(None));
+        #[cfg(windows)]
+        let (console, master) = windows::Console::watch(pair.master, child, exit.clone())?;
+        #[cfg(unix)]
+        let master = Arc::new(Mutex::new(Some(pair.master)));
         Ok(Self {
-            pid: child.process_id(),
+            pid,
             writer: Mutex::new(writer),
-            master: Mutex::new(pair.master),
+            master,
+            #[cfg(unix)]
             child: Arc::new(Mutex::new(Some(child))),
-            exit: Arc::new(Mutex::new(None)),
+            #[cfg(windows)]
+            console,
+            exit,
         })
     }
 
@@ -63,7 +83,15 @@ impl PtyProcess {
     }
 
     pub fn reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
-        self.master.lock().unwrap().try_clone_reader()
+        #[cfg(windows)]
+        if let Some(reader) = self.console.reader() {
+            return Ok(reader);
+        }
+        let master = self.master.lock().unwrap();
+        master
+            .as_ref()
+            .context("the terminal has closed")?
+            .try_clone_reader()
     }
 
     pub fn write(&self, data: &[u8]) -> anyhow::Result<()> {
@@ -74,7 +102,11 @@ impl PtyProcess {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<()> {
-        self.master.lock().unwrap().resize(PtySize {
+        // No master: Windows closed it, as the shell has ended and there is nothing left to resize.
+        let Some(master) = &*self.master.lock().unwrap() else {
+            return Ok(());
+        };
+        master.resize(PtySize {
             rows,
             cols,
             ..PtySize::default()
@@ -86,6 +118,7 @@ impl PtyProcess {
         self.master
             .lock()
             .unwrap()
+            .as_ref()?
             .process_group_leader()
             .map(|pid| pid as u32)
     }
@@ -96,8 +129,15 @@ impl PtyProcess {
     }
 
     /// Ends the pane and reaps its child off the calling thread.
+    #[cfg(unix)]
     pub fn kill(&self) {
         self.finish(true);
+    }
+
+    /// Ends the pane and what runs in it, without waiting for either.
+    #[cfg(windows)]
+    pub fn kill(&self) {
+        self.console.kill(&self.master);
     }
 
     /// Call at reader EOF to reap a natural exit without changing its exit status.
@@ -128,11 +168,11 @@ impl PtyProcess {
         });
     }
 
-    #[cfg(not(unix))]
-    pub fn reap(&self) {
-        self.finish(false);
-    }
+    /// Windows reaps the child as it exits, which is also what ends the reader.
+    #[cfg(windows)]
+    pub fn reap(&self) {}
 
+    #[cfg(unix)]
     fn finish(&self, terminate: bool) {
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return;
@@ -208,6 +248,308 @@ pub fn cwd_of(pid: u32) -> Option<PathBuf> {
 impl Drop for PtyProcess {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    type Master = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
+
+    /// What ConPTY needs that a Unix PTY doesn't. Its output doesn't end when the shell exits: the pseudoconsole keeps
+    /// it open until it is closed, so a thread waits for the shell and closes it. Closing can wait until the output is
+    /// read (before Windows 11 24H2), so it never happens on the caller's thread or the reader's.
+    pub(super) struct Console {
+        killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+        /// Made at spawn, so a shell that exits at once can still be read after its console is closed.
+        reader: Mutex<Option<Box<dyn Read + Send>>>,
+        /// Reads what is left of a killed pane, so closing never waits for a reader that stopped or never started.
+        drain: Mutex<Option<Box<dyn Read + Send>>>,
+    }
+
+    impl Console {
+        pub(super) fn watch(
+            master: Box<dyn MasterPty + Send>,
+            mut child: Box<dyn portable_pty::Child + Send + Sync>,
+            exit: Arc<Mutex<Option<std::io::Result<ExitStatus>>>>,
+        ) -> anyhow::Result<(Self, Master)> {
+            let console = Self {
+                killer: Mutex::new(child.clone_killer()),
+                reader: Mutex::new(Some(master.try_clone_reader()?)),
+                drain: Mutex::new(Some(master.try_clone_reader()?)),
+            };
+            let master: Master = Arc::new(Mutex::new(Some(master)));
+            let closing = master.clone();
+            thread::spawn(move || {
+                let status = child.wait();
+                // Before the close, so whoever sees the output end finds the status.
+                *exit.lock().unwrap() = Some(status);
+                // Its own statement, so the lock is free while the close runs.
+                let master = closing.lock().unwrap().take();
+                drop(master);
+            });
+            Ok((console, master))
+        }
+
+        pub(super) fn reader(&self) -> Option<Box<dyn Read + Send>> {
+            self.reader.lock().unwrap().take()
+        }
+
+        /// Ends the shell, then closes the console, which sends `CTRL_CLOSE_EVENT` to all still attached to it and
+        /// ends those that stay, so no job object is needed. As in any Windows terminal, what left the console (a
+        /// window of its own, a detached process) goes on.
+        pub(super) fn kill(&self, master: &Master) {
+            let Some(mut drain) = self.drain.lock().unwrap().take() else {
+                return;
+            };
+            // portable-pty 0.9 reports a successful kill as an error, and a shell that already ended needs none.
+            let _ = self.killer.lock().unwrap().kill();
+            thread::spawn(move || std::io::copy(&mut drain, &mut std::io::sink()));
+            let master = master.lock().unwrap().take();
+            thread::spawn(move || drop(master));
+        }
+    }
+
+    /// portable-pty loads `conpty.dll` by its bare name, the one next to the program before Windows' own. Without one
+    /// there, Windows would go on to the current folder, which can be a project's.
+    pub(super) fn keep_dlls_out_of_the_current_folder() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetDllDirectoryW(path: *const u16) -> i32;
+        }
+        // An empty path takes the current folder out of the search (`SetDllDirectoryW`'s documentation).
+        unsafe { SetDllDirectoryW([0].as_ptr()) };
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::{
+        sync::mpsc::{self, Receiver},
+        time::{Duration, Instant},
+    };
+
+    // PowerShell starts slowly on a busy build machine.
+    const TIMEOUT: Duration = Duration::from_secs(60);
+
+    struct Session {
+        process: PtyProcess,
+        output: Receiver<Vec<u8>>,
+        done: Receiver<()>,
+        seen: Vec<u8>,
+        answered: [bool; 2],
+    }
+
+    /// The text without its escape sequences, which ConPTY puts between words as it likes.
+    fn text(bytes: &[u8]) -> String {
+        let all = String::from_utf8_lossy(bytes);
+        let mut chars = all.chars();
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            if c != '\x1b' {
+                text.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                // Ends with a bell, or with `ESC \\`: a title's path has backslashes of its own.
+                Some(']') => {
+                    if chars.by_ref().find(|&c| c == '\x07' || c == '\x1b') == Some('\x1b') {
+                        chars.next();
+                    }
+                }
+                _ => {}
+            }
+        }
+        text
+    }
+
+    impl Session {
+        fn new(process: PtyProcess) -> Self {
+            let mut reader = process.reader().unwrap();
+            let (tx, output) = mpsc::channel();
+            let (finished, done) = mpsc::channel();
+            thread::spawn(move || {
+                let mut buf = [0; 4096];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                let _ = finished.send(());
+            });
+            Self {
+                process,
+                output,
+                done,
+                seen: Vec::new(),
+                answered: [false; 2],
+            }
+        }
+
+        /// ConPTY asks where the cursor is and what the terminal is, and takes no input until it hears.
+        fn answer(&mut self) {
+            let queries = [("\x1b[6n", "\x1b[1;1R"), ("\x1b[c", "\x1b[?62c")];
+            for ((query, reply), answered) in queries.into_iter().zip(&mut self.answered) {
+                if !*answered
+                    && self
+                        .seen
+                        .windows(query.len())
+                        .any(|w| w == query.as_bytes())
+                {
+                    *answered = true;
+                    self.process.write(reply.as_bytes()).unwrap();
+                }
+            }
+        }
+
+        fn until(&mut self, found: impl Fn(&str) -> bool) -> String {
+            let deadline = Instant::now() + TIMEOUT;
+            while !found(&text(&self.seen)) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let bytes = self.output.recv_timeout(left).unwrap_or_else(|_| {
+                    panic!("PTY output timed out after {:?}", text(&self.seen))
+                });
+                self.seen.extend(bytes);
+                self.answer();
+            }
+            text(&std::mem::take(&mut self.seen))
+        }
+
+        /// Everything left, once the reader has reached the end.
+        fn rest(&mut self) -> String {
+            self.done
+                .recv_timeout(TIMEOUT)
+                .expect("PTY reader did not end");
+            self.seen.extend(self.output.try_iter().flatten());
+            text(&self.seen)
+        }
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            self.process.kill();
+        }
+    }
+
+    fn reaped(exit: &Mutex<Option<std::io::Result<ExitStatus>>>) -> ExitStatus {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(status) = exit.lock().unwrap().as_ref() {
+                return status.as_ref().unwrap().clone();
+            }
+            assert!(Instant::now() < deadline, "the child was not reaped");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_real_shell_takes_input_sees_a_resize_and_its_exit_ends_the_reader() {
+        let process =
+            PtyProcess::spawn(&std::env::temp_dir(), "shared-test", 80, 24, None).unwrap();
+        let mut session = Session::new(process);
+        assert!(session.process.process_id().is_some());
+        session.until(|text| text.contains('>'));
+        // Put together by the shell, so the echo of what was typed doesn't match.
+        session
+            .process
+            .write(b"'env:' + $env:WINGS_PANE_ID + ':' + $env:TERM_PROGRAM\r")
+            .unwrap();
+        session.until(|text| text.contains("env:shared-test:Wings"));
+        session.process.resize(92, 31).unwrap();
+        session
+            .process
+            .write(b"while ([Console]::WindowWidth -ne 92) { sleep -m 50 }; 'size:' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight\r")
+            .unwrap();
+        session.until(|text| text.contains("size:92x31"));
+        session
+            .process
+            .write(b"1..200; 'last-' + 'words'; exit 7\r")
+            .unwrap();
+        let rest = session.rest();
+        assert!(
+            rest.contains("last-words"),
+            "the last output is kept: {rest:?}"
+        );
+        assert_eq!(reaped(&session.process.exit).exit_code(), 7);
+        // Nothing is left to resize, which is not an error.
+        session.process.resize(80, 24).unwrap();
+    }
+
+    fn running(pid: u32) -> bool {
+        let list = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&list.stdout)
+            .split_whitespace()
+            .any(|word| word == pid.to_string())
+    }
+
+    #[test]
+    fn kill_ends_a_running_shell_and_what_it_started_without_waiting() {
+        let mut command = CommandBuilder::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "$p = Start-Process ping.exe -ArgumentList '-n','300','127.0.0.1' -NoNewWindow -PassThru; 'child=' + $p.Id + ';'; Start-Sleep 300",
+        ]);
+        let mut session =
+            Session::new(PtyProcess::spawn_command(command, PtySize::default()).unwrap());
+        let pid = |text: &str| -> Option<u32> {
+            text.split_once("child=")?.1.split_once(';')?.0.parse().ok()
+        };
+        let child = pid(&session.until(|text| pid(text).is_some())).unwrap();
+        assert!(running(child));
+        let start = Instant::now();
+        session.process.kill();
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "kill blocked the caller"
+        );
+        assert!(!reaped(&session.process.exit).success());
+        session.rest();
+        let deadline = Instant::now() + TIMEOUT;
+        while running(child) {
+            assert!(
+                Instant::now() < deadline,
+                "what the shell started is still running"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+        // Cleanup is idempotent.
+        session.process.kill();
+    }
+
+    #[test]
+    fn dropping_a_pane_nobody_reads_does_not_hang() {
+        let mut command = CommandBuilder::new("cmd.exe");
+        command.args([
+            "/d",
+            "/c",
+            "for",
+            "/L",
+            "%i",
+            "in",
+            "(1,1,1000000)",
+            "do",
+            "@echo",
+            "%i",
+        ]);
+        let process = PtyProcess::spawn_command(command, PtySize::default()).unwrap();
+        let exit = process.exit.clone();
+        // Long enough to fill the pipe nobody empties.
+        thread::sleep(Duration::from_secs(2));
+        let start = Instant::now();
+        drop(process);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "drop blocked the caller"
+        );
+        reaped(&exit);
     }
 }
 

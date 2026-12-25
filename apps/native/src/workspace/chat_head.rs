@@ -27,12 +27,17 @@ impl Workspace {
             // The rail, where there is one, is under the nav cluster, not the head.
             left: (self.head_base(window) - self.tabs_rail_width(self.main_width(window.viewport_size().width))).max(0.0)
                 + self.head_start_reserve(window),
-            right: 0.0,
+            right: self.head_end(window),
         });
         for tab in &self.shown.plugin_tabs {
             let place = place.filter(|_| self.shown.active == Active::Plugin(tab.id));
             tab.page.update(cx, |page, cx| page.set_head_place(place, cx));
         }
+    }
+
+    /// What lies over the end of a page's head: Windows' caption buttons, unless the right panel is under them.
+    pub(super) fn head_end(&self, window: &Window) -> f32 {
+        if self.right.is_empty() { crate::ui::caption::width(window) } else { 0.0 }
     }
 
     /// A page gained or lost its head: the window lays out again when it is the one shown.

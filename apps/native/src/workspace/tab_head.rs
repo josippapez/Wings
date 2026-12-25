@@ -43,6 +43,10 @@ const PILL_EXTRA: f32 = 2.0 * 10.0 + 2.0 + 4.0 + 12.0;
 const TITLE_LETTER: f32 = 8.0;
 const NAME_LETTER: f32 = 7.0;
 const PILL_MIN: f32 = 84.0;
+
+/// The tab list's row that opens the palette, with its key.
+const SEARCH: &str =
+    if cfg!(target_os = "macos") { "Search everything ⌘K" } else { "Search everything Ctrl+Shift+K" };
 const PILL_MAX: f32 = 240.0;
 const NAME_MIN: f32 = 36.0;
 const NAME_MAX: f32 = 140.0;
@@ -105,7 +109,7 @@ impl Line {
             Line::NewChat => Some("New chat".into()),
             Line::NewChatWith(_, name) => Some(format!("New {name} chat").into()),
             Line::NewTerminal => Some("New terminal".into()),
-            Line::Search => Some("Search everything ⌘K".into()),
+            Line::Search => Some(SEARCH.into()),
             Line::Heading(_) | Line::Separator => None,
         }
     }
@@ -332,7 +336,7 @@ impl Workspace {
     /// room for it.
     fn head_start_width(&self, window: &Window) -> f32 {
         let main = self.main_width(window.viewport_size().width);
-        let room = main - self.head_base(window);
+        let room = main - self.head_base(window) - self.head_end(window);
         self.tab_head_width((room - HEAD_KEEPS).max(0.0))
     }
 
@@ -601,7 +605,7 @@ impl Workspace {
                     Line::NewChat => (Icon::Plus, "New chat".into()),
                     Line::NewChatWith(..) => (Icon::Plus, line.label().unwrap_or_default()),
                     Line::NewTerminal => (Icon::SquareTerminal, "New terminal".into()),
-                    _ => (Icon::Search, "Search everything ⌘K".into()),
+                    _ => (Icon::Search, SEARCH.into()),
                 };
                 ui::menu_highlight(
                     ui::menu_item_with(

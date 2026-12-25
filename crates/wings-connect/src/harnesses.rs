@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -251,7 +251,7 @@ fn run(
     env: &[(&str, &str)],
     first_line: bool,
 ) -> Option<(Option<i32>, String)> {
-    let mut child = Command::new(path)
+    let mut child = wings_plugins::exec::quiet(path)
         .args(args)
         .env("PATH", &lookup.path)
         .envs(env.iter().copied())

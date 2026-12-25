@@ -1,6 +1,8 @@
 //! The program a pane runs and the environment it gets. Built from the app's own environment, so a pane starts the
 //! same whether it runs in Wings or in a terminal host that Wings didn't start itself.
 
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::{
     ffi::{OsStr, OsString},
     path::Path,
@@ -52,13 +54,17 @@ fn set(env: &mut Vec<(OsString, OsString)>, key: &str, value: &OsStr) {
 }
 
 /// The user's login shell in `cwd`, with `env` and the pane's id as its whole environment, so their PATH and profile
-/// load as in any terminal.
+/// load as in any terminal. On Windows it's PowerShell (`windows_shell`).
 pub fn pane_command(
     cwd: &Path,
     env: impl IntoIterator<Item = (OsString, OsString)>,
     pane_id: &str,
 ) -> CommandBuilder {
+    let env: Vec<_> = env.into_iter().collect();
+    #[cfg(not(windows))]
     let mut cmd = CommandBuilder::new_default_prog();
+    #[cfg(windows)]
+    let mut cmd = windows_shell(&env);
     cmd.env_clear();
     for (key, value) in env {
         cmd.env(key, value);
@@ -66,6 +72,46 @@ pub fn pane_command(
     cmd.env("WINGS_PANE_ID", pane_id);
     cmd.cwd(cwd);
     cmd
+}
+
+/// PowerShell 7 or else the Windows PowerShell that comes with Windows. Without either, the default program is left
+/// to portable-pty, which runs `%ComSpec%`.
+#[cfg(windows)]
+fn windows_shell(env: &[(OsString, OsString)]) -> CommandBuilder {
+    // Not `exists`: the Store's `pwsh.exe` in `WindowsApps` is an app execution alias, a link only `CreateProcessW`
+    // follows. Windows Terminal starts it by that path too.
+    match powershell(env, |path| path.symlink_metadata().is_ok()) {
+        Some(program) => {
+            let mut cmd = CommandBuilder::new(program);
+            cmd.arg("-NoLogo");
+            cmd
+        }
+        None => CommandBuilder::new_default_prog(),
+    }
+}
+
+#[cfg(windows)]
+fn powershell(env: &[(OsString, OsString)], exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    // Windows' variable names ignore case, so it is `Path` as often as `PATH`. The last one is the pane's.
+    let var = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let on_path = var("PATH")
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        // A relative entry would run whatever `pwsh.exe` the project's folder holds.
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("pwsh.exe"));
+    let installed = var("ProgramFiles").map(|dir| Path::new(dir).join(r"PowerShell\7\pwsh.exe"));
+    let built_in = var("SystemRoot")
+        .map(|dir| Path::new(dir).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+    on_path
+        .chain(installed)
+        .chain(built_in)
+        .find(|path| exists(path))
 }
 
 #[cfg(test)]
@@ -105,5 +151,33 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_7_comes_first_then_the_one_windows_ships() {
+        let env: Vec<(OsString, OsString)> = [
+            ("Path", r".;C:\tools;C:\other"),
+            ("ProgramFiles", r"C:\Program Files"),
+            ("SystemRoot", r"C:\Windows"),
+        ]
+        .map(|(key, value)| (key.into(), value.into()))
+        .into();
+        let found = |there: &[&str]| {
+            powershell(&env, |path| {
+                there.iter().any(|there| path == Path::new(there))
+            })
+        };
+        let on_path = r"C:\other\pwsh.exe";
+        let installed = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        let built_in = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        assert_eq!(found(&[built_in, installed, on_path]), Some(on_path.into()));
+        assert_eq!(found(&[built_in, installed]), Some(installed.into()));
+        assert_eq!(
+            found(&[built_in, r".\pwsh.exe"]),
+            Some(built_in.into()),
+            "never one from the current folder"
+        );
+        assert_eq!(found(&[]), None);
     }
 }

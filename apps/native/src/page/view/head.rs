@@ -81,6 +81,8 @@ impl PageView {
             .min_w_0()
             .h(px(HEAD_HEIGHT))
             .flex()
+            // Windows moves and maximizes the window itself from here.
+            .when(ui::caption::shown(), |el| el.window_control_area(gpui::WindowControlArea::Drag))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|_view, event: &gpui::MouseDownEvent, window, _| {

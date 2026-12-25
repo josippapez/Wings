@@ -5,7 +5,7 @@ name: Windows
 on:
   push:
     branches: [main]
-    paths: ["apps/native/**", "crates/**", ".github/workflows/windows.yml"]
+    paths: ["apps/native/**", "crates/**", ".cargo/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
@@ -76,5 +76,26 @@ jobs:
         with:
           workspaces: apps/native
           shared-key: app
+      # As the release is built: `switch` makes it Wings itself and not the side-by-side Wings Native.
       - name: Build
-        run: cargo build --locked --manifest-path apps/native/Cargo.toml --bins --keep-going
+        run: cargo build --locked --release --features switch --manifest-path apps/native/Cargo.toml --bins --keep-going
+      - name: Package
+        shell: pwsh
+        run: apps/native/scripts/package-windows.ps1 -Built apps/native/target/release -Out Wings
+      - name: Open the window
+        shell: pwsh
+        run: apps/native/scripts/smoke-windows.ps1 -Exe Wings/wings-native.exe -Out smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window
+          path: smoke
+          retention-days: 7
+          if-no-files-found: ignore
+      # Unsigned, so Windows warns before it starts one.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Wings for Windows
+          path: Wings
+          retention-days: 14
+          if-no-files-found: error

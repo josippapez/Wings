@@ -227,8 +227,8 @@ fn find_button(
 ) -> impl IntoElement {
     // The keys the desktop's find bar shows in these buttons' tooltips.
     let shortcut = match label {
-        "Previous match" => Some("⇧↩".into()),
-        "Next match" => Some("↩".into()),
+        "Previous match" => Some(if cfg!(target_os = "macos") { "⇧↩" } else { "Shift+Enter" }.into()),
+        "Next match" => Some(if cfg!(target_os = "macos") { "↩" } else { "Enter" }.into()),
         "Close find" => Some("Esc".into()),
         _ => None,
     };

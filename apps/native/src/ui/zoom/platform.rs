@@ -39,9 +39,12 @@ impl ZoomPlatform {
 
 /// Half the height of the window's close, minimize and zoom buttons, in points, which AppKit draws at their size at any
 /// zoom: they stay centred on the title bar's middle as it grows or shrinks.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIGHTS_HALF_HEIGHT: f32 = 7.0;
 
 /// A window that draws at the zoom.
+// The traffic lights' places are read on macOS alone.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct ZoomWindow {
     window: Box<dyn PlatformWindow>,
     id: WindowId,
@@ -370,6 +373,10 @@ impl PlatformWindow for ZoomWindow {
     }
     fn is_simple_fullscreen(&self) -> bool {
         self.window.is_simple_fullscreen()
+    }
+    #[cfg(windows)]
+    fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND {
+        self.window.get_raw_handle()
     }
     #[cfg(target_os = "macos")]
     fn set_native_titlebar_visibility(&self, visible: bool) {

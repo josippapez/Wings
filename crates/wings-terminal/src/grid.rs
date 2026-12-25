@@ -17,6 +17,7 @@
 use std::{
     ffi::c_void,
     ops::{BitOr, ControlFlow, Range},
+    path::PathBuf,
     ptr,
 };
 
@@ -181,6 +182,8 @@ pub enum Event {
     PtyWrite(Vec<u8>),
     /// The title the program set, or `None` when it cleared it.
     Title(Option<String>),
+    /// The folder the program says it is in (OSC 7, OSC 9;9 or OSC 1337), or `None` when it cleared it.
+    Folder(Option<PathBuf>),
     /// Text a program put on the clipboard (OSC 52). Programs can never read it.
     Clipboard(String),
 }
@@ -422,6 +425,42 @@ unsafe extern "C" fn on_title(term: GhosttyTerminal, userdata: *mut c_void) {
     shared(userdata).events.push(Event::Title(title));
 }
 
+unsafe extern "C" fn on_pwd(term: GhosttyTerminal, userdata: *mut c_void) {
+    let mut pwd = GhosttyString::default();
+    let folder =
+        unsafe { terminal_get(term, GHOSTTY_TERMINAL_DATA_PWD, &mut pwd) == GHOSTTY_SUCCESS }
+            .then(|| reported_folder(&String::from_utf8_lossy(unsafe { string(pwd) })))
+            .flatten();
+    shared(userdata).events.push(Event::Folder(folder));
+}
+
+/// The folder in what a shell reported, which Ghostty keeps as sent: OSC 7's `file://host/path` URI, or the bare path
+/// of OSC 9;9 (in quotes, as Windows Terminal's prompts send it) and OSC 1337.
+fn reported_folder(raw: &str) -> Option<PathBuf> {
+    let path = match raw.strip_prefix("file://") {
+        Some(uri) => {
+            let mut bytes = uri[uri.find('/')?..].bytes();
+            let mut path = Vec::new();
+            while let Some(byte) = bytes.next() {
+                if byte != b'%' {
+                    path.push(byte);
+                    continue;
+                }
+                let hex = [bytes.next()?, bytes.next()?];
+                path.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            }
+            let path = String::from_utf8(path).ok()?;
+            // A drive's path comes as `/C:/...`.
+            match path.strip_prefix('/') {
+                Some(drive) if drive.get(1..2) == Some(":") => drive.to_owned(),
+                _ => path,
+            }
+        }
+        None => raw.trim_matches('"').to_owned(),
+    };
+    (!path.is_empty()).then(|| path.into())
+}
+
 unsafe extern "C" fn on_size(
     _: GhosttyTerminal,
     userdata: *mut c_void,
@@ -549,6 +588,11 @@ fn new_terminal(
         set(
             GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
             std::mem::transmute::<GhosttyTerminalTitleChangedFn, *const c_void>(title),
+        );
+        let pwd: GhosttyTerminalPwdChangedFn = Some(on_pwd);
+        set(
+            GHOSTTY_TERMINAL_OPT_PWD_CHANGED,
+            std::mem::transmute::<GhosttyTerminalPwdChangedFn, *const c_void>(pwd),
         );
         let size: GhosttyTerminalSizeFn = Some(on_size);
         set(
@@ -2022,6 +2066,22 @@ mod tests {
         pane.resize(30, 8);
         assert_eq!(reply(&mut pane, b"\x1b[18t"), "\x1b[8;8;30t");
         assert_eq!(reply(&mut pane, b"\x1b[14t"), "\x1b[4;128;240t");
+    }
+
+    #[test]
+    fn the_folder_a_shell_reports_reaches_the_host() {
+        let mut pane = GridPane::new(20, 4);
+        pane.feed(b"\x1b]9;9;\"C:\\My Project\"\x1b\\\x1b]7;file://host/C:/My%20Project\x07\x1b]7;file://host/tmp/r\x07\x1b]7;\x07");
+        let folder = |path: &str| Event::Folder(Some(path.into()));
+        assert_eq!(
+            pane.take_events(),
+            vec![
+                folder("C:\\My Project"),
+                folder("C:/My Project"),
+                folder("/tmp/r"),
+                Event::Folder(None)
+            ]
+        );
     }
 
     #[test]

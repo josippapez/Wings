@@ -3,8 +3,8 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Role, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Role, SharedString, Window, WindowControlArea, div,
+    prelude::*, px,
 };
 
 use crate::{
@@ -105,6 +105,8 @@ impl Workspace {
         // Over a page's head the bar is the nav cluster alone (`chat_head`).
         let headed = self.chat_head(cx);
         let (offset, max) = (self.tab_scroll.offset(), self.tab_scroll.max_offset());
+        // Windows' caption buttons lie over the bar's right end, unless a page's head has the row (`chat_head`).
+        let caption = if headed { 0.0 } else { ui::caption::width(window) };
         div()
             .id("title-bar")
             // As wide as the window, not as its tabs: wider, the tabs pushed the + button off the window instead of
@@ -114,6 +116,8 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
+            // Windows moves and maximizes the window itself from the bar's empty parts.
+            .when(ui::caption::shown(), |bar| bar.window_control_area(WindowControlArea::Drag))
             .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
                 if event.click_count == 2 {
                     window.titlebar_double_click();
@@ -137,7 +141,7 @@ impl Workspace {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.project_bar((window.viewport_size().width.as_f32() - left).max(0.0), true, cx))
+                        .child(self.project_bar((window.viewport_size().width.as_f32() - left - caption).max(0.0), true, cx))
                         // The hairline spans the main column, from its edge (12 points before this box) or the window's.
                         .child(
                             div()
@@ -163,7 +167,9 @@ impl Workspace {
                     .child(
                     div()
                         .relative()
-                        .flex_1()
+                        // On Windows the strip is as wide as its tabs, leaving the rest of the bar to move the window by,
+                        // and takes its own presses, so a tab drags as a tab.
+                        .map(|strip| if ui::caption::shown() { strip.flex_initial().flex().occlude() } else { strip.flex_1() })
                         .min_w_0()
                         .h_full()
                         .children(ui::spot(|| "tab-strip".into()))
@@ -172,7 +178,7 @@ impl Workspace {
                                 .id("tabs")
                                 .role(Role::TabList)
                                 .aria_label("Tabs")
-                                .size_full()
+                                .map(|tabs| if ui::caption::shown() { tabs.h_full().min_w_0() } else { tabs.size_full() })
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))
@@ -196,6 +202,12 @@ impl Workspace {
                             .bg(gpui::rgba(ui::HAIRLINE)),
                     ),
             ))
+            .when(caption > 0.0, |bar| {
+                // The room under the caption buttons, with the bar's hairline on under it.
+                bar.child(div().relative().flex_none().w(px(caption)).h_full().child(
+                    div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(gpui::rgba(ui::HAIRLINE)),
+                ))
+            })
             .children(self.tab_drag_listeners(cx))
             .into_any_element()
     }

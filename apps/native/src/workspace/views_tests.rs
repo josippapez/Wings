@@ -1209,3 +1209,31 @@ fn the_theme_switch_is_in_both_views_and_keeps_the_dark_theme() {
     crate::theme::set(Default::default(), false);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Windows' caption buttons lie over the top right corner, so nothing of the title row may reach under them: the tab
+/// strip in Terminals, the project bar in Chat and a page's head.
+#[test]
+fn on_windows_nothing_in_the_title_row_lies_under_the_caption_buttons() {
+    crate::ui::caption::as_windows(true);
+    for headed in [false, true] {
+        let (_data, app, mut window) = open_head(headed);
+        app.advance_clock(std::time::Duration::from_secs(2));
+        redraw(&mut window);
+        let width = window.update(|_, window, _| window.viewport_size().width);
+        let first = spot("caption-minimize").expect("the caption buttons");
+        assert_eq!((first.top(), first.size.height), (px(0.0), px(TITLE_BAR_HEIGHT)));
+        assert_eq!(spot("caption-close").unwrap().right(), width);
+        let end = if headed { "page-head-content" } else { "project-bar" };
+        assert!(spot(end).unwrap().right() <= first.left(), "{end} runs under the caption buttons");
+        set_view(&mut window, View::Terminals);
+        redraw(&mut window);
+        assert!(spot("tab-strip").unwrap().right() <= first.left(), "the strip runs under the caption buttons");
+        // With no traffic lights the sidebar's toggle starts at the edge's padding.
+        window.update(|w, _, cx| w.toggle_docked(cx));
+        app.advance_clock(std::time::Duration::from_secs(2));
+        redraw(&mut window);
+        // 1 point of the button's own border past the padding, where macOS keeps 84 for the traffic lights.
+        assert_eq!(spot("toggle-sidebar").unwrap().left(), px(13.0));
+    }
+    crate::ui::caption::as_windows(false);
+}

@@ -129,12 +129,12 @@ impl Viewer {
     pub(super) fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let pressed = matches!(key.key.as_str(), "enter" | "space");
-        if (key.modifiers.platform && key.key == "w")
+        if (crate::actions::primary(key.modifiers) && key.key == "w")
             || (pressed && self.close_focus.is_focused(window))
         {
             cx.emit(Event::Close);
         } else if (pressed && self.refresh_focus.is_focused(window))
-            || (key.modifiers.platform && key.key == "r")
+            || (crate::actions::primary(key.modifiers) && key.key == "r")
         {
             self.request_refresh(cx);
         } else if key.key == "tab" {

@@ -3,7 +3,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -446,7 +446,7 @@ pub struct GitStatus {
 /// `None` when `dir` isn't in a repo. Optional locks are off, so this never refreshes the index or
 /// gets in the way of your own git commands.
 pub fn git_status(git: &Path, dir: &Path) -> Option<GitStatus> {
-    let out = Command::new(git)
+    let out = wings_plugins::exec::quiet(git)
         .args(["status", "--porcelain=v2", "--branch"])
         .current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -479,6 +479,7 @@ fn parse_status(text: &str) -> GitStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn a_setup_line_is_plain_ascii_that_fits_in_the_prompt() {

@@ -422,6 +422,20 @@ fn paint_images(window: &mut Window, bounds: Bounds<Pixels>, data: &PaintData, l
     }
 }
 
+/// The family the terminal draws with: the chosen one, but Consolas for Windows' default where that isn't installed.
+/// Glyphs a font lacks (wide, symbols, emoji) come from the system's own fallback.
+fn drawn_family(family: &SharedString, window: &Window) -> SharedString {
+    if cfg!(windows) && family == super::DEFAULT_FONT_FAMILY {
+        // Listing the fonts is too slow for every frame.
+        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let installed = || window.text_system().all_font_names().iter().any(|name| name == family.as_ref());
+        if !*INSTALLED.get_or_init(installed) {
+            return "Consolas".into();
+        }
+    }
+    family.clone()
+}
+
 struct PaintData {
     snapshot: Arc<Snapshot>,
     /// Each row's text, top to bottom.
@@ -460,7 +474,7 @@ impl Render for TerminalView {
                 let look = super::look(cx);
                 let row_height = line_height(font_px, look.line_height);
                 let base_run = TextRun {
-                    font: font(look.family.clone()),
+                    font: font(drawn_family(&look.family, window)),
                     color: rgb(FOREGROUND).into(),
                     ..Default::default()
                 };

@@ -1,3 +1,6 @@
+// A release build is a window, not a console program: Windows would open a console beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use gpui::{
     App, TitlebarOptions, WindowBackgroundAppearance, WindowOptions, point, prelude::*, px,
 };
@@ -97,11 +100,11 @@ fn run() -> Result<(), String> {
     if let Some(zoom) = config.state.as_deref().and_then(|state| saved::load_settings(state).zoom) {
         wings_native::ui::zoom::start_at(zoom);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let app = gpui::Application::with_platform(wings_native::ui::zoom::ZoomPlatform::wrap(
         gpui_platform::current_platform(false),
     ));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let app = gpui_platform::application();
     app.with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -262,13 +265,31 @@ fn keep_stderr_in(file: &std::path::Path) {
     if unsafe { libc::isatty(libc::STDERR_FILENO) } == 1 {
         return;
     }
-    if std::fs::metadata(file).is_ok_and(|meta| meta.len() > 1 << 20) {
-        let _ = std::fs::rename(file, file.with_extension("log.1"));
-    }
-    if let Ok(log) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+    if let Some(log) = log_file(file) {
         // SAFETY: as above; the log stays open as stderr when `log` drops.
         unsafe { libc::dup2(log.as_raw_fd(), libc::STDERR_FILENO) };
     }
+}
+
+/// As on macOS, for a program that has no stderr at all unless whoever started it sent it somewhere.
+#[cfg(windows)]
+fn keep_stderr_in(file: &std::path::Path) {
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+    use windows::Win32::{Foundation::HANDLE, System::Console::{STD_ERROR_HANDLE, SetStdHandle}};
+    if !std::io::stderr().as_raw_handle().is_null() {
+        return;
+    }
+    if let Some(log) = log_file(file) {
+        // SAFETY: the handle is the log's own, which nothing closes any more.
+        let _ = unsafe { SetStdHandle(STD_ERROR_HANDLE, HANDLE(log.into_raw_handle())) };
+    }
+}
+
+fn log_file(file: &std::path::Path) -> Option<std::fs::File> {
+    if std::fs::metadata(file).is_ok_and(|meta| meta.len() > 1 << 20) {
+        let _ = std::fs::rename(file, file.with_extension("log.1"));
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(file).ok()
 }
 
 fn main() {
@@ -290,7 +311,6 @@ fn main() {
     #[cfg(target_os = "macos")]
     without_large_malloc_cache();
     if let Some(dir) = data_dir::state_file().as_deref().and_then(std::path::Path::parent) {
-        #[cfg(unix)]
         keep_stderr_in(&dir.join("wings.log"));
         wings_native::page::runtime::wasm::keep_compiled_in(dir.join("wasm-cache"));
         wings_native::page::log::keep_in(dir.join("plugins.log"));

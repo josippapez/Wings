@@ -194,6 +194,8 @@ pub(super) struct Runtime {
     pub(super) clipboard: Receiver<String>,
     /// The window title the program set, kept apart from snapshots so hidden tabs update it too.
     pub(super) title: Arc<Mutex<Option<String>>>,
+    /// The folder the program last said it is in, for Windows, where the shell's own can't be read.
+    pub(super) folder: Arc<Mutex<Option<PathBuf>>>,
     pub(super) recent: Recent,
     stopped: Arc<AtomicBool>,
     pub(super) visible: Arc<AtomicBool>,
@@ -389,6 +391,7 @@ fn start_model(
         commands: commands.clone(),
         clipboard: clipboard_rx,
         title: Arc::new(Mutex::new(None)),
+        folder: Arc::new(Mutex::new(None)),
         recent: Arc::new(Mutex::new(VecDeque::new())),
         stopped: Arc::new(AtomicBool::new(false)),
         visible: Arc::new(AtomicBool::new(true)),
@@ -400,6 +403,7 @@ fn start_model(
     let visible = runtime.visible.clone();
     let exited = runtime.exited.clone();
     let title = runtime.title.clone();
+    let folder = runtime.folder.clone();
     let recent = runtime.recent.clone();
     let state = latest.clone();
     thread::Builder::new()
@@ -413,6 +417,7 @@ fn start_model(
                     dirty,
                     clipboard,
                     title,
+                    folder,
                     recent,
                     latest: state,
                 },
@@ -433,6 +438,7 @@ struct Outputs {
     dirty: Sender<()>,
     clipboard: Sender<String>,
     title: Arc<Mutex<Option<String>>>,
+    folder: Arc<Mutex<Option<PathBuf>>>,
     recent: Recent,
     latest: Latest,
 }
@@ -446,6 +452,7 @@ fn run_model(
         dirty,
         clipboard,
         title,
+        folder,
         recent,
         latest,
     }: Outputs,
@@ -518,6 +525,7 @@ fn run_model(
                                 }
                             }
                             Event::Title(text) => *title.lock().unwrap() = text,
+                            Event::Folder(path) => *folder.lock().unwrap() = path,
                             Event::PtyWrite(reply) => {
                                 if let Err(error) = process.write(&reply) {
                                     result = Err(error);

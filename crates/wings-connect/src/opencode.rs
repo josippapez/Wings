@@ -130,7 +130,7 @@ pub fn remove(path: &Path) -> Result<bool, String> {
 /// OpenCode's background service reads its config only on start or `opencode reload`. Without a running service
 /// there's nothing to reload, and the next one reads the file. Returns why it failed, if it did.
 pub fn reload(opencode: &Path) -> Result<(), String> {
-    let out = std::process::Command::new(opencode)
+    let out = wings_plugins::exec::quiet(opencode)
         .arg("reload")
         .current_dir(std::env::home_dir().unwrap_or_default())
         .stdin(std::process::Stdio::null())

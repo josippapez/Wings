@@ -16,10 +16,10 @@ use std::{cell::{Cell, RefCell}, collections::HashMap};
 
 use gpui::{App, Bounds, Global, Pixels, Size, Window, WindowId, point, px, size};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod platform;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub use platform::ZoomPlatform;
 
 /// The zooms a step moves between, as Chrome's and Safari's, from 50% to 200%.
@@ -146,8 +146,12 @@ pub(crate) fn scale_bounds(bounds: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
 }
 
 /// Room the window's close, minimize and zoom buttons take at the left of the title bar: AppKit draws them at their own
-/// size whatever the zoom, so the room is the same in the window's real points.
+/// size whatever the zoom, so the room is the same in the window's real points. Windows has its buttons at the right
+/// (`ui::caption`), so there it is the padding the sidebar's rows have.
 pub fn traffic_lights(window: &Window) -> f32 {
+    if super::caption::shown() {
+        return 12.0;
+    }
     super::TRAFFIC_LIGHTS / of(window)
 }
 

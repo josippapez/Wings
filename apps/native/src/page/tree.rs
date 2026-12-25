@@ -1111,7 +1111,7 @@ pub enum Join {
     End,
 }
 
-/// A `Button`'s `shortcut`, as `"cmd-shift-p"` writes it: Cmd or Ctrl and maybe Alt and Shift, with a letter, a digit, a
+/// A `Button`'s `shortcut`, as `"cmd-shift-p"` writes it (`cmd` is Ctrl off macOS): Cmd or Ctrl and maybe Alt and Shift, with a letter, a digit, a
 /// punctuation key or F1 to F12, or Enter with Shift or Alt too. A key the app or a text field answers to is refused, so a page can't take one away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut {
@@ -1167,15 +1167,60 @@ const UNCLAIMABLE: &[&str] = &[
     "ctrl-cmd-f", "shift-cmd-w", "ctrl-a", "ctrl-c", "ctrl-v", "ctrl-x", "ctrl-z",
 ];
 
+/// The app's own keys off macOS (`actions.rs`), which a page's button there may not take: its `cmd` is Ctrl, so
+/// "cmd-shift-d" would be the split.
+const RESERVED_CTRL: &[&str] = &[
+    "ctrl-shift-q", "ctrl-shift-t", "ctrl-shift-]", "ctrl-shift-[", "ctrl-alt-shift-[", "ctrl-alt-shift-]",
+    "ctrl-shift-d", "ctrl-alt-shift-d", "ctrl-shift-w", "ctrl-alt-shift-left", "ctrl-alt-shift-right",
+    "ctrl-alt-shift-up", "ctrl-alt-shift-down", "ctrl-shift-+", "ctrl-shift-=", "ctrl-shift--", "ctrl-shift-0",
+    "ctrl-alt-shift-+", "ctrl-alt-shift-=", "ctrl-alt-shift--", "ctrl-alt-shift-0", "ctrl-shift-b",
+    "ctrl-alt-shift-b", "ctrl-shift-n", "ctrl-,", "ctrl-shift-\\", "ctrl-shift-k", "ctrl-`", "ctrl-shift-1",
+    "ctrl-shift-2", "ctrl-shift-3", "ctrl-shift-4", "ctrl-shift-5", "ctrl-shift-6", "ctrl-shift-7", "ctrl-shift-8",
+    "ctrl-shift-9",
+];
+
+/// Of `RESERVED_CTRL`, what a page's `shortcuts` may never take, as in `UNCLAIMABLE`.
+const UNCLAIMABLE_CTRL: &[&str] = &[
+    "ctrl-shift-q", "ctrl-,", "ctrl-shift-k", "ctrl-`", "ctrl-shift-1", "ctrl-shift-2", "ctrl-shift-3",
+    "ctrl-shift-4", "ctrl-shift-5", "ctrl-shift-6", "ctrl-shift-7", "ctrl-shift-8", "ctrl-shift-9",
+];
+
 impl Shortcut {
     pub fn parse(text: &str) -> Option<Self> {
-        Self::parse_with(text, RESERVED)
+        Self::parse_on(text, cfg!(target_os = "macos"))
+    }
+
+    fn parse_on(text: &str, mac: bool) -> Option<Self> {
+        Self::parse_with(text, RESERVED).filter(|key| mac || !key.among(RESERVED_CTRL))
     }
 
     /// A key a page may take with `shortcuts`: as `parse` reads it, but a key Wings binds is allowed unless it is one of
     /// `UNCLAIMABLE`.
     pub fn parse_claim(text: &str) -> Option<Self> {
-        Self::parse_with(text, UNCLAIMABLE)
+        Self::claim_on(text, cfg!(target_os = "macos"))
+    }
+
+    fn claim_on(text: &str, mac: bool) -> Option<Self> {
+        Self::parse_with(text, UNCLAIMABLE).filter(|key| mac || !key.among(UNCLAIMABLE_CTRL))
+    }
+
+    /// Whether the key, with Ctrl in Cmd's place, is one of `keys`.
+    fn among(&self, keys: &[&str]) -> bool {
+        let ctrl = Self { cmd: false, ctrl: self.cmd || self.ctrl, ..self.clone() };
+        keys.contains(&ctrl.canonical().as_str())
+    }
+
+    /// Whether `stroke` is this key: `cmd` is Ctrl off macOS.
+    fn matches_on(&self, stroke: &gpui::Keystroke, mac: bool) -> bool {
+        let held = stroke.modifiers;
+        let (cmd, ctrl) = if mac { (self.cmd, self.ctrl) } else { (false, self.cmd || self.ctrl) };
+        // AltGr arrives as Ctrl+Alt with the character it types, which is typing, not a shortcut.
+        let typed = !mac && held.control && held.alt && stroke.key_char.is_some();
+        !typed && (cmd, ctrl, self.alt, self.shift) == (held.platform, held.control, held.alt, held.shift) && self.key == stroke.key
+    }
+
+    pub fn matches(&self, stroke: &gpui::Keystroke) -> bool {
+        self.matches_on(stroke, cfg!(target_os = "macos"))
     }
 
     fn parse_with(text: &str, refused: &[&str]) -> Option<Self> {
@@ -1214,27 +1259,33 @@ impl Shortcut {
 
     /// As the app writes a shortcut in a tooltip: "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere.
     pub fn label(&self) -> String {
+        self.label_on(cfg!(target_os = "macos"))
+    }
+
+    fn label_on(&self, mac: bool) -> String {
         let key = if self.key == "enter" {
-            if cfg!(target_os = "macos") { "↩".to_owned() } else { "Enter".to_owned() }
+            if mac { "↩".to_owned() } else { "Enter".to_owned() }
         } else {
             self.key.to_uppercase()
         };
-        if cfg!(target_os = "macos") {
+        if mac {
             let flag = |on: bool, mark: &'static str| if on { mark } else { "" };
             format!("{}{}{}{}{key}", flag(self.ctrl, "⌃"), flag(self.alt, "⌥"), flag(self.shift, "⇧"), flag(self.cmd, "⌘"))
         } else {
-            self.joined(["Ctrl", "Alt", "Shift", "Super"], &key)
+            self.joined(["Ctrl", "Alt", "Shift", "Ctrl"], &key, mac)
         }
     }
 
     /// As `aria-keyshortcuts` writes it, for a screen reader.
     pub fn aria(&self) -> String {
         let key = if self.key == "enter" { "Enter".to_owned() } else { self.key.to_uppercase() };
-        self.joined(["Control", "Alt", "Shift", "Meta"], &key)
+        self.joined(["Control", "Alt", "Shift", "Meta"], &key, cfg!(target_os = "macos"))
     }
 
-    fn joined(&self, names: [&str; 4], key: &str) -> String {
-        [(self.ctrl, names[0]), (self.alt, names[1]), (self.shift, names[2]), (self.cmd, names[3])]
+    fn joined(&self, names: [&str; 4], key: &str, mac: bool) -> String {
+        // Off macOS `cmd` is Ctrl, named once and first.
+        let (ctrl, cmd) = if mac { (self.ctrl, self.cmd) } else { (self.ctrl || self.cmd, false) };
+        [(ctrl, names[0]), (self.alt, names[1]), (self.shift, names[2]), (cmd, names[3])]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
             .chain([key])
@@ -3294,5 +3345,34 @@ fn link_href(href: &str) -> bool {
     match href.strip_prefix('/') {
         Some(_) => href.len() <= 4096 && !href.chars().any(char::is_control),
         None => href.starts_with("https://") && href.len() <= 2048,
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn a_pages_cmd_is_ctrl_off_macos_when_matched_and_when_shown() {
+        let key = Shortcut::parse_on("cmd-shift-p", false).expect("usable");
+        let press = |text| gpui::Keystroke::parse(text).unwrap();
+        assert!(key.matches_on(&press("ctrl-shift-p"), false));
+        assert!(!key.matches_on(&press("cmd-shift-p"), false));
+        assert!(key.matches_on(&press("cmd-shift-p"), true));
+        assert_eq!(key.label_on(false), "Ctrl+Shift+P");
+        assert_eq!(key.label_on(true), "⇧⌘P");
+        let alt = Shortcut::claim_on("cmd-alt-i", false).expect("usable");
+        assert!(alt.matches_on(&press("ctrl-alt-i"), false));
+        let altgr = gpui::Keystroke { key_char: Some("@".into()), ..press("ctrl-alt-i") };
+        assert!(!alt.matches_on(&altgr, false), "AltGr typing a character is no shortcut");
+    }
+
+    #[test]
+    fn off_macos_a_page_cannot_take_the_apps_ctrl_keys() {
+        assert!(Shortcut::parse_on("cmd-shift-n", true).is_some());
+        assert!(Shortcut::parse_on("cmd-shift-n", false).is_none(), "Ctrl+Shift+N is New Chat");
+        assert!(Shortcut::claim_on("cmd-shift-t", false).is_some(), "a claim may, as on macOS");
+        assert!(Shortcut::claim_on("cmd-shift-k", false).is_none(), "the palette stays");
+        assert!(Shortcut::parse_on("cmd-shift-enter", false).is_some());
     }
 }

@@ -42,7 +42,6 @@ pub(super) fn dialog_in(nodes: &[Node]) -> Option<&tree::Dialog> {
 
 /// The click handler of the button in `nodes` whose `shortcut` is `keystroke`.
 pub(super) fn shortcut_in(nodes: &[Node], keystroke: &gpui::Keystroke) -> Option<String> {
-    let mods = keystroke.modifiers;
     nodes.iter().find_map(|node| {
         let button = match node {
             Node::Button(button) => Some(button),
@@ -51,10 +50,7 @@ pub(super) fn shortcut_in(nodes: &[Node], keystroke: &gpui::Keystroke) -> Option
         };
         button
             .filter(|button| {
-                button.shortcut.as_ref().is_some_and(|key| {
-                    (key.cmd, key.ctrl, key.alt, key.shift) == (mods.platform, mods.control, mods.alt, mods.shift)
-                        && key.key == keystroke.key
-                })
+                button.shortcut.as_ref().is_some_and(|key| key.matches(keystroke))
             })
             .and_then(|button| button.on_click.clone())
             .or_else(|| node.parts().into_iter().find_map(|nodes| shortcut_in(nodes, keystroke)))
@@ -79,11 +75,7 @@ pub(super) fn claiming_in(nodes: &[Node]) -> Option<&tree::Page> {
 
 /// The claim of `page` that `keystroke` is, if any.
 pub(super) fn claim_of<'a>(page: &'a tree::Page, keystroke: &gpui::Keystroke) -> Option<&'a tree::Claim> {
-    let mods = keystroke.modifiers;
-    page.claims.iter().find(|claim| {
-        (claim.key.cmd, claim.key.ctrl, claim.key.alt, claim.key.shift) == (mods.platform, mods.control, mods.alt, mods.shift)
-            && claim.key.key == keystroke.key
-    })
+    page.claims.iter().find(|claim| claim.key.matches(keystroke))
 }
 
 /// The popup menu the page shows, wherever in its tree it put it.
@@ -111,9 +103,10 @@ pub(super) fn took(since: i64, now: i64) -> String {
     }
 }
 
-/// What a click on a text tells its page: whether ⌘ was held, as a key's `metaKey` does, so a link can do more with it.
+/// What a click on a text tells its page: whether ⌘ (Ctrl off macOS) was held, as a key's `metaKey` does, so a link can do more with it.
 pub(super) fn clicked(modifiers: gpui::Modifiers) -> serde_json::Value {
-    serde_json::json!({ "metaKey": modifiers.platform })
+    // Plugins mean the main modifier by it.
+    serde_json::json!({ "metaKey": crate::actions::primary(modifiers) })
 }
 
 /// How long after a click or key in a page it may still move the keyboard into itself, as a dialog it opened does.
@@ -144,7 +137,7 @@ pub(super) fn send_shortcut(
         _ => return false,
     };
     let modifiers = event.keystroke.modifiers;
-    view.act(handler, Some(&serde_json::json!({"type":"keydown", "key":key, "altKey":modifiers.alt, "metaKey":modifiers.platform, "ctrlKey":modifiers.control, "shiftKey":modifiers.shift})));
+    view.act(handler, Some(&serde_json::json!({"type":"keydown", "key":key, "altKey":modifiers.alt, "metaKey":crate::actions::primary(modifiers), "ctrlKey":modifiers.control, "shiftKey":modifiers.shift})));
     window.prevent_default();
     cx.stop_propagation();
     true

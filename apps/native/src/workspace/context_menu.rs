@@ -551,7 +551,7 @@ impl Workspace {
                 Icon::FolderOpen,
                 reveal_label().into(),
                 false,
-                at(|_, path, _, _| reveal(&path)),
+                at(|_, path, _, cx| reveal(&path, cx)),
             ),
             Item(
                 Icon::Copy,
@@ -739,13 +739,18 @@ impl Workspace {
 fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "Reveal in Finder"
+    } else if cfg!(windows) {
+        "Show in File Explorer"
     } else {
         "Show in file manager"
     }
 }
 
 /// Shows the folder in Finder, selected, or opens it in the file manager elsewhere.
-fn reveal(path: &std::path::Path) {
+fn reveal(path: &std::path::Path, cx: &gpui::App) {
+    if cfg!(windows) {
+        return cx.reveal_path(path);
+    }
     let mut command = if cfg!(target_os = "macos") {
         let mut open = std::process::Command::new("open");
         open.arg("-R");

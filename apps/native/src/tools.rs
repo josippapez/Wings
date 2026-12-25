@@ -445,10 +445,10 @@ impl Lookup for System {
     fn run(&self, program: &Path, args: &[&str]) -> Option<String> {
         use std::{
             io::Read,
-            process::{Command, Stdio},
+            process::Stdio,
             time::Duration,
         };
-        let mut child = Command::new(program)
+        let mut child = wings_plugins::exec::quiet(program)
             .args(args)
             .env("PATH", wings_plugins::exec::search_path())
             .stdin(Stdio::null())
@@ -472,10 +472,10 @@ impl Lookup for System {
     fn update(&self, program: &Path, args: &[String]) -> Result<(), String> {
         use std::{
             io::Read,
-            process::{Command, Stdio},
+            process::Stdio,
             time::{Duration, Instant},
         };
-        let mut child = Command::new(program)
+        let mut child = wings_plugins::exec::quiet(program)
             .args(args)
             .env("PATH", wings_plugins::exec::search_path())
             // Nothing to answer: Homebrew skips its prompts and its hints.

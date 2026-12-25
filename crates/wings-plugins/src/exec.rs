@@ -19,6 +19,18 @@ use crate::{
     manifest::Plugin,
 };
 
+/// A program Wings runs itself. On Windows, Wings has no console, so one made for a console would open a window for it.
+pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    command
+}
+
 #[derive(Debug, Serialize)]
 pub struct ExecResult {
     pub code: Option<i32>,
@@ -289,7 +301,7 @@ fn run_with(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duratio
 /// The command for a program a plugin runs, once its arguments have been checked, with stdout and stderr piped.
 pub(crate) fn command(program: &str, args: &[String], cwd: Option<&Path>) -> Result<Command, String> {
     let path = find_program(program).ok_or_else(|| format!("{program} is not installed or not on PATH"))?;
-    let mut cmd = Command::new(path);
+    let mut cmd = quiet(path);
     // The program gets the PATH it was found on: started from the Dock, Wings has only the system's, and what the program
     // runs in turn (Claude Code's hooks calling node, gh's git) would not be found.
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).env("PATH", search_path());

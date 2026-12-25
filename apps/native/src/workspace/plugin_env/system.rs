@@ -162,7 +162,7 @@ impl System for Os {
         let Some(claude) = wings_plugins::exec::find_program("claude") else {
             return AuthStatus::default();
         };
-        let mut command = Command::new(claude);
+        let mut command = wings_plugins::exec::quiet(claude);
         if let Some(name) = name {
             command.env("CLAUDE_CONFIG_DIR", claude_accounts::dir(Some(name)));
         }

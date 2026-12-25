@@ -10,7 +10,7 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use serde::Serialize;
@@ -114,7 +114,7 @@ pub fn open(editor_id: &str, folder: &Path) -> Result<(), String> {
     }
     let (editor, launch) = installed().into_iter().find(|(e, _)| e.id == editor_id).ok_or("That editor isn't installed")?;
     let (program, args) = argv(&launch, folder);
-    let out = Command::new(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Couldn't start {}: {e}", editor.name))?;
+    let out = wings_plugins::exec::quiet(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Couldn't start {}: {e}", editor.name))?;
     if out.status.success() {
         return Ok(());
     }
@@ -145,7 +145,7 @@ pub fn open_file(editor_id: &str, file: &Path, line: Option<u32>) -> Result<(), 
     }
     let (editor, launch) = installed().into_iter().find(|(e, _)| e.id == editor_id).ok_or("That editor isn't installed")?;
     let (program, args) = file_argv(editor.id, &launch, file, line);
-    let out = Command::new(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Couldn't start {}: {e}", editor.name))?;
+    let out = wings_plugins::exec::quiet(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Couldn't start {}: {e}", editor.name))?;
     if out.status.success() {
         return Ok(());
     }

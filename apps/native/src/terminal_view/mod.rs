@@ -61,8 +61,13 @@ pub const CURSOR_STYLES: [(CursorShape, &str, &str); 3] = [
     (CursorShape::Underline, "underline", "Underline"),
 ];
 
+/// The default terminal font on Windows, which ships it from Windows 11 on (`paint` falls back to Consolas).
+#[cfg(windows)]
+pub const DEFAULT_FONT_FAMILY: &str = "Cascadia Mono";
+
 /// The desktop's default terminal font on macOS: its stack starts with `ui-monospace`, which is the system's SF Mono.
 /// macOS names it only by this hidden family; "SF Mono" isn't installed as a family of its own.
+#[cfg(not(windows))]
 pub const DEFAULT_FONT_FAMILY: &str = ".AppleSystemUIFontMonospaced";
 
 /// The desktop's line heights, as multiples of the font size.
@@ -591,7 +596,13 @@ impl TerminalView {
 
     /// The folder the shell is in now.
     pub fn cwd(&self) -> Option<PathBuf> {
-        self.runtime.process.cwd()
+        let cwd = self.runtime.process.cwd();
+        // Windows can't ask the shell, so it is what the shell said, if it says: PowerShell and cmd don't on their own.
+        // Elsewhere a program's word, say over ssh, never stands in for the shell's folder.
+        if cfg!(windows) {
+            return cwd.or_else(|| self.runtime.folder.lock().unwrap().clone().filter(|path| on_a_drive(path)));
+        }
+        cwd
     }
 
     /// The title the program in the terminal set, if any.
@@ -705,4 +716,10 @@ impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// Whether `path` is on a drive (`C:\...`). Any program can report a folder, and Windows sends the user's login to the
+/// server of a network path (`\\server\share`) as soon as something opens it.
+fn on_a_drive(path: &std::path::Path) -> bool {
+    matches!(path.to_str().map(str::as_bytes), Some([drive, b':', b'\\' | b'/', ..]) if drive.is_ascii_alphabetic())
 }

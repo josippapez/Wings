@@ -13,6 +13,17 @@ use wings_terminal::{
 mod window;
 
 #[test]
+fn a_folder_a_program_reports_counts_only_on_a_drive() {
+    for path in [r"C:\", r"C:\work\shop", "d:/work/shop"] {
+        assert!(on_a_drive(std::path::Path::new(path)), "{path}");
+    }
+    // A server's share, in every form Windows takes, a device, a path on the current drive and a relative one.
+    for path in [r"\\server\share", "//server/share", r"\\?\UNC\server\share", r"\\?\C:\work", r"\\.\pipe\x", "/work", "C:work", "work", ""] {
+        assert!(!on_a_drive(std::path::Path::new(path)), "{path}");
+    }
+}
+
+#[test]
 fn live_worker_keeps_the_title_a_program_sets() {
     let mut command = wings_terminal::CommandBuilder::new("/bin/sh");
     command.args([

@@ -43,7 +43,7 @@ impl Render for PluginViewWindow {
             .child(self.page.clone())
             .child(crate::web::sync(window))
             .on_key_down(|event, window, cx| {
-                if event.keystroke.modifiers.platform && event.keystroke.key == "w" {
+                if crate::actions::primary(event.keystroke.modifiers) && event.keystroke.key == "w" {
                     window.remove_window();
                     cx.stop_propagation();
                 }

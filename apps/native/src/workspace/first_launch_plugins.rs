@@ -37,7 +37,7 @@ impl Workspace {
         if self.manage.update_source.is_none() {
             return;
         }
-        if self.prefs.official_plugins_asked || self.plugin_env.store.is_none() {
+        if self.prefs.official_plugins_asked || self.plugin_env.store.is_none() || wings_plugins::store::OFF {
             return;
         }
         if !self.plugin_views().is_empty() {

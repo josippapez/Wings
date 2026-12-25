@@ -128,7 +128,7 @@ pub struct Store {
 
 /// debt: plugins are off on Windows until the checks of what one may run and read (`cli_rules`, `exec`, `panes`) are
 /// reviewed for it: there a program can be a script that a shell reads, and a path has other forms. Tests run with plugins on.
-const OFF: bool = cfg!(all(windows, not(test)));
+pub const OFF: bool = cfg!(all(windows, not(test)));
 
 impl Store {
     /// Installed plugins from `root`, plus the repo's plugins in dev builds, which replace installed copies.
@@ -641,7 +641,7 @@ impl Token {
 
 fn gh_token() -> Option<String> {
     let gh = exec::find_program("gh")?;
-    let out = std::process::Command::new(gh).args(["auth", "token", "--hostname", "github.com"]).stdin(std::process::Stdio::null()).output().ok()?;
+    let out = exec::quiet(gh).args(["auth", "token", "--hostname", "github.com"]).stdin(std::process::Stdio::null()).output().ok()?;
     let token = String::from_utf8(out.stdout).ok()?.trim().to_string();
     (out.status.success() && !token.is_empty()).then_some(token)
 }

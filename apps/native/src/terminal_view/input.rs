@@ -252,6 +252,13 @@ impl TerminalView {
             return;
         }
         let key = &event.keystroke;
+        // Alt is Meta on Windows, as in Windows Terminal: the setting is about the characters a Mac's Option types,
+        // which Windows types with AltGr, and that arrives as Ctrl-Alt.
+        let option_as_meta = if cfg!(windows) {
+            OptionAsMeta::Both
+        } else {
+            super::look(cx).option_as_meta
+        };
         let command = match () {
             // Shift-Page Up and Down scroll the history by a screen less one line, as in the desktop terminal.
             () if key.modifiers.shift && matches!(key.key.as_str(), "pageup" | "pagedown") => {
@@ -264,7 +271,7 @@ impl TerminalView {
             }
             () => edit_key(key, super::look(cx).shift_return_meta)
                 .map(<[u8]>::to_vec)
-                .or_else(|| meta_bytes(key, super::look(cx).option_as_meta, option_keys()))
+                .or_else(|| meta_bytes(key, option_as_meta, option_keys()))
                 .or_else(|| key_bytes(key, mode, event.prefer_character_input))
                 .map(Command::Input),
         };
@@ -469,6 +476,27 @@ mod tests {
         assert_eq!(meta("alt-enter", OptionAsMeta::Left, left), None);
         assert_eq!(meta("ctrl-alt-b", OptionAsMeta::Left, left), None);
         assert_eq!(meta("b", OptionAsMeta::Both, left), None);
+    }
+
+    /// AltGr reaches GPUI from Windows as Ctrl-Alt with the character it types, marked to be typed as text
+    /// (`gpui-pre-windows`, `events.rs`, `process_key`). These are a Croatian layout's.
+    #[test]
+    fn altgr_types_its_character_and_is_never_meta_or_a_control_code() {
+        for (binding, typed) in [
+            ("ctrl-alt-v", "@"),
+            ("ctrl-alt-f", "["),
+            ("ctrl-alt-g", "]"),
+            ("ctrl-alt-b", "{"),
+            ("ctrl-alt-n", "}"),
+            ("ctrl-alt-q", "\\"),
+            ("ctrl-alt-w", "|"),
+        ] {
+            let mut stroke = Keystroke::parse(binding).unwrap();
+            stroke.key_char = Some(typed.into());
+            assert_eq!(meta_bytes(&stroke, OptionAsMeta::Both, (false, false)), None, "{typed}");
+            assert_eq!(key_bytes(&stroke, TermMode::default(), true), None, "{typed}");
+            assert_eq!(edit_key(&stroke, true), None, "{typed}");
+        }
     }
 
     #[test]
