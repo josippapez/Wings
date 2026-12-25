@@ -16,6 +16,8 @@ pub type Result<T> = std::result::Result<T, String>;
 #[cfg(test)]
 #[path = "updater_tests.rs"]
 mod tests;
+mod windows;
+pub use windows::{UNPACKED, failed, mark_running};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RESTART_ACK: &str = "--update-restarted";
 
@@ -24,7 +26,7 @@ struct Identity {
     bundle_identifier: &'static str,
     /// The bundle's folder name, the archive's only top-level entry.
     root: &'static str,
-    /// The archive is `<archive>-<version>-<platform>.app.tar.gz`.
+    /// The archive is `<archive>-<version>-<platform>.app.tar.gz` (`artifact`).
     archive: &'static str,
     /// The feed is `<feed>-<platform>.json` in the latest release.
     feed: &'static str,
@@ -62,7 +64,7 @@ const EXECUTABLES: [&str; 4] = [
         "Contents/Library/Wings-native Terminals.app/Contents/MacOS/wings-terminal-server"
     },
 ];
-const REPO: &str = "https://github.com/josippapez/Wings/releases";
+pub const REPO: &str = "https://github.com/josippapez/Wings/releases";
 /// The same releases through GitHub's API, for when github.com's download links fail.
 const API: &str = "https://api.github.com/repos/josippapez/Wings/releases";
 /// The API's answer for a release: its notes and each file's details.
@@ -72,11 +74,19 @@ const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 2 * 1024 * 1024 * 1024;
 
 pub fn platform() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
+    if cfg!(windows) {
+        windows::PLATFORM
+    } else if cfg!(target_arch = "aarch64") {
         "darwin-aarch64"
     } else {
         "darwin-x86_64"
     }
+}
+
+/// The file of a release that a platform installs: the app itself on macOS, the installer on Windows.
+fn artifact(version: &str, platform: &str) -> String {
+    let kind = if platform == windows::PLATFORM { "-setup.exe" } else { ".app.tar.gz" };
+    format!("{}-{version}-{platform}{kind}", APP.archive)
 }
 
 fn err(error: impl std::fmt::Display) -> String {
@@ -132,7 +142,7 @@ impl Release {
         {
             return Err("The update version must be a stable semantic version".into());
         }
-        if self.artifact != format!("{}-{}-{}.app.tar.gz", APP.archive, self.version, arch)
+        if self.artifact != artifact(&self.version, arch)
             || self.size == 0
             || self.size > MAX_ARCHIVE
             || self.sha256.len() != 64
@@ -153,7 +163,8 @@ impl Release {
     }
 
     fn tag(&self) -> String {
-        format!("{}{}", APP.tag, self.version)
+        let start = if self.platform == windows::PLATFORM { windows::TAG } else { APP.tag };
+        format!("{start}{}", self.version)
     }
 
     /// The release's page on GitHub, where the dialog sends you when it has no notes.
@@ -178,7 +189,7 @@ impl Available {
                 bundle_identifier: APP.bundle_identifier.into(),
                 version: version.into(),
                 platform: platform().into(),
-                artifact: format!("{}-{version}-{}.app.tar.gz", APP.archive, platform()),
+                artifact: artifact(version, platform()),
                 size: 13_529_763,
                 sha256: "0".repeat(64),
                 notes: notes.into(),
@@ -426,6 +437,9 @@ fn check_with(
     arch: &str,
     channel: Channel,
 ) -> Result<Option<Available>> {
+    if arch == windows::PLATFORM {
+        return check_at(transport, key, current, arch, Some(windows::FEED_TAG));
+    }
     let stable = check_at(transport, key, current, arch, None);
     if channel == Channel::Stable {
         return stable;
@@ -465,9 +479,13 @@ fn check_at(
         });
         Ok((manifest?, signature?))
     };
-    // A release from before the second feed has only the first.
-    let (manifest, signature) = feed(format!("{}-{arch}{FEED_V2}.json", APP.feed))
-        .or_else(|_| feed(format!("{}-{arch}.json", APP.feed)))?;
+    let first = || feed(format!("{}-{arch}.json", APP.feed));
+    // A release from before the second feed has only the first, and Windows' never have the second: no app there needs it.
+    let (manifest, signature) = if arch == windows::PLATFORM {
+        first()?
+    } else {
+        feed(format!("{}-{arch}{FEED_V2}.json", APP.feed)).or_else(|_| first())?
+    };
     authenticate(&manifest, &signature, key)?;
     let release: Release = serde_json::from_slice(&manifest).map_err(err)?;
     if !release.validate(current, arch)? {
@@ -484,8 +502,37 @@ pub fn check(channel: Channel) -> Result<Option<Available>> {
     check_with(&Https, PUBLIC_KEY, VERSION, platform(), channel)
 }
 
+/// A release's files in a folder, asked for as GitHub is, for `examples/update_check.rs`.
+struct Folder<'a>(&'a Path);
+
+impl Transport for Folder<'_> {
+    fn get(&self, url: &str, _: &str, max: u64, output: &mut dyn Write) -> std::result::Result<(), Refused> {
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let file = File::open(self.0.join(name)).map_err(|error| format!("{name}: {error}"))?;
+        std::io::copy(&mut file.take(max), output).map_err(err)?;
+        Ok(())
+    }
+}
+
+/// The Windows release whose feed, signature and installer are in `folder`, checked as an app older than it would.
+/// `key` is the public key to check with, for a test's release, instead of the one that signs Wings' own.
+pub fn check_folder(folder: &Path, key: Option<&str>) -> Result<Available> {
+    let available = check_with(&Folder(folder), key.unwrap_or(PUBLIC_KEY), "0.0.0", windows::PLATFORM, Channel::Stable)?
+        .ok_or("The release has no version")?;
+    verify_archive(&folder.join(&available.release.artifact), &available.release)?;
+    Ok(available)
+}
+
+/// `prepare` with the release's files in `folder`.
+pub fn prepare_folder(folder: &Path, available: &Available) -> Result<Prepared> {
+    windows::prepare(available, &destination()?, &Folder(folder), |_| {})
+}
+
 /// Only the actual running bundle decides where to install. Debug/source runs never auto-install.
 pub fn destination() -> Result<PathBuf> {
+    if cfg!(windows) {
+        return windows::destination();
+    }
     if !cfg!(target_os = "macos") || cfg!(debug_assertions) {
         return Err("Auto-update is available only in a packaged macOS release build. Build or install the native app bundle first.".into());
     }
@@ -598,12 +645,15 @@ fn verify_binary_architecture(executable: &Path, arch: &str) -> Result<()> {
 }
 
 fn verify_archive(path: &Path, release: &Release) -> Result<()> {
-    let mut file = File::open(path).map_err(err)?;
+    verify_file(&mut File::open(path).map_err(err)?, release)
+}
+
+fn verify_file(file: &mut File, release: &Release) -> Result<()> {
     if file.metadata().map_err(err)?.len() != release.size {
         return Err("Update archive size does not match its signature".into());
     }
     let mut hash = Sha256::new();
-    std::io::copy(&mut file, &mut hash).map_err(err)?;
+    std::io::copy(file, &mut hash).map_err(err)?;
     if format!("{:x}", hash.finalize()) != release.sha256 {
         return Err("Update archive digest does not match its signature".into());
     }
@@ -665,12 +715,28 @@ fn extract(archive: &Path, directory: &Path) -> Result<PathBuf> {
 
 #[derive(Debug)]
 pub struct Prepared {
+    /// On Windows the installer, held so it stays the one that was checked (`windows::hold`). Before `directory`, which
+    /// can't be removed while it's held.
+    setup: Option<File>,
     directory: tempfile::TempDir,
     target: PathBuf,
     pub version: String,
 }
 
-/// `progress` hears how many bytes of the archive have arrived each time more do, out of `release.size`.
+/// Downloads the release's file to `path`. `progress` hears how many bytes of it have arrived each time more do, out of
+/// `release.size`.
+fn fetch(available: &Available, path: &Path, transport: &impl Transport, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    let mut file = File::create(path).map_err(err)?;
+    download(
+        transport,
+        Some(&available.release.tag()),
+        &available.release.artifact,
+        available.release.size,
+        &mut Counting { inner: &mut file, received: 0, progress },
+    )?;
+    file.sync_all().map_err(err)
+}
+
 fn prepare_with(
     available: &Available,
     target: &Path,
@@ -683,19 +749,7 @@ fn prepare_with(
         .tempdir_in(target.parent().ok_or("Missing app parent directory")?)
         .map_err(err)?;
     let archive = directory.path().join("update.tar.gz");
-    let mut file = File::create(&archive).map_err(err)?;
-    download(
-        transport,
-        Some(&available.release.tag()),
-        &available.release.artifact,
-        available.release.size,
-        &mut Counting {
-            inner: &mut file,
-            received: 0,
-            progress: &mut progress,
-        },
-    )?;
-    file.sync_all().map_err(err)?;
+    fetch(available, &archive, transport, &mut progress)?;
     verify_archive(&archive, &available.release)?;
     let bundle = extract(&archive, directory.path())?;
     validate_bundle(&bundle, &available.release.version)?;
@@ -703,6 +757,7 @@ fn prepare_with(
     fs::write(directory.path().join("manifest.json"), &available.manifest).map_err(err)?;
     fs::write(directory.path().join("manifest.sig"), &available.signature).map_err(err)?;
     Ok(Prepared {
+        setup: None,
         directory,
         target: target.to_owned(),
         version: available.release.version.clone(),
@@ -714,6 +769,9 @@ pub fn prepare(
     target: &Path,
     progress: impl FnMut(u64),
 ) -> Result<Prepared> {
+    if cfg!(windows) {
+        return windows::prepare(available, target, &Https, progress);
+    }
     prepare_with(available, target, &Https, codesign, progress)
 }
 
@@ -728,6 +786,9 @@ impl Prepared {
     /// Runs a copy of this trusted executable, never code from the downloaded bundle.
     /// Returns only once the helper has registered its parent-exit event.
     pub fn launch_installer(self) -> Result<()> {
+        if cfg!(windows) {
+            return windows::launch(self);
+        }
         let actual = destination()?;
         if self.target != actual {
             return Err("The running app moved. Check for updates again.".into());
@@ -783,10 +844,17 @@ pub fn startup_args() -> (Vec<std::ffi::OsString>, Option<PathBuf>) {
     } else {
         None
     };
+    if cfg!(windows) {
+        return windows::startup_args(args, ack);
+    }
     (args, ack)
 }
 
 pub fn acknowledge_startup(path: &Path) -> Result<()> {
+    if cfg!(windows) {
+        windows::clean_up(path);
+        return Ok(());
+    }
     #[cfg(unix)]
     {
         let target = destination()?;

@@ -5,12 +5,12 @@ use std::{
     sync::{Condvar, Mutex},
 };
 
-struct Fixture {
-    manifest: Vec<u8>,
-    signature: Vec<u8>,
-    key: String,
-    archive: Vec<u8>,
-    calls: Mutex<Vec<String>>,
+pub(super) struct Fixture {
+    pub(super) manifest: Vec<u8>,
+    pub(super) signature: Vec<u8>,
+    pub(super) key: String,
+    pub(super) archive: Vec<u8>,
+    pub(super) calls: Mutex<Vec<String>>,
 }
 impl Transport for Fixture {
     fn get(
@@ -38,7 +38,7 @@ impl Transport for Fixture {
         Ok(())
     }
 }
-fn signed(bytes: &[u8], seed: u8) -> (String, Vec<u8>) {
+pub(super) fn signed(bytes: &[u8], seed: u8) -> (String, Vec<u8>) {
     let mut child = Command::new("node")
         .arg("--input-type=module")
         .arg("-e")
@@ -125,7 +125,7 @@ fn fixture(archive: Vec<u8>, change: impl FnOnce(&mut Release)) -> Fixture {
 fn checked(f: &Fixture) -> Result<Option<Available>> {
     check_with(f, &f.key, "0.1.0", platform(), Channel::Stable)
 }
-fn temp() -> tempfile::TempDir {
+pub(super) fn temp() -> tempfile::TempDir {
     tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
 }
 

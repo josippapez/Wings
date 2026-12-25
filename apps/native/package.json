@@ -1,9 +1,9 @@
 {
   "name": "wings-native",
   "private": true,
-  "description": "The Tauri CLI that signs releases (scripts/package-mac-app.sh) and the updater test.",
+  "description": "The Tauri CLI that signs releases (scripts/package-mac-app.sh, scripts/release-windows.sh) and the updater test.",
   "scripts": {
-    "test:scripts": "node --test scripts/package-mac-app.test.mjs"
+    "test:scripts": "node --test scripts/package-mac-app.test.mjs scripts/release-windows.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.1"

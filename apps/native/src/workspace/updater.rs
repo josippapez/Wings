@@ -64,6 +64,8 @@ enum State {
         message: String,
         retry: Option<Available>,
     },
+    /// This copy wasn't installed, so it can't update itself (`updater::UNPACKED`).
+    Unpacked,
 }
 
 /// What the dialog says in a state.
@@ -343,6 +345,15 @@ mod tests {
                     action: Some("Retry"),
                 },
             ),
+            (
+                State::Unpacked,
+                Content {
+                    title: format!("{app} can't update itself"),
+                    description: updater::UNPACKED.into(),
+                    dismiss: Some("Close"),
+                    action: Some("Open releases"),
+                },
+            ),
         ];
         for (state, content) in cases {
             window.update(|w, window, cx| {
@@ -512,6 +523,35 @@ mod tests {
         });
     }
 
+    /// A copy unpacked from a folder installs nothing: the dialog says so, and its button goes to the releases page.
+    #[test]
+    fn a_copy_that_was_not_installed_opens_the_releases_page_instead() {
+        let (app, mut window) = open_config(|_| {});
+        window.update(|w, window, cx| {
+            w.checked(true, Err(updater::UNPACKED.into()), None, window, cx);
+            assert!(matches!(w.updates.state, State::Unpacked));
+            w.updates.open = true;
+            w.update_action(window, cx);
+            assert!(w.updates.task.is_none(), "nothing is downloaded");
+        });
+        assert_eq!(app.opened_url().as_deref(), Some(updater::REPO));
+    }
+
+    /// The window a failed update opens again says so, and Retry looks for the update again.
+    #[test]
+    fn an_update_that_failed_while_wings_was_closed_is_said_when_it_opens() {
+        let (_app, mut window) = open_config(|_| {});
+        window.update(|w, window, cx| w.update_failed("wings.exe is in use.".into(), window, cx));
+        window.draw();
+        window.update(|w, window, cx| {
+            assert!(w.updates.open);
+            let content = w.updates.content();
+            assert_eq!((content.title.as_str(), content.description.as_str()), (INSTALL_FAILED, "wings.exe is in use."));
+            w.update_action(window, cx);
+            assert!(matches!(w.updates.state, State::Checking));
+        });
+    }
+
     /// A download GitHub refused (a 504) is tried again from Retry without a new check.
     #[test]
     fn retry_after_a_failed_download_downloads_again() {
@@ -589,7 +629,7 @@ impl Updates {
                 retry: Some(update),
                 ..
             } => Some(update),
-            State::Idle | State::Checking | State::Current | State::Error { retry: None, .. } => {
+            State::Idle | State::Checking | State::Current | State::Unpacked | State::Error { retry: None, .. } => {
                 None
             }
         }
@@ -628,6 +668,12 @@ impl Updates {
                 Some("Close"),
                 Some("Retry"),
             ),
+            State::Unpacked => (
+                format!("{app} can't update itself"),
+                updater::UNPACKED.into(),
+                Some("Close"),
+                Some("Open releases"),
+            ),
         };
         Content {
             title,
@@ -640,7 +686,7 @@ impl Updates {
 
 impl Workspace {
     pub(super) fn start_update_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cfg!(debug_assertions) || !cfg!(target_os = "macos") {
+        if cfg!(debug_assertions) || !cfg!(any(target_os = "macos", windows)) {
             return;
         }
         // Checking bundle eligibility and its plist is disk work too.
@@ -652,7 +698,10 @@ impl Workspace {
             if !bundled {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| this.check_updates(false, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| match updater::failed() {
+                Some(message) => this.update_failed(message, window, cx),
+                None => this.check_updates(false, window, cx),
+            });
             loop {
                 cx.background_executor()
                     .timer(Duration::from_secs(6 * 60 * 60))
@@ -669,6 +718,12 @@ impl Workspace {
                 }
             }
         }));
+    }
+
+    /// Opened again by an update that didn't happen, Wings says so before it looks for updates again.
+    fn update_failed(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.updates.state = State::Error { title: INSTALL_FAILED, message, retry: None };
+        self.show_updates(window, cx);
     }
 
     fn show_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -763,6 +818,7 @@ impl Workspace {
                 State::Available(update)
             }
             Ok(None) => State::Current,
+            Err(message) if message == updater::UNPACKED => State::Unpacked,
             Err(message) => match before {
                 Some(before) => State::Available(before),
                 None => State::Error {
@@ -907,6 +963,7 @@ impl Workspace {
             State::Current | State::Error { retry: None, .. } => {
                 self.check_updates(true, window, cx)
             }
+            State::Unpacked => cx.open_url(updater::REPO),
             State::Idle | State::Checking | State::Downloading(_) | State::Installing(_) => {}
         }
     }
@@ -1101,7 +1158,7 @@ impl Workspace {
             State::Idle | State::Checking | State::Downloading(_) | State::Installing(_) => {
                 Some(self.updates.busy.clone().into_any_element())
             }
-            State::Current | State::Error { .. } => None,
+            State::Current | State::Error { .. } | State::Unpacked => None,
         };
         let (backdrop, panel) = ui::dialog(
             "native-update",

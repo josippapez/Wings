@@ -26,8 +26,10 @@ fn side_by_side_running() -> bool {
 }
 
 fn run() -> Result<(), String> {
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    wings_native::updater::mark_running();
+    // First: opened again after an update on Windows, it goes back to the folder the app was started in.
     let (args, restart_ack) = wings_native::updater::startup_args();
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let Some(mut config) = Config::parse(args, &cwd)? else {
         println!("{USAGE}");
         return Ok(());
@@ -108,6 +110,14 @@ fn run() -> Result<(), String> {
     let app = gpui_platform::application();
     app.with_assets(Assets)
         .run(move |cx: &mut App| {
+            // Windows shows notifications only from an app that has told it who it is, before its first window. The setup's
+            // Start menu entry has the same identity.
+            #[cfg(windows)]
+            if data_dir::REPLACEMENT {
+                cx.set_app_identity("dev.wings.app", "Wings");
+            } else {
+                cx.set_app_identity("dev.wings.native", "Wings Native");
+            }
             wings_native::fonts::load(cx);
             actions::bind(cx);
             wings_native::ui::motion::follow_reduce_motion(cx);

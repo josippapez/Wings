@@ -38,6 +38,20 @@ Plugins don't need a release. Wings installs and updates `github.com/josippapez/
 
 The version must be higher than the running app's, or nothing is offered. The script only builds for the Mac architecture it runs on (`darwin-aarch64` on Apple silicon).
 
+## Windows (beta)
+
+Every push to `main` that touches the app builds and tests an installer in GitHub Actions (`.github/workflows/windows.yml`). It isn't code-signed, so Windows warns before it runs one. The updater key stays on your Mac, which signs the feed.
+
+1. Bump the version, commit and push, as in Steps. Wait for the commit's Windows run to pass: `gh run list --workflow Windows --branch main --event push --repo josippapez/Wings`.
+2. From `apps/native`: `sh scripts/release-windows.sh <run id> "What changed, one line"`. It refuses a run that isn't this repo's own Windows workflow passing on a commit pushed to `main`, as a pull request from a fork can bring a workflow and a branch of the same names. It takes the run's installer, writes and signs its feed, checks both as the app does (`examples/update_check.rs`), and prints three `gh` commands. It publishes nothing.
+3. Run those commands. They put the installer in a prerelease tagged `windows-v<version>` and the feed (`wings-latest-windows-x86_64.json` and its `.sig`) in the prerelease tagged `windows-beta`, so no Mac sees either. A Windows app looks only at `windows-beta`, whatever the version of the latest release, and has no "Updates" setting.
+
+The feed is the signed object described under [The side-by-side app's updates](#the-side-by-side-apps-updates), with `dev.wings.app`, `windows-x86_64` and the installer as `artifact`. There is no `.v2.json` feed: no Windows app needs the first one kept as it was.
+
+The installer (`apps/native/installer/wings.iss`, Inno Setup) puts Wings in `%LOCALAPPDATA%\Programs\Wings` for one person, without admin rights, on Windows 11. It asks for an open Wings to be closed. Adding the `wings` command to PATH and a desktop shortcut are choices, both off. Uninstalling keeps the data in `%LOCALAPPDATA%\dev.wings.app` unless you say to delete it.
+
+"Install and restart" downloads the installer to `updates` in the data folder, checks its size and SHA-256 while it holds the file so nothing can swap it, starts it, and quits once it runs. The installer moves the old files to `old` beside the new ones, puts them back if anything fails, and then removes them, along with files only the older version had. It opens Wings again either way, with the same arguments, and after a failure Wings says why and where the log is. A copy that runs from an unpacked folder says it can't update itself and links to the releases. If the power goes while files are replaced, run the installer again.
+
 ## The desktop app is deprecated
 
 The earlier Tauri app was removed from the repo. Copies of it still installed update through the `latest.json` each release carries, which installs the native app in its place. The version comes from `apps/native/Cargo.toml`, and the signing CLI is `apps/native`'s own `@tauri-apps/cli`.

@@ -66,7 +66,10 @@ impl Workspace {
                 opens,
                 cx,
             ),
-            self.select_row(
+        ]];
+        // Every Windows app looks at the beta's releases only (`updater::windows::FEED_TAG`).
+        if !cfg!(windows) {
+            cards[0].push(self.select_row(
                 "update-channel",
                 "Updates",
                 "Stable offers each release once it's out. Preview also offers the newest preview, a release that \
@@ -80,8 +83,8 @@ impl Workspace {
                     })
                     .collect(),
                 cx,
-            ),
-        ]];
+            ));
+        }
         if cfg!(unix) {
             let mut card = vec![self.switch_row(
                 "terminal-server",

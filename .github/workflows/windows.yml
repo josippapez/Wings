@@ -76,15 +76,24 @@ jobs:
         with:
           workspaces: apps/native
           shared-key: app
+          # As above: a build whose installer test fails is still a build.
+          cache-on-failure: true
       # As the release is built: `switch` makes it Wings itself and not the side-by-side Wings Native.
       - name: Build
         run: cargo build --locked --release --features switch --manifest-path apps/native/Cargo.toml --bins --keep-going
       - name: Package
         shell: pwsh
         run: apps/native/scripts/package-windows.ps1 -Built apps/native/target/release -Out Wings
-      - name: Open the window
+      - name: Make the installer
         shell: pwsh
-        run: apps/native/scripts/smoke-windows.ps1 -Exe Wings/wings-native.exe -Out smoke
+        run: apps/native/scripts/setup-windows.ps1 -Package Wings -Out Setup
+      # Apart from the programs above, so nothing that only it needs gets into them.
+      - name: Build the stand-in for the update dialog
+        run: cargo build --locked --release --features switch --manifest-path apps/native/Cargo.toml --example update_check
+      # Installs it, opens the window, updates an older copy to it as the app does, and uninstalls it.
+      - name: Try the installer
+        shell: pwsh
+        run: apps/native/scripts/test-setup-windows.ps1 -Package Wings -Setup (Get-Item Setup/*.exe) -Checker apps/native/target/release/examples/update_check.exe -Out smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -97,5 +106,12 @@ jobs:
         with:
           name: Wings for Windows
           path: Wings
+          retention-days: 14
+          if-no-files-found: error
+      # `apps/native/scripts/release-windows.sh` takes it from here.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Wings installer for Windows
+          path: Setup
           retention-days: 14
           if-no-files-found: error
