@@ -51,3 +51,45 @@ fn answer(request: &str, choice: Choice) {
         line
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use wings_plugin::{host, task};
+
+    use super::*;
+    use crate::chat::with;
+
+    #[test]
+    fn edit_prompt_asks_claude_code_to_rewind_once_the_turn_is_over_and_fills_the_message_box() {
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            if method == "processWrite" {
+                kept.borrow_mut().push(params["text"].as_str().unwrap().to_owned());
+            }
+            Ok(Value::Null)
+        });
+        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+        let run = with(|c| {
+            c.session = crate::session::Session::default();
+            c.draft.clear();
+            c.input = Some(process.input().into());
+            c.session.send("Explain the exploit", &[], 1, 1);
+            c.run
+        });
+        chat::hear(run, &json!({ "type": "control_request", "request_id": "d1", "request": { "subtype": "request_user_dialog", "dialog_kind": crate::refusal::KIND, "payload": {} } }));
+        answer("d1", Choice::Edit);
+        task::block_on(async {});
+        let rewinds = || calls.borrow().iter().filter(|text| text.contains("rewind_conversation")).count();
+        assert!(calls.borrow().iter().any(|text| text.contains("edit_prompt")));
+        assert_eq!(rewinds(), 0, "Claude Code refuses a rewind while the turn runs");
+
+        chat::hear(run, &json!({ "type": "result", "subtype": "success", "is_error": false, "stop_reason": "refusal", "result": "" }));
+        task::block_on(async {});
+        assert_eq!(rewinds(), 1);
+        chat::hear(run, &json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::REWIND_CONVERSATION,
+            "response": { "rewound": true, "targetMessageUuid": with(|c| c.session.prompts[0].uuid.clone()), "prefillText": "Explain the exploit" } } }));
+        assert_eq!(with(|c| (c.draft.clone(), c.session.items.len())), ("Explain the exploit".to_owned(), 0));
+    }
+}

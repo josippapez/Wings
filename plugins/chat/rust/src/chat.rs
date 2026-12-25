@@ -1525,6 +1525,8 @@ pub(crate) fn hear(run: u32, line: &Value) {
     // A subagent's hand-back is a line of the transcript that Claude Code may not print: the end of a turn reads the
     // newest entries for any it left, which show once.
     if ended {
+        // First, so the refused message is out before anything else is sent.
+        write_commands(move |c, _| if c.run == run { c.session.take_back().into_iter().collect() } else { Vec::new() });
         crate::coordinator::apply();
         crate::thread_mail::report();
         crate::thread_mail::drain();

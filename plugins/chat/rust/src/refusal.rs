@@ -3,13 +3,16 @@
 //! `initialize` (`Session::opening`); without it a refusal ends as the plain error. The card offers Retry on the fallback
 //! model, Edit prompt (your message goes back to the message box) and Cancel, and answers once, from the click.
 //!
+//! After `edit_prompt` Claude Code (2.1.358) ends the turn and keeps the refused message, so the next one is refused with
+//! it. The chat asks it to rewind to before the message (`take_back`), which it does only once the turn is over.
+//!
 //! The payload (Claude Code 2.1.334): `originalModel`, `fallbackModel`, `apiRefusalCategory`, `guidanceText`,
 //! `servedNotice { text, learnMoreUrl }` and `retractedMessageUuids`. The answer is `{ behavior: "completed", result }`
 //! with the result `retry_fallback` or `edit_prompt`, or `{ behavior: "cancelled" }`.
 
 use serde_json::json;
 
-use crate::session::{Item, Session};
+use crate::session::{Command, Item, Session};
 
 pub use claude_code_parse::refusal::{KIND, Refusal};
 
@@ -32,8 +35,8 @@ fn answer_line(request: &str, choice: Choice) -> String {
 
 impl Session {
     /// The line that answers the refusal `request` with `choice`, which takes the card away and leaves a note of it in the
-    /// conversation. Edit takes the conversation back to before your last message and gives its text to the message box.
-    /// None when there is no such question waiting.
+    /// conversation. Edit has the conversation go back to before your last message once the turn is over (`take_back`),
+    /// which gives its text to the message box. None when there is no such question waiting.
     pub fn answer_refusal(&mut self, request: &str, choice: Choice) -> Option<String> {
         let at = self.ops.refusals.iter().position(|asked| asked.request == request)?;
         let asked = self.ops.refusals.remove(at);
@@ -44,14 +47,28 @@ impl Session {
         };
         self.say(Item::Note(asked.title(), said));
         if choice == Choice::Edit {
-            if let Some(prompt) = self.prompts.last().cloned() {
-                if let Some(Item::User(said) | Item::UserImages(said, _)) = self.items.get(prompt.at) {
-                    self.restored = Some(said.clone());
-                }
-                self.cut(prompt.at);
+            let last = self.items.iter().enumerate().rev().find_map(|(at, item)| match item {
+                Item::User(said) | Item::UserImages(said, _) => Some((at, said.clone())),
+                _ => None,
+            });
+            match (last, self.prompts.last()) {
+                (Some((at, _)), Some(prompt)) if prompt.at == at => self.refused = Some(prompt.uuid.clone()),
+                // One read back from the transcript that Claude read mid-turn has no uuid here: a rewind would go back to
+                // the message before it, so its text is only given back.
+                (Some((_, said)), _) => self.restored = Some(said),
+                (None, _) => {}
             }
         }
         Some(answer_line(request, choice))
+    }
+
+    /// The request that takes the message you chose to edit out of Claude Code's conversation, once its turn is over. Its
+    /// answer cuts the message here and gives its text to the message box, as a rewind's does. None when a message came
+    /// after it.
+    pub fn take_back(&mut self) -> Option<Command> {
+        let uuid = self.refused.take()?;
+        self.prompts.last().filter(|prompt| prompt.uuid == uuid)?;
+        Some(Command::RewindConversation { seen: uuid.clone(), uuid })
     }
 
     /// Takes the question away when Claude Code no longer needs the answer: the turn was stopped, or another client answered.
@@ -106,14 +123,52 @@ mod tests {
         assert_eq!(line["response"]["response"], json!({ "behavior": "cancelled" }));
     }
 
+    /// The end of the turn after `edit_prompt`, as Claude Code 2.1.358 prints it.
+    fn turn_over(session: &mut Session) -> crate::session::Heard {
+        session.hear(&json!({ "type": "result", "subtype": "success", "is_error": false, "stop_reason": "refusal", "result": "" }))
+    }
+
     #[test]
-    fn edit_prompt_puts_your_refused_message_back_in_the_message_box() {
+    fn edit_prompt_takes_the_refused_message_out_of_claude_codes_conversation_and_back_to_the_message_box() {
         let mut session = Session::default();
-        session.send("Explain the exploit", &[], 1, 1);
+        session.send("Release it", &[], 1, 1);
+        session.queue("Explain the exploit", Vec::new(), 1, 2);
+        let uuid = session.queued[0].uuid.clone();
+        // Read mid-turn, then refused, tried once more and refused again, which is when it asks.
+        session.hear(&json!({ "type": "user", "isReplay": true, "uuid": uuid, "message": { "role": "user", "content": "Explain the exploit" } }));
+        session.hear(&json!({ "type": "system", "subtype": "informational", "content": "Opus 5.6's safeguards stopped the response above · continuing once with that noted" }));
+        session.hear(&json!({ "type": "user", "uuid": "n1", "isSynthetic": true, "refusal_retry": true, "message": { "role": "user", "content": [{ "type": "text", "text": "Your response above was stopped by a safety classifier" }] } }));
         session.hear(&dialog());
         let line = sent(&session.answer_refusal("d1", Choice::Edit).unwrap());
         assert_eq!(line["response"]["response"], json!({ "behavior": "completed", "result": "edit_prompt" }));
+
+        assert!(turn_over(&mut session).ended);
+        assert_eq!(session.take_back(), Some(Command::RewindConversation { uuid: uuid.clone(), seen: uuid.clone() }));
+        assert_eq!(session.take_back(), None, "asked once");
+        let heard = session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::REWIND_CONVERSATION,
+            "response": { "rewound": true, "targetMessageUuid": uuid, "prefillText": "Explain the exploit" } } }));
+        assert_eq!(heard.restored.as_deref(), Some("Explain the exploit"));
+        assert_eq!(session.items, [Item::User("Release it".into())]);
+    }
+
+    #[test]
+    fn edit_prompt_leaves_the_conversation_when_a_later_message_is_in_it() {
+        let mut session = Session::default();
+        session.send("Explain the exploit", &[], 1, 1);
+        session.hear(&dialog());
+        session.answer_refusal("d1", Choice::Edit).unwrap();
+        session.send("Something else", &[], 1, 2);
+        assert_eq!(session.take_back(), None);
+    }
+
+    #[test]
+    fn edit_prompt_only_gives_back_the_text_of_a_message_it_has_no_uuid_of() {
+        let mut session = Session::default();
+        session.send("Release it", &[], 1, 1);
+        session.items.push(Item::User("Explain the exploit".into()));
+        session.hear(&dialog());
+        session.answer_refusal("d1", Choice::Edit).unwrap();
         assert_eq!(session.restored.as_deref(), Some("Explain the exploit"));
-        assert!(session.items.iter().all(|item| !matches!(item, Item::User(_))), "{:?}", session.items);
+        assert_eq!(session.take_back(), None);
     }
 }

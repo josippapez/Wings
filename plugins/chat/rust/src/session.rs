@@ -451,6 +451,8 @@ pub struct Session {
     pub rewind: Option<Rewind>,
     /// What a rewound conversation gives back to the message box: the message it went back before, to edit and send.
     pub restored: Option<String>,
+    /// The uuid of the refused message you chose to edit, until its turn is over (`refusal.rs`).
+    pub(crate) refused: Option<String>,
     /// The background tasks heard of, running or ended, in the order they started.
     pub tasks: Vec<Task>,
     /// The ids of the calls in the transcript read back as the page opened: made before it, maybe before Wings last
@@ -560,6 +562,7 @@ impl Session {
         self.edits.clear();
         self.rewind = None;
         self.restored = None;
+        self.refused = None;
         self.todos.clear();
         self.creating.clear();
         self.subagents.clear();
