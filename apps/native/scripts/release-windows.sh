@@ -49,7 +49,7 @@ export VERSION SETUP SHA256 SIZE NOTES
 node -e 'const {VERSION,SETUP,SHA256,SIZE,NOTES}=process.env; require("fs").writeFileSync(process.argv[1], JSON.stringify({bundle_identifier:"dev.wings.app",version:VERSION,platform:"windows-x86_64",artifact:SETUP,size:Number(SIZE),sha256:SHA256,notes:NOTES})+"\n")' "$TMP/$FEED"
 node_modules/.bin/tauri signer sign --private-key-path "$KEY" --password "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}" "$TMP/$FEED"
 [ -s "$TMP/$FEED.sig" ] || { echo "Signing did not produce the feed's signature" >&2; exit 1; }
-sh ../../scripts/build.sh cargo run --quiet --features switch --example update_check -- "$TMP"
+sh ../../scripts/build.sh cargo run --quiet --manifest-path "$PWD/Cargo.toml" --features switch --example update_check -- "$TMP"
 mv "$TMP/$FEED.sig" "$TMP/$FEED" "$DIR"
 
 cat <<COMMANDS

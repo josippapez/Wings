@@ -19,7 +19,9 @@ function fixture(t, { event = "push", repo = "josippapez/Wings", branch = "main"
   for (const folder of [join(native, "scripts"), join(native, "node_modules", ".bin"), join(root, "scripts"), bin]) mkdirSync(folder, { recursive: true });
   cpSync(join(scripts, "release-windows.sh"), join(native, "scripts", "release-windows.sh"));
   writeFileSync(join(root, "test-updater.key"), "the test's key");
-  writeFileSync(join(root, "scripts", "build.sh"), '#!/bin/sh\nexec "$@"\n');
+  writeFileSync(join(native, "Cargo.toml"), "");
+  // Like the real one, it runs the command in the repo's root.
+  writeFileSync(join(root, "scripts", "build.sh"), '#!/bin/sh\ncd "$(dirname "$0")/.." && exec "$@"\n');
   const programs = {
     [join(bin, "gh")]: `#!/bin/sh
 printf 'gh %s\\n' "$*" >> "$CALL_LOG"
@@ -40,7 +42,9 @@ esac
     // The app's own check, which has to find the feed, its signature and the installer in one folder.
     [join(bin, "cargo")]: `#!/bin/sh
 printf 'cargo %s\\n' "$*" >> "$CALL_LOG"
-for last do :; done
+manifest=Cargo.toml previous=
+for last do [ "$previous" = --manifest-path ] && manifest=$last; previous=$last; done
+[ -f "$manifest" ] || { echo "error: could not find Cargo.toml" >&2; exit 101; }
 ls "$last" >> "$CALL_LOG"
 exit ${check}
 `,
