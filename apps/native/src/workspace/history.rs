@@ -289,6 +289,18 @@ fn shell_line(words: &[&str], windows: bool) -> String {
     }
 }
 
+/// Whether a line typed for a pane's shell reaches one in a pane running `program`, else why not. On Windows only
+/// PowerShell reads those lines (`in_folder`): in cmd, a `&` in a folder's name would run what follows it.
+fn reads_typed_lines(program: &str, windows: bool) -> Result<(), &'static str> {
+    if windows && matches!(program, "pwsh" | "powershell") || !windows && SHELLS.contains(&program) {
+        Ok(())
+    } else if windows && SHELLS.contains(&program) {
+        Err("The focused pane isn't running PowerShell")
+    } else {
+        Err("The focused pane is running a program")
+    }
+}
+
 /// The line that goes to the folder `dir` and runs `command` there, with the command's Enter at its end if it has one.
 /// Windows PowerShell has no `&&`, and `-LiteralPath` reads `[` in a folder's name as itself.
 pub(super) fn in_folder(dir: &str, command: &str, windows: bool) -> String {
@@ -934,15 +946,8 @@ impl Workspace {
     /// The focused pane, if it sits at a shell prompt, which a typed command reaches; else why not.
     fn prompt_pane(&self) -> Result<usize, &'static str> {
         let pane = self.focused_pane().ok_or("No tab is open")?;
-        let idle = self
-            .pane_info
-            .get(&pane)
-            .is_some_and(|info| SHELLS.contains(&info.command.as_str()));
-        if idle {
-            Ok(pane)
-        } else {
-            Err("The focused pane is running a program")
-        }
+        let program = self.pane_info.get(&pane).map_or("", |info| info.command.as_str());
+        reads_typed_lines(program, cfg!(windows)).map(|()| pane)
     }
 
     /// Types the resume command into the focused pane, after a `cd` if it isn't in the session's folder.
@@ -2016,6 +2021,16 @@ mod tests {
             .collect();
         assert_eq!(marked, ["Fix the", "LOGIN", "fix the", "login"]);
         assert!(highlights(text, &terms("")).is_empty());
+    }
+
+    #[test]
+    fn a_typed_line_reaches_only_a_shell_that_reads_it() {
+        assert!(reads_typed_lines("zsh", false).is_ok() && reads_typed_lines("claude", false).is_err());
+        assert!(reads_typed_lines("pwsh", true).is_ok() && reads_typed_lines("powershell", true).is_ok());
+        // cmd takes the `&` in `cd 'C:\a & calc'` as its own, and Git Bash knows none of PowerShell's words.
+        for program in ["cmd", "bash", "claude", ""] {
+            assert!(reads_typed_lines(program, true).is_err(), "{program}");
+        }
     }
 
     #[test]

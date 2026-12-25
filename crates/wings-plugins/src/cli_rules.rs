@@ -19,7 +19,7 @@ pub(crate) fn rule_name(program: &str, windows: bool) -> String {
 
 /// An argument that has `program` open a path on another computer, which on Windows sends that computer the user's
 /// sign-in: `\\server\share`, `//server/share`, `file://server/x`, alone or as a flag's value. A project on a share, the `cwd`,
-/// stays open to it. git also finds such a path inside a pathspec (`:(top)//server/share`).
+/// stays open to it. git also finds such a path inside a pathspec (`:(top)//server/share`) or a range of lines (`-L1,5://server/share`).
 pub(crate) fn network_path<'a>(program: &str, args: &'a [String], cwd: Option<&str>, windows: bool) -> Option<&'a String> {
     if !windows {
         return None;
@@ -44,9 +44,13 @@ pub(crate) fn network_path<'a>(program: &str, args: &'a [String], cwd: Option<&s
         if options && searches("log") && (arg.starts_with("--grep=") || arg.starts_with("--author=")) {
             continue;
         }
-        let attached = arg.strip_prefix('-').filter(|flag| !flag.starts_with('-')).and_then(|flag| flag.char_indices().nth(1)).map(|(at, _)| &arg[at + 1..]);
-        let inside = || git && !arg.starts_with('-') && !web(arg) && !may_open_in(arg, cwd, true) && arg.as_bytes().windows(2).any(|pair| pair.iter().all(slash));
-        if away(arg) || attached.is_some_and(away) || arg.match_indices('=').any(|(at, _)| away(&arg[at + 1..])) || inside() {
+        // Short flags group, and the last one carries its value attached: `-if//server/x`.
+        let attached = arg.strip_prefix('-').filter(|flags| !flags.starts_with('-')).is_some_and(|flags| {
+            let letters = flags.bytes().take_while(u8::is_ascii_alphanumeric).count().max(1);
+            (1..=letters).any(|at| flags.get(at..).is_some_and(away))
+        });
+        let inside = || git && !arg.starts_with("--") && !web(arg) && !may_open_in(arg, cwd, true) && arg.as_bytes().windows(2).any(|pair| pair.iter().all(slash));
+        if away(arg) || attached || arg.match_indices('=').any(|(at, _)| away(&arg[at + 1..])) || inside() {
             return Some(arg);
         }
     }
@@ -375,6 +379,11 @@ mod tests {
             ("git", &["fetch", "FILE:///server/share/repo"]),
             ("git", &["diff", "--", ":(top)//server/share/x"]),
             ("git", &["log", r"-O\\server\share\x"]),
+            // A value attached to the last flag of a group, and one that names a path after its own start.
+            ("git", &["grep", "-if//server/share/x"]),
+            ("git", &["grep", r"-inf\\server\share\x"]),
+            ("git", &["log", "-L1,5://server/share/x"]),
+            ("gh", &["pr", "list", "-wR//server/x"]),
             ("git", &["diff", "-e", "//server/x"]),
             ("git", &["grep", "-e", "x", "--", "-e", "//server/x"]),
             ("git", &["grep", "-e", "-e", "//server/x"]),
@@ -390,6 +399,8 @@ mod tests {
             ("git", &["fetch", "git@github.com:o/r.git", "main"]),
             ("git", &["grep", "--untracked", "-e", "//TODO", "--", "src"]),
             ("git", &["log", "--grep=//server/x", "--format=%H//%s"]),
+            ("git", &["log", "-n5", "-L1,5:src/a.rs"]),
+            ("gh", &["pr", "create", "--title", "x", "--body", "- see https://github.com/o/r"]),
             ("git", &["show", "origin/main:src/a.rs"]),
             ("gh", &["pr", "view", "https://github.com/o/r/pull/1", "--json", "title"]),
             ("az", &["boards", "query", "--wiql", "SELECT x // y"]),
