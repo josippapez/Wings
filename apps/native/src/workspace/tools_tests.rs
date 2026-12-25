@@ -2,7 +2,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -17,6 +17,8 @@ use crate::workspace::{plugin_tests::until, settings::Section, tests::open_with}
 struct Mac {
     passes: AtomicUsize,
     gh: Mutex<&'static str>,
+    /// Git was installed.
+    git: AtomicBool,
     /// What `update` was asked to run, in order.
     updates: Mutex<Vec<String>>,
     /// Held by a test while an update must stay running.
@@ -34,6 +36,7 @@ impl Lookup for Mac {
                 self.passes.fetch_add(1, Ordering::SeqCst);
                 "/opt/homebrew/Cellar/gh/1.2.0/bin/gh"
             }
+            "git" if self.git.load(Ordering::SeqCst) => "/opt/homebrew/Cellar/git/2.56.1/bin/git",
             _ => return None,
         };
         Some((PathBuf::from("/bin").join(program), resolved.into()))
@@ -42,6 +45,7 @@ impl Lookup for Mac {
     fn run(&self, program: &Path, _: &[&str]) -> Option<String> {
         Some(match program.file_name()?.to_str()? {
             "claude" => "2.1.330 (Claude Code)".to_owned(),
+            "git" => "git version 2.56.1".to_owned(),
             _ => format!("gh version {}", self.gh.lock().unwrap()),
         })
     }
@@ -165,6 +169,50 @@ fn update_types_the_command_in_a_new_tab_and_checks_again_when_it_ends() {
     });
     assert_eq!(mac.passes.load(Ordering::SeqCst), 2);
     window.read(|w, _| assert_eq!(w.tools.updates(), 1));
+}
+
+#[test]
+fn install_types_its_line_in_a_new_tab_and_says_when_the_tool_is_here() {
+    use crate::workspace::plugin_tests::click_spot;
+    let (app, mut window, mac) = open_with_mac();
+    checked(&app, &mut window);
+    open_tools(&mut window);
+    // Git is the only one missing, so there is no "Install all", and a tool that is here has no Install.
+    assert!(crate::ui::spot_at("tools-install-all").is_none() && crate::ui::spot_at("tools-install-gh").is_none());
+    click_spot(&mut window, "tools-install-git");
+    let pane = window.read(|w, cx| {
+        assert!(w.settings.is_none());
+        let pane = w.shown.terminals.last().unwrap().focused;
+        assert_eq!(w.terminal(pane).unwrap().read(cx).written(), ["brew install git && exit\r"]);
+        pane
+    });
+    mac.git.store(true, Ordering::SeqCst);
+    window.update(|w, _, cx| w.terminal(pane).unwrap().update(cx, |_, cx| cx.emit(TerminalEvent::Exited)));
+    until(&app, &mut window, "it never said Git is here", |w| {
+        w.plugin_ui.notices.iter().any(|notice| notice.title.as_ref() == "Installed" && notice.body.as_ref() == "Git 2.56.1")
+    });
+}
+
+#[test]
+fn install_all_installs_every_missing_tool_and_says_nothing_of_one_that_failed() {
+    use crate::workspace::plugin_tests::click_spot;
+    let (app, mut window, _) = open_with_mac();
+    checked(&app, &mut window);
+    window.update(|w, _, _| {
+        let list = w.tools.list.as_mut().unwrap();
+        let git = list.iter().find(|tool| tool.program == "git").unwrap().clone();
+        list.push(ToolStatus { program: "glab".into(), install: Some("brew install glab".into()), ..git });
+    });
+    open_tools(&mut window);
+    click_spot(&mut window, "tools-install-all");
+    let pane = window.read(|w, cx| {
+        let pane = w.shown.terminals.last().unwrap().focused;
+        assert_eq!(w.terminal(pane).unwrap().read(cx).written(), ["brew install git && brew install glab && exit\r"]);
+        pane
+    });
+    window.update(|w, _, cx| w.terminal(pane).unwrap().update(cx, |_, cx| cx.emit(TerminalEvent::Exited)));
+    until(&app, &mut window, "no check after the install", |w| !w.tools.checking && w.tools.installed.is_empty());
+    window.read(|w, _| assert!(w.plugin_ui.notices.is_empty()));
 }
 
 fn open_tools(window: &mut TestAppWindow<Workspace>) {

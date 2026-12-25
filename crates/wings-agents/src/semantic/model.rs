@@ -147,6 +147,9 @@ pub trait Embed: Send {
     fn embed(&mut self, text: &str, query: bool) -> Result<(f32, [i8; DIM]), String>;
 }
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// The helper process, talking JSON lines over its stdin and stdout. It ends when this is dropped: its stdin closes.
 pub struct Helper {
     child: Child,
@@ -164,7 +167,11 @@ struct Reply {
 
 impl Helper {
     pub fn spawn(program: &Path, model: &Path, tokenizer: &Path) -> Result<Self, String> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // Wings has no console on Windows, so a program made for one would open a terminal window.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+        let mut child = command
             .arg("--model")
             .arg(model)
             .arg("--tokenizer")
@@ -226,6 +233,29 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_helper_opens_no_window() {
+        const ALONE: &str = "WINGS_TEST_WITHOUT_A_CONSOLE";
+        if std::env::var_os(ALONE).is_none() {
+            // In a process without a console, as Wings is.
+            const DETACHED_PROCESS: u32 = 8;
+            let mut alone = Command::new(std::env::current_exe().unwrap());
+            std::os::windows::process::CommandExt::creation_flags(&mut alone, DETACHED_PROCESS);
+            let out = alone.args(["--exact", "semantic::model::tests::the_helper_opens_no_window", "--nocapture"]).env(ALONE, "1").output().unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let dir = temp("window");
+        let asks = r#"$console = Add-Type -Name Console -Namespace Wings -PassThru -MemberDefinition '[DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow();'
+if ($console::GetConsoleWindow() -eq [IntPtr]::Zero) { '{"ready": true}' } else { '{"error": "it has a window"}' }"#;
+        fs::write(dir.join("asks.ps1"), asks).unwrap();
+        let helper = dir.join("helper.cmd");
+        fs::write(&helper, "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0asks.ps1\"\r\n").unwrap();
+        assert_eq!(Helper::spawn(&helper, &dir, &dir).err(), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     const SMALL: File = File {

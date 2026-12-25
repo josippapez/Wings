@@ -16,6 +16,7 @@ pub mod permissions;
 pub mod post;
 pub mod process;
 pub mod runnable;
+pub mod saved_path;
 mod started;
 pub mod store;
 pub mod transcript;

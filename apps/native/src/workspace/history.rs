@@ -21,7 +21,7 @@ use wings_agents::{
     history::{Agent, Filter, History, Hit, Results, Role as Speaker, Snippet, highlights, terms},
 };
 use wings_plugins::{
-    panes::{power_shell_line, power_shell_quote},
+    panes::{power_shell_line, power_shell_name, power_shell_quote},
     manifest::View,
     transcript::{account_of, bring_transcript},
 };
@@ -283,7 +283,9 @@ fn resume_words(agent: Agent, id: &str) -> Option<[&str; 3]> {
 fn shell_line(words: &[&str], windows: bool) -> String {
     if windows {
         let set = |name: &str| std::env::var_os(name).is_some();
-        power_shell_line(words, &[], set)
+        let name = power_shell_name(words[0]);
+        let words: Vec<&str> = std::iter::once(name.as_str()).chain(words[1..].iter().copied()).collect();
+        power_shell_line(&words, &[], set)
     } else {
         words.iter().map(|word| shell_quote(word)).collect::<Vec<_>>().join(" ")
     }

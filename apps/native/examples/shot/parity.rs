@@ -170,6 +170,25 @@ pub(super) fn parity(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
                 wait(cx, window, Duration::from_millis(100));
             }
             if section == "tools" {
+                // A new computer: only Git is there.
+                handle
+                    .update(cx, |workspace, _, cx| {
+                        let (mut tools, changelog) = made_up_tools();
+                        for tool in tools.iter_mut().filter(|tool| tool.program != "git") {
+                            let install = Some(format!("brew install {}", tool.program));
+                            *tool = wings_native::tools::ToolStatus { found: false, installed: None, latest: None, source: wings_native::tools::Source::Unknown, install, ..tool.clone() };
+                        }
+                        workspace.show_tools(tools, changelog, "2.1.329", cx);
+                    })
+                    .expect("show the made-up missing tools");
+                wait(cx, window, Duration::from_millis(200));
+                save(cx, window, &name("settings-tools-missing"));
+                handle
+                    .update(cx, |workspace, _, cx| {
+                        let (tools, changelog) = made_up_tools();
+                        workspace.show_tools(tools, changelog, "2.1.329", cx);
+                    })
+                    .expect("show the made-up tools again");
                 handle
                     .update(cx, |workspace, _, cx| {
                         workspace.show_tool_runs(
@@ -275,6 +294,7 @@ pub(super) fn made_up_tools() -> (Vec<wings_native::tools::ToolStatus>, Vec<wing
         installed: installed.map(Into::into),
         latest: latest.map(Into::into),
         source,
+        install: installed.is_none().then(|| format!("brew install {program}")),
     };
     let tools = vec![
         tool("claude", "Claude Code", "Chat", Some("2.1.329"), Some("2.1.331"), Source::ClaudeInstaller),

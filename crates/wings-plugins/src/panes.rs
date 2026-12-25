@@ -72,6 +72,17 @@ pub fn power_shell_quote(text: &str) -> String {
     quoted + "'"
 }
 
+/// The name that starts `program` in PowerShell. npm puts a `.ps1` beside a program's `.cmd`, PowerShell takes that one
+/// first, and Windows refuses to run it until you allow scripts.
+pub fn power_shell_name(program: &str) -> String {
+    name_beside(program, crate::exec::find_program(program).as_deref())
+}
+
+fn name_beside(program: &str, found: Option<&Path>) -> String {
+    let script = found.is_some_and(|path| path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd")) && path.with_extension("ps1").is_file());
+    if script { format!("{program}.cmd") } else { program.to_owned() }
+}
+
 /// The line that starts `words` in PowerShell. A program or a word it could read as anything but a name (`a,b` is a list,
 /// `@x` a splat) is quoted, and a quoted program needs `&` to be run instead of printed. `words` starts with the program,
 /// and `set` tells whether a variable has a value (`power_shell_text`).
@@ -142,6 +153,8 @@ fn pane_input_in(plugin: &Plugin, command: Option<&str>, args: &[String], window
     }
     if windows {
         let set = |name: &str| std::env::var_os(name).is_some();
+        let name = power_shell_name(words[0]);
+        let words: Vec<&str> = std::iter::once(name.as_str()).chain(words[1..].iter().copied()).collect();
         return Ok(Some(power_shell_line(&words, args, set)));
     }
     let extra = words[entry.len()..].iter().map(|w| format!("'{w}'")).chain(args.iter().map(|a| shell_quote(a)));
@@ -233,6 +246,22 @@ pub(crate) mod tests {
     use super::*;
     use crate::{loading::load, permissions::may_use_panes, test_support::with_panes};
     use std::fs;
+
+    #[test]
+    fn a_program_from_npm_starts_by_its_cmd_in_power_shell() {
+        let dir = std::env::temp_dir().join(format!("wings-npm-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["opencode.cmd", "opencode.ps1", "az.cmd", "claude.exe"] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let name = |program: &str, file: &str| name_beside(program, Some(&dir.join(file)));
+        assert_eq!(name("opencode", "opencode.cmd"), "opencode.cmd");
+        assert_eq!(name("az", "az.cmd"), "az");
+        assert_eq!(name("claude", "claude.exe"), "claude");
+        assert_eq!(name_beside("claude", None), "claude");
+        assert_eq!(power_shell_line(&["opencode.cmd", "--session", "ses_1"], &[], |_| false), "& 'opencode.cmd' --session ses_1");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn pane_commands_must_be_declared() {
@@ -408,12 +437,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_pane_on_windows_gets_a_line_for_power_shell() {
-        let p = with_panes(Some(&["claude", "claude --resume", "npm run dev", "7z", "a.b", "git log"]));
+        let p = with_panes(Some(&["claude", "claude --resume", "acme run dev", "7z", "a.b", "git log"]));
         let input = |command: &str, args: &[&str]| pane_input_in(&p, Some(command), &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), true).map(Option::unwrap);
         assert_eq!(input("claude", &["Continue issue A-1. It's in review"]).unwrap(), "claude 'Continue issue A-1. It''s in review'");
         assert_eq!(input("claude --resume 3c21b0c5-8113", &[]).unwrap(), "claude --resume 3c21b0c5-8113");
         // Read bare, `a,b` is a list, `@x` a splat and `1.5` a number; a quoted program is only printed without `&`.
-        assert_eq!(input("npm run dev --port=3000 a,b @x", &[]).unwrap(), "npm run dev '--port=3000' 'a,b' '@x'");
+        assert_eq!(input("acme run dev --port=3000 a,b @x", &[]).unwrap(), "acme run dev '--port=3000' 'a,b' '@x'");
         assert_eq!(input("7z x", &[]).unwrap(), "& '7z' x");
         assert_eq!(input("a.b", &[]).unwrap(), "& 'a.b'");
         for hostile in HOSTILE.iter().filter(|value| !value.starts_with('-')) {

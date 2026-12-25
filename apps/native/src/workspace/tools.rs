@@ -1,6 +1,6 @@
 //! Settings, Tools: the command-line programs Wings and its plugins run (`crate::tools`), each one's version and the
-//! newest, with Update for the ones Homebrew or Claude's installer put here, and what's new in Claude Code since the
-//! version you last marked read. A check runs off the window's thread at launch, every six hours while Wings is in
+//! newest, with Install for the missing ones, Update for the ones Homebrew or Claude's installer put here, and what's new
+//! in Claude Code since the version you last marked read. A check runs off the window's thread at launch, every six hours while Wings is in
 //! front and on Check now; Settings only draws what the last one found.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -52,6 +52,8 @@ pub(super) struct Tools {
     runs: HashMap<String, Run>,
     /// What "Update all" still has to update, each once the one before ends.
     queue: Vec<String>,
+    /// The programs whose install just ended, for the next check to tell you about.
+    installed: Vec<String>,
 }
 
 /// An Update run from its row.
@@ -76,6 +78,7 @@ impl Default for Tools {
             terminals: Vec::new(),
             runs: HashMap::new(),
             queue: Vec::new(),
+            installed: Vec::new(),
         }
     }
 }
@@ -195,7 +198,32 @@ impl Workspace {
             changed = true;
             self.save(cx);
         }
+        self.tell_installed(cx);
         self.tools_changed(changed, cx);
+    }
+
+    /// Says which of the programs just installed are here now, and connects the agents among them to Wings as a start does.
+    fn tell_installed(&mut self, cx: &mut Context<Self>) {
+        let asked = std::mem::take(&mut self.tools.installed);
+        let here: Vec<ToolStatus> =
+            self.tools.list.iter().flatten().filter(|tool| tool.found && asked.contains(&tool.program)).cloned().collect();
+        if here.is_empty() {
+            return;
+        }
+        let names: Vec<String> = here
+            .iter()
+            .map(|tool| tool.installed.as_ref().map_or(tool.name.clone(), |version| format!("{} {version}", tool.name)))
+            .collect();
+        self.show_notice("Installed".into(), names.join(", "), cx);
+        if let Some(socket) = self.config.socket.clone() {
+            let has = |program: &str| here.iter().any(|tool| tool.program == program);
+            if has("claude") {
+                super::claude::connect_on_start(socket.clone(), self.config.state.clone(), self.spaces.spaces());
+            }
+            if has("opencode") {
+                super::opencode::connect_on_start(socket, self.config.state.clone());
+            }
+        }
     }
 
     /// Draws Settings again when it is open and something it shows changed: nobody sees a check while it is closed.
@@ -323,15 +351,34 @@ impl Workspace {
         cx.notify_workspace();
     }
 
-    /// Runs `command` in a new tab of the project on screen, so you see what it prints and can answer a password prompt,
-    /// and looks at the tools again when its shell ends. Settings closes to show the tab. The shell ends by itself only
-    /// when the command worked: a failure stays on screen to read.
     fn update_tool(&mut self, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_tool_line(then_exit(&command, cfg!(windows)), Vec::new(), window, cx);
+    }
+
+    /// Installs `programs`, the missing ones among the tools, one after another in one tab.
+    fn install_tools(&mut self, programs: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let lines: Vec<String> = self
+            .tools
+            .list
+            .iter()
+            .flatten()
+            .filter(|tool| programs.contains(&tool.program))
+            .filter_map(|tool| tool.install.clone())
+            .collect();
+        if !lines.is_empty() {
+            self.run_tool_line(all_then_exit(&lines, cfg!(windows)), programs, window, cx);
+        }
+    }
+
+    /// Types `input` in a new tab of the project on screen, so you see what it prints and can answer a password prompt,
+    /// and looks at the tools again when its shell ends, `installs` being the ones it installs. Settings closes to show the
+    /// tab. The shell ends by itself only when the line worked: a failure stays on screen to read.
+    fn run_tool_line(&mut self, input: String, installs: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.config.project.clone();
         let plan = OpenPane {
             cwd: project.clone(),
             project,
-            input: Some(then_exit(&command, cfg!(windows))),
+            input: Some(input),
             placement: "tab".into(),
             claude_account: None,
             replace: None,
@@ -345,7 +392,10 @@ impl Workspace {
                 if let Some(view) = self.terminal(pane) {
                     self.tools.terminals.push(cx.subscribe(
                         &view,
-                        |this, _, _: &TerminalEvent, cx| this.check_tools(cx),
+                        move |this, _, _: &TerminalEvent, cx| {
+                            this.tools.installed.extend(installs.iter().cloned());
+                            this.check_tools(cx)
+                        },
                     ));
                 }
             }
@@ -396,11 +446,19 @@ impl Workspace {
                 .children(ui::spot(|| "tools-update-all".into()))
                 .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.update_all(cx))))
         });
+        let missing: Vec<String> =
+            tools.list.iter().flatten().filter(|tool| tool.install.is_some()).map(|tool| tool.program.clone()).collect();
+        let install_all = (missing.len() > 1).then(|| {
+            ui::button("tools-install-all", "Install every missing tool in a new tab", Variant::Secondary, false, format!("Install all ({})", missing.len()))
+                .px(px(8.0))
+                .children(ui::spot(|| "tools-install-all".into()))
+                .on_click(cx.listener(move |this, _, window, cx| this.install_tools(missing.clone(), window, cx)))
+        });
         let mut rows = vec![ui::setting_row(
             "Command-line tools",
             "What Wings and its plugins run. Checked when Wings starts and every six hours.",
             tools.error.clone(),
-            div().flex().flex_wrap().justify_end().gap(px(8.0)).children(update_all).child(check),
+            div().flex().flex_wrap().justify_end().gap(px(8.0)).children(install_all).children(update_all).child(check),
         )];
         match &tools.list {
             None => rows.push(div().px(px(16.0)).py(px(12.0)).text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child(if tools.checking { "Looking for your tools…" } else { "Not checked yet." }).into_any_element()),
@@ -567,7 +625,7 @@ fn tool_row(tool: &ToolStatus, run: Option<&Run>, busy: bool, cx: &mut Context<W
             if tool.uses.is_empty() {
                 String::new()
             } else {
-                format!("Needed by {}. ", tool.uses)
+                format!("Needed for: {}. ", tool.uses)
             }
         )
     } else {
@@ -620,12 +678,25 @@ fn tool_row(tool: &ToolStatus, run: Option<&Run>, busy: bool, cx: &mut Context<W
         .h(px(28.0))
         .on_click(cx.listener(move |this, _, window, cx| this.run_in_terminal(&program, window, cx)))
     });
+    let install = tool.install.as_ref().map(|line| {
+        let program = program.clone();
+        ui::button(
+            SharedString::from(format!("tools-install-{}", tool.program)),
+            format!("Install {}: runs {line} in a new tab", tool.name),
+            Variant::Secondary,
+            false,
+            "Install",
+        )
+        .h(px(28.0))
+        .children(ui::spot(|| format!("tools-install-{}", tool.program).into()))
+        .on_click(cx.listener(move |this, _, window, cx| this.install_tools(vec![program.clone()], window, cx)))
+    });
     // A failed row keeps its buttons under the error, so the text keeps the row's width.
     let (controls, retry) = if failed.is_some() {
         let buttons = div().flex().flex_wrap().gap(px(8.0)).pt(px(4.0)).children(terminal).children(update);
         (None, Some(buttons))
     } else {
-        (update.map(IntoElement::into_any_element), None)
+        (update.or(install).map(IntoElement::into_any_element), None)
     };
     div()
         .id(SharedString::from(format!("tools-{}", tool.program)))
@@ -694,6 +765,28 @@ fn then_exit(command: &str, windows: bool) -> String {
     } else {
         format!("{command} && exit\r")
     }
+}
+
+/// `lines` typed as one with its Enter, ending the shell only if they all worked. On Windows one that fails doesn't keep the
+/// others from running.
+fn all_then_exit(lines: &[String], windows: bool) -> String {
+    match lines {
+        [line] => then_exit(line, windows),
+        _ if windows => {
+            let each: String = lines.iter().map(|line| format!("{line}; $ok = $ok -and $?; ")).collect();
+            format!("$ok = $true; {each}if ($ok) {{ exit }}\r")
+        }
+        _ => then_exit(&lines.join(" && "), false),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn several_installs_are_one_line_that_closes_its_shell_only_when_all_worked() {
+    let lines = ["a x".to_owned(), "b | c".to_owned()];
+    assert_eq!(all_then_exit(&lines, true), "$ok = $true; a x; $ok = $ok -and $?; b | c; $ok = $ok -and $?; if ($ok) { exit }\r");
+    assert_eq!(all_then_exit(&lines, false), "a x && b | c && exit\r");
+    assert_eq!(all_then_exit(&lines[..1], true), then_exit("a x", true));
 }
 
 #[cfg(test)]

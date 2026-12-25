@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
+use wings_plugins::panes::power_shell_name;
 
 /// A CLI that hangs, or waits on the network, doesn't hold up the page for longer than this.
 pub const TIMEOUT: Duration = Duration::from_secs(8);
@@ -41,7 +42,8 @@ struct Harness {
     /// Run after the program name.
     login: &'static str,
     install: &'static str,
-    /// Typed into Windows PowerShell 5.1 instead: the vendor's own command for it.
+    /// Typed into Windows PowerShell 5.1 instead: the vendor's own command for it. Claude Code's script ends the shell
+    /// it runs in when it fails, so it gets one of its own.
     windows_install: &'static str,
     docs: &'static str,
 }
@@ -84,7 +86,7 @@ const HARNESSES: [Harness; 6] = [
         read: read_claude,
         login: "auth login",
         install: "curl -fsSL https://claude.ai/install.sh | bash",
-        windows_install: "irm https://claude.ai/install.ps1 | iex",
+        windows_install: "powershell -c \"irm https://claude.ai/install.ps1 | iex\"",
         docs: "https://code.claude.com/docs/en/setup",
     },
     Harness {
@@ -136,11 +138,21 @@ const HARNESSES: [Harness; 6] = [
         env: &[],
         read: read_opencode,
         login: "auth login",
-        install: "curl -fsSL https://opencode.ai/install | bash",
-        windows_install: "npm install -g @opencode/cli",
+        install: "curl -fsSL https://opencode.ai/v2/install | bash",
+        // It comes only through npm there, and a new Windows has no Node. `npm.cmd`, as Windows refuses to run npm's `.ps1`
+        // until you allow scripts.
+        windows_install: "if (!(Get-Command npm.cmd -ErrorAction Ignore)) { \
+            winget install --exact --id OpenJS.NodeJS.LTS --source winget; \
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') \
+            }; npm.cmd install -g @opencode/cli",
         docs: "https://opencode.ai/docs/",
     },
 ];
+
+/// The line that installs the agent whose program is `program`, as its vendor says to.
+pub fn install_command(program: &str, windows: bool) -> Option<&'static str> {
+    HARNESSES.iter().find(|h| h.programs.contains(&program)).map(|h| h.install_line(windows))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -336,7 +348,7 @@ fn check(lookup: &Lookup, h: &Harness) -> HarnessStatus {
         auth: Auth::Unknown,
         account: None,
         note: None,
-        login: format!("{program} {}", h.login),
+        login: format!("{} {}", if cfg!(windows) { power_shell_name(program) } else { program.into() }, h.login),
         install: h.install_line(cfg!(windows)).into(),
         docs: h.docs.into(),
     };
@@ -607,6 +619,8 @@ exec sleep 30"#;
             let line = h.install_line(true);
             assert!(!line.contains("&&") && !line.contains("bash") && !line.contains(".sh"), "{line}");
             assert!(h.install_line(false).starts_with("curl "), "{}", h.id);
+            // Windows refuses to run npm's own `.ps1`.
+            assert!(!line.contains("npm "), "{line}");
         }
     }
 }

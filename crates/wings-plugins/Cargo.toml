@@ -18,7 +18,7 @@ dunce = "1.0.5"
 
 # The version the app already builds. Job objects end a program with all it started, the shell moves a folder to the Recycle Bin.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"] }
 
 [dev-dependencies]
 wings-plugin-storage = { path = "../wings-plugin-storage" }

@@ -331,8 +331,11 @@ pub(crate) fn command(program: &str, args: &[String], cwd: Option<&Path>) -> Res
     Ok(cmd)
 }
 
-/// GUI apps don't get the shell's PATH on macOS and Linux, so ask the login shell, until it answers.
+/// GUI apps don't get the shell's PATH on macOS and Linux, so ask the login shell, until it answers. On Windows it's the
+/// PATH as it is saved by now.
 pub fn search_path() -> String {
+    #[cfg(windows)]
+    crate::saved_path::refresh();
     static CACHE: std::sync::Mutex<ShellPath> = std::sync::Mutex::new(ShellPath { found: None, tried: None });
     let inherited = std::env::var("PATH").unwrap_or_default();
     #[cfg(unix)]

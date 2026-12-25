@@ -293,6 +293,9 @@ impl TerminalView {
         cx: &mut App,
     ) -> Result<Entity<Self>, String> {
         let options = Options::of(&look(cx));
+        // The shell gets Wings' own PATH, with what was installed since Wings started.
+        #[cfg(windows)]
+        wings_plugins::saved_path::refresh();
         let (runtime, latest, updates) = start(cwd, history, claude_config_dir, options)?;
         Ok(cx.new(|cx| Self::new(runtime, latest, updates, cx)))
     }

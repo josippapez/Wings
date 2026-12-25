@@ -332,6 +332,31 @@ fn each_tool_is_found_read_and_compared_with_its_newest() {
 }
 
 #[test]
+fn a_missing_tool_has_the_line_that_installs_it() {
+    let line = |program: &str, windows, brew| install_command(program, windows, brew);
+    assert_eq!(line("gh", true, false).as_deref(), Some("winget install --exact --id GitHub.cli --source winget"));
+    assert_eq!(line("az", false, true).as_deref(), Some("brew install azure-cli"));
+    assert_eq!(line("az", false, false), None, "nothing to install it with");
+    assert_eq!(line("claude", true, false).as_deref(), Some("powershell -c \"irm https://claude.ai/install.ps1 | iex\""));
+    assert_eq!(line("claude", false, false).as_deref(), Some("curl -fsSL https://claude.ai/install.sh | bash"));
+    assert_eq!(line("dot", true, true), None);
+    // On Windows every program with a name of its own has one, but for the one of a plugin that isn't offered there.
+    for (program, _) in NAMES.iter().filter(|(program, _)| *program != "opentunnel") {
+        assert!(line(program, true, false).is_some(), "{program}");
+    }
+
+    let mut mac = mac();
+    let plugins = [plugin("PR tracker", &["gh pr view []", "glab mr view []"])];
+    let install = |mac: &Mac| -> Vec<(String, Option<String>)> {
+        check(mac, &wants(&plugins)).into_iter().map(|tool| (tool.program, tool.install)).collect()
+    };
+    let row = |program: &str, line: Option<&str>| (program.to_owned(), line.map(str::to_owned));
+    assert_eq!(install(&mac), [row("gh", None), row("glab", None), row("git", None)]);
+    mac.programs.insert("brew", ("/opt/homebrew/Library/brew.sh", ""));
+    assert_eq!(install(&mac), [row("gh", None), row("glab", Some("brew install glab")), row("git", None)]);
+}
+
+#[test]
 fn an_unknown_source_has_an_update_to_name_but_no_command() {
     let tool = ToolStatus {
         program: "gh".into(),
@@ -341,6 +366,7 @@ fn an_unknown_source_has_an_update_to_name_but_no_command() {
         installed: Some("2.0.0".into()),
         latest: Some("2.1.0".into()),
         source: Source::Unknown,
+        install: None,
     };
     assert!(tool.has_update());
     assert_eq!(tool.command(), None);

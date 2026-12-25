@@ -35,6 +35,14 @@ const NAMES: [(&str, &str); 7] = [
     ("opentunnel", "OpenTunnel"),
 ];
 
+/// What Homebrew and winget call the programs no agent's installer covers (`install_command`).
+const PACKAGES: [(&str, &str, &str); 4] = [
+    ("git", "git", "Git.Git"),
+    ("gh", "gh", "GitHub.cli"),
+    ("glab", "glab", "GLab.GLab"),
+    ("az", "azure-cli", "Microsoft.AzureCLI"),
+];
+
 /// Where the newest Claude Code version is published, as plain text.
 pub const CLAUDE_LATEST: &str = "https://downloads.claude.ai/claude-code-releases/latest";
 /// Claude Code's changelog.
@@ -147,6 +155,20 @@ pub fn update_plan(program: &str, source: &Source) -> Option<Command> {
         }
         Source::ClaudeInstaller if program == "claude" => Some(Command::new("claude", &["update"])),
         _ => None,
+    }
+}
+
+/// The line that installs `program`, typed into a terminal: an agent's as its vendor says to, another's with Windows'
+/// own winget, or with Homebrew where it is installed (`brew`). Only fixed words go into it.
+pub fn install_command(program: &str, windows: bool, brew: bool) -> Option<String> {
+    if let Some(line) = wings_connect::harnesses::install_command(program, windows) {
+        return Some(line.into());
+    }
+    let (_, formula, id) = PACKAGES.iter().find(|(known, ..)| *known == program)?;
+    if windows {
+        Some(format!("winget install --exact --id {id} --source winget"))
+    } else {
+        brew.then(|| format!("brew install {formula}"))
     }
 }
 
@@ -279,6 +301,8 @@ pub struct ToolStatus {
     pub installed: Option<String>,
     pub latest: Option<String>,
     pub source: Source,
+    /// The line that installs it, when it wasn't found and Wings knows one.
+    pub install: Option<String>,
 }
 
 impl ToolStatus {
@@ -571,6 +595,7 @@ fn check_one(lookup: &dyn Lookup, want: &Want) -> Option<ToolStatus> {
         installed,
         latest,
         source,
+        install: (!found).then(|| install_command(&want.program, cfg!(windows), lookup.find("brew").is_some())).flatten(),
     };
     let Some((path, resolved)) = lookup.find(&want.program) else {
         // Missing is said of a program with a name of its own (another might be part of the system) that the app can't
