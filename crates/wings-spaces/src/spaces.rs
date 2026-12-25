@@ -587,6 +587,8 @@ mod tests {
         // git reports real paths: /var is /private/var on macOS.
         fs::create_dir_all(base.join("app")).unwrap();
         let repo = base.canonicalize().unwrap().join("app");
+        // Windows' `\\?\` prefix, which git's own paths don't have.
+        let repo = repo.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(repo);
         for args in [["init", "-b", "main"].as_slice(), &["commit", "--allow-empty", "-m", "first"]] {
             let ok = Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -605,7 +607,7 @@ mod tests {
 
         let made = make_worktree_with(&store, &id, "wings/one", None, worktree::Existing::Refuse, Some("s-1")).unwrap();
         assert_eq!(made.space.agent_session.as_deref(), Some("s-1"));
-        assert_eq!(made.space.path, repo.parent().unwrap().join("app-worktrees/wings-one").to_str().unwrap());
+        assert_eq!(Path::new(&made.space.path), repo.parent().unwrap().join("app-worktrees/wings-one"));
         assert_eq!((made.space.parent.as_deref(), made.setup.as_deref()), (Some(id.as_str()), Some("pnpm install")));
         let saved = SpaceStore::load(file);
         assert_eq!(saved.spaces[1].agent_session.as_deref(), Some("s-1"));

@@ -4,11 +4,12 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
 };
 
 use serde_json::{json, Value};
+
+use crate::platform::{parent_id, UnixStream};
 
 /// `identifier` in the desktop's tauri.conf.json. Tauri names the app's data folder after it, and the socket is in that
 /// folder whichever Wings app serves it.
@@ -89,7 +90,7 @@ pub fn socket_path(app_data: &Path) -> PathBuf {
 
 /// The socket the running Wings listens on, which every `wings` command connects to.
 pub fn socket() -> Result<PathBuf, String> {
-    Ok(socket_path(&dirs::data_dir().ok_or("Couldn't find the app data folder")?.join(IDENTIFIER)))
+    Ok(socket_path(&dirs::data_local_dir().ok_or("Couldn't find the app data folder")?.join(IDENTIFIER)))
 }
 
 /// One request to the running app.
@@ -320,7 +321,7 @@ fn arguments_of(rest: &[String], schema: &Value) -> Result<serde_json::Map<Strin
 }
 
 fn tool_request(name: &str, arguments: serde_json::Map<String, Value>, session_id: Option<String>) -> Value {
-    json!({ "name": name, "arguments": arguments, "ppid": std::os::unix::process::parent_id(), "sessionId": session_id })
+    json!({ "name": name, "arguments": arguments, "ppid": parent_id(), "sessionId": session_id })
 }
 
 /// Claude Code's status JSON is a few KB.
@@ -456,7 +457,7 @@ fn hook_reply(input: &Value) -> Option<Value> {
     let start = std::time::Instant::now();
     let stream = UnixStream::connect(socket().ok()?).ok()?;
     stream.set_write_timeout(Some(HOOK_WAIT)).ok()?;
-    let request = json!({ "op": "hook", "id": 1, "input": input, "ppid": std::os::unix::process::parent_id() });
+    let request = json!({ "op": "hook", "id": 1, "input": input, "ppid": parent_id() });
     writeln!(&stream, "{request}").ok()?;
     let mut lines = BufReader::new(&stream);
     loop {
@@ -540,7 +541,14 @@ pub fn command_script(exe: &Path) -> String {
     format!("#!/bin/sh\n{MARKER} With no arguments it opens the app.\n{open}exec {} \"$@\"\n", quote(exe))
 }
 
+/// On Windows the installer puts `wings` on PATH.
+#[cfg(not(unix))]
+pub fn install_command(_exe: &Path) -> Result<PathBuf, String> {
+    Err("Wings can't add the wings command on Windows yet".into())
+}
+
 /// Writes the command, unless something that isn't from Wings is already there.
+#[cfg(unix)]
 pub fn install_command(exe: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     let path = command_path().ok_or("Couldn't find your home folder")?;
@@ -591,7 +599,7 @@ mod tests {
         let request = super::tool_request("tasks__list", args.clone(), Some("ses_wings".into()));
         assert_eq!(request["sessionId"], "ses_wings");
         assert_eq!(request["arguments"], serde_json::Value::Object(args));
-        assert_eq!(request["ppid"], std::os::unix::process::parent_id());
+        assert_eq!(request["ppid"], super::parent_id());
         assert!(super::tool_request("tasks__list", Default::default(), None)["sessionId"].is_null());
     }
 

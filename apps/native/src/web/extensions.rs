@@ -197,7 +197,7 @@ pub fn ask_for_key_again() {
 static SEAL_KEY: std::sync::Mutex<Option<Key>> = std::sync::Mutex::new(None);
 
 /// One Keychain item for every extension record, made the first time.
-#[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+#[cfg(all(unix, not(any(test, debug_assertions, feature = "test-support"))))]
 fn read_key(_web_root: &Path) -> Key {
     let entry = keyring::Entry::new("dev.wings.app.web-extensions", "records").map_err(|_| NO_KEY.to_owned())?;
     match entry.get_secret() {
@@ -212,7 +212,7 @@ fn read_key(_web_root: &Path) -> Key {
 
 /// A debug build's key, in a file only this user reads beside the plugins' web folders: each build is another binary,
 /// which the Keychain would ask about every time (as `page::runtime::wasm::cache` does).
-#[cfg(any(test, debug_assertions, feature = "test-support"))]
+#[cfg(all(unix, any(test, debug_assertions, feature = "test-support")))]
 fn read_key(web_root: &Path) -> Key {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let file = web_root.join("extensions.key");
@@ -227,6 +227,13 @@ fn read_key(web_root: &Path) -> Key {
     }
 }
 
+/// Off Unix there is no file only this user reads to keep it in, so there is no key and no extension loads.
+#[cfg(not(unix))]
+fn read_key(_web_root: &Path) -> Key {
+    Err("Browser extensions aren't available on Windows yet".into())
+}
+
+#[cfg(unix)]
 fn random() -> Key {
     use std::io::Read;
     let mut key = [0; 32];

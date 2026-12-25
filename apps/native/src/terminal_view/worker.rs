@@ -13,6 +13,7 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
+#[cfg(unix)]
 use wings_ptyd::client;
 use wings_terminal::{
     PtyProcess,
@@ -121,6 +122,7 @@ impl Options {
 #[derive(Clone)]
 pub(super) enum Shell {
     Local(Arc<PtyProcess>),
+    #[cfg(unix)]
     Remote(Arc<client::Pane>),
 }
 
@@ -128,6 +130,7 @@ impl Shell {
     pub(super) fn process_id(&self) -> Option<u32> {
         match self {
             Shell::Local(process) => process.process_id(),
+            #[cfg(unix)]
             Shell::Remote(pane) => pane.shell_pid(),
         }
     }
@@ -135,6 +138,7 @@ impl Shell {
     pub(super) fn foreground_pid(&self) -> Option<u32> {
         match self {
             Shell::Local(process) => process.foreground_pid(),
+            #[cfg(unix)]
             Shell::Remote(pane) => pane.foreground_pid(),
         }
     }
@@ -142,6 +146,7 @@ impl Shell {
     pub(super) fn cwd(&self) -> Option<PathBuf> {
         match self {
             Shell::Local(process) => process.cwd(),
+            #[cfg(unix)]
             Shell::Remote(pane) => wings_terminal::cwd_of(pane.shell_pid()?),
         }
     }
@@ -149,6 +154,7 @@ impl Shell {
     fn write(&self, data: &[u8]) -> std::io::Result<()> {
         match self {
             Shell::Local(process) => process.write(data).map_err(std::io::Error::other),
+            #[cfg(unix)]
             Shell::Remote(pane) => pane.write(data),
         }
     }
@@ -156,6 +162,7 @@ impl Shell {
     fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {
         match self {
             Shell::Local(process) => process.resize(cols, rows).map_err(std::io::Error::other),
+            #[cfg(unix)]
             Shell::Remote(pane) => pane.resize(cols, rows),
         }
     }
@@ -164,6 +171,7 @@ impl Shell {
     fn kill(&self) {
         match self {
             Shell::Local(process) => process.kill(),
+            #[cfg(unix)]
             Shell::Remote(pane) => {
                 let _ = pane.kill();
                 pane.detach();
@@ -205,12 +213,14 @@ impl Runtime {
 
     /// On quit: a pane in the terminal server goes on running there for the next app. A local one ends.
     pub(super) fn detach(&self) {
-        let Shell::Remote(pane) = &self.process else {
-            return self.shutdown();
-        };
-        self.stopped.store(true, Ordering::Release);
-        self.commands.close();
-        pane.detach();
+        #[cfg(unix)]
+        if let Shell::Remote(pane) = &self.process {
+            self.stopped.store(true, Ordering::Release);
+            self.commands.close();
+            pane.detach();
+            return;
+        }
+        self.shutdown();
     }
 }
 
@@ -309,6 +319,7 @@ pub(super) fn start_process(
 
 /// A pane in the terminal server, of `size` (columns, rows) as the server last drew it. `history` is output saved from
 /// an earlier shell, for a pane just started; a pane attached again gets the server's own replay instead.
+#[cfg(unix)]
 pub(super) fn start_remote(
     pane: client::Pane,
     mut events: client::Events,

@@ -119,6 +119,7 @@ pub fn exec_under(
 /// Where a program opens a link in a browser while `on_link` is listening: `BROWSER` names a script that writes the link to
 /// a pipe, which a thread reads and hands to `on_link`. Claude Code's sign-in opens its page this way, so the plugin can show
 /// it under the account it signs in instead of in the system browser.
+#[cfg(unix)]
 struct Links {
     dir: PathBuf,
     /// The pipe's other end, which says the program is done with an empty line.
@@ -126,6 +127,7 @@ struct Links {
     reader: Option<JoinHandle<()>>,
 }
 
+#[cfg(unix)]
 impl Links {
     fn start(on_link: OnLine) -> std::io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
@@ -172,6 +174,7 @@ impl Links {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Links {
     /// Hands on the links the program opened before it ended, then removes the pipe and the script.
     fn drop(&mut self) {
@@ -181,6 +184,20 @@ impl Drop for Links {
             let _ = reader.join();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(not(unix))]
+struct Links;
+
+#[cfg(not(unix))]
+impl Links {
+    fn start(_: OnLine) -> std::io::Result<Self> {
+        Err(std::io::Error::other("Wings can't do this on Windows yet"))
+    }
+
+    fn script(&self) -> PathBuf {
+        PathBuf::new()
     }
 }
 
@@ -412,6 +429,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn exec_rejects_output_over_the_limit_without_waiting_for_the_timeout() {
         let p = plugin(Path::new("/tmp"), &["yes", "echo"], &[]);
@@ -442,10 +460,13 @@ mod tests {
     #[test]
     fn exec_needs_the_declared_subcommand() {
         let p = plugin(Path::new("/tmp"), &["echo hi", "git remote get-url"], &[]);
+        #[cfg(unix)]
         assert_eq!(exec(&p, "echo", &["hi".into(), "there".into()], None, EXEC_TIMEOUT, None).unwrap().stdout, "hi there\n");
         assert!(exec(&p, "echo", &["bye".into()], None, EXEC_TIMEOUT, None).unwrap_err().contains("may not run echo bye"));
         assert!(exec(&p, "git", &["status".into()], None, EXEC_TIMEOUT, None).unwrap_err().contains("may not run git status"));
+        #[cfg(unix)]
         let missing = Path::new("/no/such/folder");
+        #[cfg(unix)]
         assert!(exec(&p, "echo", &["hi".into()], Some(missing), EXEC_TIMEOUT, None).unwrap_err().contains("is not a folder"));
     }
 
@@ -466,7 +487,8 @@ mod tests {
         git(&dir, &["clone", "-q", "--bare", "src", "repo"]);
         let marker = dir.join("ran");
         // Named with --git-dir: git 2.56 no longer finds a bare repo from inside it, which is what the test guards.
-        git(&dir, &["--git-dir", "repo", "config", "diff.external", &format!("touch {}", marker.display())]);
+        // git runs it in a shell, which would take Windows' backslashes as escapes.
+        git(&dir, &["--git-dir", "repo", "config", "diff.external", &format!("touch {}", marker.display().to_string().replace('\\', "/"))]);
         let p = plugin(&dir, &["git diff"], &[]);
         let _ = exec(&p, "git", &["diff".into(), "HEAD~1".into(), "HEAD".into()], Some(&dir.join("repo")), EXEC_TIMEOUT, None);
         assert!(!marker.exists(), "git ran the shipped repo's diff.external");
@@ -504,12 +526,15 @@ mod tests {
     #[test]
     fn exec_only_runs_declared_programs_without_a_shell() {
         let p = plugin(Path::new("/tmp"), &["echo"], &[]);
+        #[cfg(unix)]
         let out = exec(&p, "echo", &["hi; rm -rf /".into()], None, EXEC_TIMEOUT, None).unwrap();
+        #[cfg(unix)]
         assert_eq!(out.stdout.trim(), "hi; rm -rf /");
         assert!(exec(&p, "ls", &[], None, EXEC_TIMEOUT, None).unwrap_err().contains("may not run"));
         assert!(exec(&p, "/bin/echo", &[], None, EXEC_TIMEOUT, None).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn exec_streams_lines_from_both_pipes() {
         let p = plugin(Path::new("/tmp"), &["sh"], &[]);
@@ -525,6 +550,7 @@ mod tests {
 
     /// A link the program opens in a browser goes to `on_link`, all of them before the answer, and not to the system browser:
     /// Claude Code's sign-in opened its page in the system browser, signed in as whoever was there.
+    #[cfg(unix)]
     #[test]
     fn exec_hands_the_links_a_program_opens_to_on_link() {
         let p = plugin(Path::new("/tmp"), &["sh"], &[]);
@@ -545,7 +571,9 @@ mod tests {
         assert_eq!(exec_timeout(None), EXEC_TIMEOUT);
         assert_eq!(exec_timeout(Some(10)), Duration::from_secs(1));
         assert_eq!(exec_timeout(Some(3_600_000)), EXEC_TIMEOUT_MAX);
+        #[cfg(unix)]
         let p = plugin(Path::new("/tmp"), &["sleep"], &[]);
+        #[cfg(unix)]
         assert!(exec(&p, "sleep", &["5".into()], None, Duration::from_secs(1), None).unwrap_err().contains("timed out"));
     }
 }

@@ -487,6 +487,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
+    #[cfg(unix)]
     #[test]
     fn your_status_line_still_runs_and_gets_the_input() {
         let wings = std::env::temp_dir().join(format!("wings-pass-{}", std::process::id())).join("wings");

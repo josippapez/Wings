@@ -152,7 +152,7 @@ pub fn take_grant(grants: &mut Vec<(String, PathBuf)>, space_id: &str, dir: &Pat
 mod tests {
     use super::*;
     use crate::{loading::load, permissions::may_use_panes, test_support::with_panes};
-    use std::{fs, process::Command};
+    use std::fs;
 
     #[test]
     fn pane_commands_must_be_declared() {
@@ -255,8 +255,9 @@ mod tests {
                 _ => {}
             }
         }
+        #[cfg(unix)]
         for shell in ["sh", "bash"] {
-            let out = Command::new(shell).args(["-c", &format!("printf %s {quoted}")]).output().unwrap();
+            let out = std::process::Command::new(shell).args(["-c", &format!("printf %s {quoted}")]).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout), value, "{shell}");
         }
     }
@@ -294,12 +295,19 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("proj/src")).unwrap();
         fs::create_dir_all(base.join("other")).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(base.join("other"), base.join("proj/out")).unwrap();
         let projects = [base.join("proj")];
         let at = |program: &str, cwd: Option<&Path>| exec_cwd(program, cwd.map(|c| c.to_str().unwrap()), &projects, &[], false);
         assert_eq!(at("git", Some(&base.join("proj/src"))).unwrap(), base.join("proj/src").canonicalize().unwrap());
         // A folder outside every project, or one a `..` or a symlink leads out to, is refused.
-        for cwd in [base.join("other"), base.join("proj/src/../../other"), base.join("proj/out"), PathBuf::from("/")] {
+        for cwd in [
+            base.join("other"),
+            base.join("proj/src/../../other"),
+            #[cfg(unix)]
+            base.join("proj/out"),
+            PathBuf::from("/"),
+        ] {
             assert!(at("gh", Some(&cwd)).unwrap_err().contains("isn't inside"), "{}", cwd.display());
         }
         assert!(at("git", None).is_err());
@@ -399,6 +407,7 @@ mod tests {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         fs::write(root.join("app/file.txt"), "").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("outside"), root.join("app/link-out")).unwrap();
         let projects = [root.join("app"), root.join("app/nested"), root.join("app2")];
         let cwd = |dir: &str, current| pane_cwd(&root.join(dir), &projects, current);
@@ -410,7 +419,14 @@ mod tests {
         assert_eq!(cwd("app/nested/deep", Some(0)).unwrap().0, 0);
         assert_eq!(cwd("app/src", Some(2)).unwrap().0, 0);
 
-        for outside in ["outside", "app/../outside", "app/link-out", "app/src/../../outside", "."] {
+        for outside in [
+            "outside",
+            "app/../outside",
+            #[cfg(unix)]
+            "app/link-out",
+            "app/src/../../outside",
+            ".",
+        ] {
             assert!(cwd(outside, Some(0)).unwrap_err().contains("isn't inside"), "{outside}");
         }
         // `app2` only shares a prefix with `app`; with app2 gone it's in no project.

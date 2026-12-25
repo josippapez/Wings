@@ -548,8 +548,11 @@ fn strip_title_glyph(title: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, process::Command, time::{Duration, Instant}};
+    use std::fs;
+    #[cfg(unix)]
+    use std::{process::Command, time::{Duration, Instant}};
 
+    #[cfg(unix)]
     /// Refreshes `pid` in `system` with `kind` until its name is `want`, or until 10 s pass. Returns the last name read.
     fn name_when(system: &mut System, pid: Pid, kind: ProcessRefreshKind, want: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -563,6 +566,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn sees_a_process_that_becomes_another_program() {
         // `sh` waits, then execs `sleep`: the same pid, a new program. The wait is long, so reading `sh` is not

@@ -512,7 +512,7 @@ pub fn desktop_dir() -> Option<PathBuf> {
     let dir = if cfg!(target_os = "macos") {
         env("HOME")?.join("Library/Application Support")
     } else if cfg!(windows) {
-        env("APPDATA")?
+        dirs::data_local_dir()?
     } else {
         env("XDG_DATA_HOME").or_else(|| Some(env("HOME")?.join(".local/share")))?
     };

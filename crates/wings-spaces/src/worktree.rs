@@ -493,7 +493,8 @@ pub fn delete(repo: &Path, path: &Path, force: bool) -> Result<Deleted, String> 
     }
     let path = Path::new(&state.path);
     // The folder git keeps for the worktree, `<common dir>/worktrees/<id>`, which `git worktree remove` deletes too.
-    let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"])?);
+    // Canonical like `common` below: on Windows git's own spelling of a path isn't the canonical one.
+    let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"])?).canonicalize().map_err(|e| e.to_string())?;
     let common = PathBuf::from(git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
     let common = common.canonicalize().map_err(|e| e.to_string())?;
     if admin.parent() != Some(common.join("worktrees").as_path()) {
@@ -534,6 +535,12 @@ pub fn clear_aside(aside: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `canonicalize` without Windows' `\\?\` prefix, which git's own paths don't have.
+    fn real(path: &Path) -> PathBuf {
+        let path = path.canonicalize().unwrap();
+        path.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(path)
+    }
 
     #[test]
     fn accepts_ordinary_branch_names() {
@@ -583,6 +590,7 @@ mod tests {
         assert!(validate_base("").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_folder_out_of_the_root_is_not_within_it() {
         let base = std::env::temp_dir().join(format!("wings-within-{}", std::process::id()));
@@ -618,7 +626,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         // git reports real paths: /var is /private/var on macOS.
-        let base = base.canonicalize().unwrap();
+        let base = real(&base);
         let repo = base.join("app");
         std::fs::create_dir_all(&repo).unwrap();
         let run = |args: &[&str]| {
@@ -663,7 +671,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("app")).unwrap();
         std::fs::create_dir_all(base.join("origin.git")).unwrap();
-        let base = base.canonicalize().unwrap();
+        let base = real(&base);
         let (repo, origin) = (base.join("app"), base.join("origin.git"));
         let run = |args: &[&str]| {
             let ok = Command::new("git")
@@ -719,6 +727,7 @@ mod tests {
     /// A repo with ignored local setup, a tracked file the patterns also match, and real worktrees made from it.
     #[test]
     fn copies_ignored_local_setup_into_the_worktree() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         if find_program("git").is_none() {
             return;
@@ -727,7 +736,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let repo = base.join("app");
         std::fs::create_dir_all(&repo).unwrap();
-        let repo = repo.canonicalize().unwrap();
+        let repo = real(&repo);
         let run = |args: &[&str]| {
             let ok = Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
@@ -756,6 +765,7 @@ mod tests {
         write(".claude/hooks/fast.sh", "#!/bin/sh\n");
         write(".claude/hooks/slow.sh", "#!/bin/sh\n");
         write("node_modules/pkg/index.js", "dep");
+        #[cfg(unix)]
         std::fs::set_permissions(repo.join(".claude/hooks/fast.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
         // No .worktreeinclude and no list of its own: the defaults. node_modules and the tracked file stay out.
@@ -768,6 +778,7 @@ mod tests {
         assert!(!wt.join("node_modules").exists());
         // Tracked, so the checkout has it; it wasn't copied over.
         assert_eq!(std::fs::read_to_string(wt.join(".env.example")).unwrap(), "tracked");
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(wt.join(".claude/hooks/fast.sh")).unwrap().permissions().mode() & 0o111, 0o111);
 
         // The project's own list, with a `!` exclude after a broad include.
@@ -802,7 +813,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let repo = base.join("app");
         std::fs::create_dir_all(&repo).unwrap();
-        let repo = repo.canonicalize().unwrap();
+        let repo = real(&repo);
         let run = |dir: &Path, args: &[&str]| {
             let ok = Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])

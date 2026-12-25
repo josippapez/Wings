@@ -506,6 +506,8 @@ mod tests {
         fs::write(dir.join("notsvg.png"), "<svg/>").unwrap();
         let outside = dir.with_file_name(format!("{}-outside.svg", dir.file_name().unwrap().to_string_lossy()));
         fs::write(&outside, "<svg/>").unwrap();
+        // Without the link, as on Windows, `link.svg` is a missing file, refused with the same words.
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, dir.join("link.svg")).unwrap();
         let manifest = |icon: Option<&str>, sidebar_icon: Option<&str>| {
             let mut sidebar = serde_json::json!({ "id": "s", "title": "S", "page": "sidebar.html" });

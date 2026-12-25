@@ -504,6 +504,7 @@ struct SetupRun {
 
 /// Runs the configured line in a new process group with files, not pipes, for output. A descendant that retains stdout
 /// or stderr therefore cannot hold this tool call open after its shell exits.
+#[cfg(unix)]
 fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<SetupRun, String> {
     use std::os::unix::process::CommandExt;
     use std::os::unix::fs::OpenOptionsExt;
@@ -554,6 +555,12 @@ fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<
     Ok(SetupRun { exit_code: status.code(), timed_out, output: tail(&output, 40, 32 * 1024).0 })
 }
 
+#[cfg(not(unix))]
+fn run_setup_command(_: &Path, _: &str, _: Duration) -> Result<SetupRun, String> {
+    Err("Wings can't run setup commands on Windows yet".into())
+}
+
+#[cfg(unix)]
 fn signal_group(pid: u32, signal: &str) {
     let _ = Command::new("/bin/kill").args([format!("-{signal}"), format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
@@ -1358,9 +1365,15 @@ mod tests {
         std::fs::write(repo.join(".env"), "TOKEN=ok").unwrap();
         let linked = base.join("linked");
         git(&repo, &["worktree", "add", "-b", "fix", linked.to_str().unwrap()]);
-        (repo.canonicalize().unwrap(), linked.canonicalize().unwrap())
+        // Without Windows' `\\?\` prefix, which a project's path never has and git's own paths don't either.
+        let real = |path: &Path| {
+            let path = path.canonicalize().unwrap();
+            path.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(path)
+        };
+        (real(&repo), real(&linked))
     }
 
+    #[cfg(unix)]
     #[test]
     fn setup_worktree_approves_the_frozen_files_then_copies_and_runs() {
         if wings_plugins::exec::find_program("git").is_none() {
@@ -1432,6 +1445,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 
+    #[cfg(unix)]
     #[test]
     fn setup_runner_tails_output_and_kills_its_process_group_on_timeout() {
         let dir = std::env::temp_dir();

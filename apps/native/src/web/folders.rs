@@ -48,8 +48,15 @@ pub fn list(profile: &Profile) -> Vec<PathBuf> {
     listed(&profile.dir)
 }
 
+/// Nothing is added unchecked, and the checks are Unix's (`policy`).
+#[cfg(not(unix))]
+pub fn add(_: &Profile, _: &Path) -> Result<Vec<PathBuf>, String> {
+    Err("Adding folders for agents' files isn't available on Windows yet".into())
+}
+
 /// Lists `path` for `profile` after it passes the checks of a root: the list now. Adding a folder that is listed is a
 /// no-op.
+#[cfg(unix)]
 pub fn add(profile: &Profile, path: &Path) -> Result<Vec<PathBuf>, String> {
     let (file, key) = record_of(&profile.dir).ok_or("Wings has no data folder")?;
     let real = super::policy::check_folder(path)?;

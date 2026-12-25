@@ -4,16 +4,14 @@
 //! that socket (`cli`, and `bridge` for `wings --mcp`). `statusline` keeps what Claude Code tells its status line, `usage`
 //! reads the usage limits as Claude Code's `/usage` does, and `panes` and `project_info` are Wings' own tools.
 
-#[cfg(unix)]
 pub mod bridge;
-#[cfg(unix)]
 pub mod cli;
 pub mod harnesses;
 pub mod opencode;
 pub mod panes;
+mod platform;
 pub mod project_info;
 pub mod register;
-#[cfg(unix)]
 pub mod server;
 pub mod settings;
 pub mod statusline;
@@ -21,7 +19,6 @@ pub mod usage;
 
 /// Runs the `wings` command `args` (without the program's name), or `None` when they aren't one, for the app to start.
 /// `version` is the Wings version the MCP server reports.
-#[cfg(unix)]
 pub fn run_command(args: &[String], version: &'static str) -> Option<i32> {
     Some(match args.first().map(String::as_str) {
         Some("--mcp") => bridge::run(args.get(1).cloned(), version),

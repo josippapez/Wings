@@ -1,0 +1,80 @@
+# Builds Wings for Windows and runs the shared crates' tests there, on every push that changes them. It publishes
+# nothing and has no secrets.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/native/**", "crates/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  # Debug information fills the runner's disk, and nobody debugs these builds.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  crates:
+    name: Shared crates
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      # The tests compare files byte for byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/native
+          shared-key: crates
+          # A failing test doesn't make what was built any less usable, and Ghostty's library alone takes minutes.
+          cache-on-failure: true
+      - name: Test
+        run: |
+          failed=""
+          for crate in plugin-storage gitwatch editors disk-usage web-extensions spaces terminal ptyd agents plugins connect; do
+            echo "::group::wings-$crate"
+            # The crates have no lock file of their own in the repo: the app's gives them the versions it ships with.
+            cp apps/native/Cargo.lock "crates/wings-$crate/Cargo.lock"
+            # The terminal's grid is Ghostty's, behind a feature.
+            features=$([ "$crate" = terminal ] && echo "--features images" || true)
+            cargo test --manifest-path "crates/wings-$crate/Cargo.toml" --target-dir apps/native/target --no-fail-fast $features || failed="$failed wings-$crate"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::Failed:$failed"; exit 1; }
+
+  app:
+    name: App
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/native
+          shared-key: app
+      - name: Build
+        run: cargo build --locked --manifest-path apps/native/Cargo.toml --bins --keep-going

@@ -222,6 +222,13 @@ impl PageView {
                 .child("Web pages show here only for a plugin that asks to show them, with a name for each.")
                 .into_any_element();
         }
+        if cfg!(windows) {
+            return div()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::palette().muted_foreground))
+                .child(crate::web::NOT_ON_WINDOWS)
+                .into_any_element();
+        }
         let place = match web.fill {
             true => div().w_full().flex_1().min_h_0(),
             false => div().w_full().flex_none().h(px(web.height)),

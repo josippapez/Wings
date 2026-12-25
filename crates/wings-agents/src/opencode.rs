@@ -1549,7 +1549,9 @@ mod tests {
     #[test]
     fn nothing_listening_is_unreachable() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(client_for(port).get("/api/info", &[]).unwrap_err(), Error::Unreachable);
+        // Windows tries a refused port again for about 2 s, longer than the client waits.
+        let error = if cfg!(windows) { Error::Timeout } else { Error::Unreachable };
+        assert_eq!(client_for(port).get("/api/info", &[]).unwrap_err(), error);
     }
 
     /// The stream is read as it arrives: the first event is in hand while the response is still open.

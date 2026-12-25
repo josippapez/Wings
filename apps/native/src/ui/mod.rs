@@ -41,8 +41,8 @@ mod native_backdrop;
 mod native_spinners;
 mod parts;
 pub mod readout;
-#[cfg(target_os = "macos")]
 mod scroll_fade;
+#[cfg(target_os = "macos")]
 mod shader;
 mod sheet;
 mod shimmer;

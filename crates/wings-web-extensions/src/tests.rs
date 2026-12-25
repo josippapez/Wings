@@ -4,7 +4,7 @@ use tempfile::TempDir;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 use crate::{
-    amo_file_url, copy_folder, detect::{detect_in, scan}, read_manifest, read_package, store_package, tree_hash, unpack, Error, Store,
+    amo_file_url, copy_folder, detect::detect_in, read_manifest, read_package, store_package, tree_hash, unpack, Error, Store,
     MAX_FILES, MAX_TOTAL_BYTES,
 };
 
@@ -225,6 +225,7 @@ fn copy_folder_copies_and_skips_symlinks() {
     write(src.path(), "manifest.json", MANIFEST);
     write(src.path(), "js/a.js", "1");
     write(src.path(), "_metadata/verified_contents.json", "{}");
+    #[cfg(unix)]
     std::os::unix::fs::symlink("/etc/passwd", src.path().join("link")).unwrap();
     let out = TempDir::new().unwrap();
     let into = out.path().join("e");
@@ -245,11 +246,12 @@ fn a_trees_hash_changes_with_any_file_and_never_follows_a_symlink() {
     assert_eq!(tree_hash(copy.path()).unwrap(), first, "a copy hashes the same");
 
     // A file edited, added, renamed or a folder added: each another hash.
-    let changes: [(&str, &dyn Fn(&Path)); 5] = [
+    let changes: &[(&str, &dyn Fn(&Path))] = &[
         ("edited", &|root| write(root, "js/a.js", "2")),
         ("added", &|root| write(root, "js/b.js", "")),
         ("renamed", &|root| fs::rename(root.join("js/a.js"), root.join("js/c.js")).unwrap()),
         ("folder", &|root| fs::create_dir(root.join("empty")).unwrap()),
+        #[cfg(unix)]
         ("symlink", &|root| std::os::unix::fs::symlink("a.js", root.join("js/link.js")).unwrap()),
     ];
     for (what, change) in changes {
@@ -265,17 +267,20 @@ fn a_trees_hash_changes_with_any_file_and_never_follows_a_symlink() {
     write(b.path(), "a", "b");
     assert_ne!(tree_hash(a.path()).unwrap(), tree_hash(b.path()).unwrap());
 
-    // A symlink to a folder is hashed by its target's name, not by what is there.
-    let outside = TempDir::new().unwrap();
-    write(outside.path(), "secret.txt", "one");
-    std::os::unix::fs::symlink(outside.path(), d.path().join("out")).unwrap();
-    let linked = tree_hash(d.path()).unwrap();
-    write(outside.path(), "secret.txt", "two");
-    assert_eq!(tree_hash(d.path()).unwrap(), linked);
-    // And the folder itself is never one.
-    let link = TempDir::new().unwrap();
-    std::os::unix::fs::symlink(d.path(), link.path().join("ext")).unwrap();
-    assert!(matches!(tree_hash(&link.path().join("ext")), Err(Error::Unsafe(_))));
+    #[cfg(unix)]
+    {
+        // A symlink to a folder is hashed by its target's name, not by what is there.
+        let outside = TempDir::new().unwrap();
+        write(outside.path(), "secret.txt", "one");
+        std::os::unix::fs::symlink(outside.path(), d.path().join("out")).unwrap();
+        let linked = tree_hash(d.path()).unwrap();
+        write(outside.path(), "secret.txt", "two");
+        assert_eq!(tree_hash(d.path()).unwrap(), linked);
+        // And the folder itself is never one.
+        let link = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(d.path(), link.path().join("ext")).unwrap();
+        assert!(matches!(tree_hash(&link.path().join("ext")), Err(Error::Unsafe(_))));
+    }
 }
 
 #[test]
@@ -297,6 +302,7 @@ fn a_package_bigger_than_the_limit_is_refused_before_it_is_read() {
     assert!(detect_in(app.path()).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn an_icon_reached_through_a_symlink_is_never_named() {
     let app = TempDir::new().unwrap();
@@ -391,8 +397,10 @@ fn amo_pages_and_api_json() {
 
 /// A folder macOS refuses (EACCES from `chmod 000`, EPERM from a privacy rule: both `PermissionDenied`) is reported, not
 /// taken for a browser with no extensions.
+#[cfg(unix)]
 #[test]
 fn a_refused_folder_is_reported_not_silently_empty() {
+    use crate::detect::scan;
     use std::os::unix::fs::PermissionsExt;
     let app = TempDir::new().unwrap();
     let id = "a".repeat(32);

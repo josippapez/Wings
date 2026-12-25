@@ -34,8 +34,10 @@ use self::{
     links::Link,
     mouse::Hit,
     snapshot::{Latest, Snapshot},
-    worker::{Command, Geometry, Options, Runtime, fit, start, start_remote},
+    worker::{Command, Geometry, Options, Runtime, fit, start},
 };
+#[cfg(unix)]
+use self::worker::start_remote;
 
 /// The desktop terminal's default size. Increase and Decrease Font Size go from 9 to 24.
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;

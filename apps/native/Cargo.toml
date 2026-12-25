@@ -58,6 +58,8 @@ wings-ptyd = { path = "../../crates/wings-ptyd" }
 # The built-in Browser: another browser's cookies and extensions, read on the person's click (`web/`).
 wings-browser-cookies = { path = "../../crates/wings-browser-cookies" }
 wings-web-extensions = { path = "../../crates/wings-web-extensions" }
+# Windows' local app data folder (`src/data_dir.rs`), the version wings-connect already builds.
+dirs = "7.0.0"
 # The terminal server's folder must belong to this user (`getuid`).
 libc = "0.2"
 sysinfo = { version = "0.39.6", optional = true }

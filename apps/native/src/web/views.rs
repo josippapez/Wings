@@ -538,8 +538,10 @@ pub fn update(page: EntityId, profile: &Profile, specs: &[Spec], told: &Told, sc
                 }
                 entry.token = Some(command.token);
                 // Whether it may at all; WebKit's side checks the page it is on as it runs (`gate`).
-                let refused = super::gate(&command.go, scripts, false, true)
-                    .err()
+                // Answered at once on Windows, or it would wait for a view no engine makes there.
+                let refused = cfg!(windows)
+                    .then_some(super::NOT_ON_WINDOWS)
+                    .or_else(|| super::gate(&command.go, scripts, false, true).err())
                     .or_else(|| (super::needs_click(&command.go) && !take_click()).then_some(super::NO_CLICK));
                 if let Some(why) = refused {
                     let refused = Err(why.to_owned());

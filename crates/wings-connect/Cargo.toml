@@ -25,3 +25,7 @@ sha2 = "0.11"
 wings-agents = { path = "../wings-agents" }
 wings-plugins = { path = "../wings-plugins" }
 wings-spaces = { path = "../wings-spaces" }
+
+# The app's socket (`platform.rs`): Windows has Unix sockets, but the standard library doesn't offer them there.
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"

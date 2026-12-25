@@ -13,6 +13,9 @@ fn zig_target(target: &str) -> &'static str {
         "x86_64-apple-darwin" => "x86_64-macos",
         "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu",
         "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu",
+        // Microsoft's linker refuses the objects Zig makes for its own Windows ABI. This one needs Microsoft's headers,
+        // which Zig finds only on Windows, so there is no building it from a Mac.
+        "x86_64-pc-windows-msvc" => "x86_64-windows-msvc",
         other => panic!("ghostty-sys: no Zig target for {other}"),
     }
 }
@@ -63,13 +66,17 @@ fn main() {
     // Only the static archive in the search path, so the linker can't pick the shared one.
     let lib = out.join("lib");
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::copy(
-        out.join("zig-out/lib/libghostty-vt.a"),
-        lib.join("libghostty-vt.a"),
-    )
-    .unwrap();
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    // On Windows `ghostty-vt.lib` is what links the shared one.
+    let (built, linked) = if windows { ("ghostty-vt-static.lib", "ghostty-vt.lib") } else { ("libghostty-vt.a", "libghostty-vt.a") };
+    std::fs::copy(out.join("zig-out/lib").join(built), lib.join(linked)).unwrap();
     println!("cargo:rustc-link-search=native={}", lib.display());
     println!("cargo:rustc-link-lib=static=ghostty-vt");
+    if windows {
+        // What Zig's standard library calls.
+        println!("cargo:rustc-link-lib=ntdll");
+        println!("cargo:rustc-link-lib=kernel32");
+    }
 
     bindings(&src.join("include"), &out);
 }

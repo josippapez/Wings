@@ -9,13 +9,18 @@ use gpui::{
     px, rgb,
 };
 
+#[cfg(unix)]
+use crate::terminal_server::HELPER;
 use crate::{
-    terminal_server::HELPER,
     theme,
     ui::{self, behaviors::{EscapeExt, FocusRecovery, TrapTabExt}, Variant},
 };
 
 use super::Workspace;
+
+/// Only macOS asks for this, so nothing shows the name where there is no terminal server.
+#[cfg(not(unix))]
+const HELPER: &str = "Wings Terminals";
 
 /// System Settings, Privacy & Security, Files & Folders.
 const FILES_AND_FOLDERS: &str =

@@ -33,7 +33,7 @@ pub fn shim_service_worker(dir: &Path, source: &str) -> Result<bool, Error> {
         return Ok(false);
     }
     let load = serde_json::to_string(&url_segment(name)).map_err(|e| Error::Manifest(e.to_string()))?;
-    let named = folder.join(SHIM_WORKER).to_string_lossy().into_owned();
+    let named = manifest_path(&folder.join(SHIM_WORKER));
     background.insert("service_worker".into(), Value::String(named));
     fs::write(beside.join(SHIM_SCRIPT), source)?;
     fs::write(beside.join(SHIM_WORKER), format!("importScripts(\"{SHIM_SCRIPT}\", {load});\n"))?;
@@ -65,14 +65,21 @@ pub fn unshim_service_worker(dir: &Path) -> Result<bool, Error> {
     let segment: String = serde_json::from_str(quoted).map_err(|e| Error::Manifest(e.to_string()))?;
     let name = from_url_segment(&segment).ok_or_else(|| Error::Manifest("Wings' worker names no file".into()))?;
     let own = folder.join(&name);
-    if safe_relative(&own.to_string_lossy()).is_none() || !dir.join(&own).is_file() || name.contains('/') {
+    let named = manifest_path(&own);
+    if safe_relative(&named).is_none() || !dir.join(&own).is_file() || name.contains('/') {
         return Err(Error::Manifest("Wings' worker names a file outside the extension".into()));
     }
-    background.insert("service_worker".into(), Value::String(own.to_string_lossy().into_owned()));
+    background.insert("service_worker".into(), Value::String(named));
     fs::write(&file, serde_json::to_vec_pretty(&manifest).map_err(|e| Error::Manifest(e.to_string()))?)?;
     fs::remove_file(beside.join(SHIM_WORKER))?;
     fs::remove_file(beside.join(SHIM_SCRIPT))?;
     Ok(true)
+}
+
+/// A manifest's path has `/` between its parts, on Windows too. Elsewhere a `\` is part of a file's name.
+fn manifest_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() }
 }
 
 /// `url_segment` read back.

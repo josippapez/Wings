@@ -7,7 +7,6 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::{Arc, Mutex},
     thread,
@@ -16,6 +15,8 @@ use std::{
 use serde_json::{json, Value};
 use wings_agents::detect::{Agent, AgentKind};
 use wings_spaces::spaces::Space;
+
+use crate::platform::{UnixListener, UnixStream};
 
 /// Tool names are `<plugin id>__<tool>`, so Claude can tell which plugin a tool comes from.
 pub const SEPARATOR: &str = "__";
@@ -114,16 +115,16 @@ pub fn served(path: &Path) -> bool {
 }
 
 /// Listens on the socket at `path`. A stale socket from an earlier run is replaced, and the new one is made readable by
-/// this user only.
+/// this user only: on Windows by the app data folder it is in, whose access it takes over.
 pub fn start(path: &Path, handler: Arc<dyn Handler>, clients: Arc<Clients>) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::remove_file(path);
     // On first launch the app data folder doesn't exist yet, and binding in a missing folder fails.
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let listener = UnixListener::bind(path)?;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (handler, clients) = (handler.clone(), clients.clone());
@@ -393,6 +394,11 @@ mod tests {
         drop(closed_peer);
         let mut clients = vec![Arc::new(Mutex::new(open)), Arc::new(Mutex::new(closed))];
         drop_closed(&mut clients);
+        // Windows takes a moment to say that the other end is gone.
+        for _ in 0..if cfg!(windows) { 100 } else { 0 } {
+            thread::sleep(std::time::Duration::from_millis(10));
+            drop_closed(&mut clients);
+        }
         assert_eq!(clients.len(), 1);
         // The one still open got only an empty line, which a bridge reads as nothing.
         let mut line = String::new();
@@ -477,6 +483,7 @@ mod tests {
         notifier.join().unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_call_comes_from_the_pane_whose_shell_is_above_it() {
         // A command a shell started: its parent is the shell, and the shell's is this test.

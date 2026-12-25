@@ -348,6 +348,7 @@ mod tests {
         assert_eq!(check(&with_processes(&["seq 1 3"]), "seq", &args(&["1", "3"]), tmp), Ok(()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn hears_each_line_in_order_of_what_it_was_written() {
         let p = with_processes(&["cat []"]);
@@ -392,6 +393,7 @@ mod tests {
         process.write("again\n".into(), |result| assert!(result.is_err()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_nobody_listens_to_is_stopped() {
         let p = with_processes(&["yes"]);
@@ -407,6 +409,7 @@ mod tests {
         assert!(start.elapsed() < STOP_GRACE + Duration::from_secs(2), "{:?}", start.elapsed());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_line_over_the_limit_stops_the_program() {
         let size = (LINE_LIMIT + 10).to_string();
@@ -415,6 +418,7 @@ mod tests {
         assert_eq!(err, LINE_TOO_LONG);
     }
 
+    #[cfg(unix)]
     #[test]
     fn keeps_the_end_of_stderr() {
         let script = std::env::temp_dir().join(format!("wings-stderr-{}.sh", std::process::id()));
@@ -428,6 +432,7 @@ mod tests {
         assert!(exit.stderr.ends_with("line-2999\n"), "{}", &exit.stderr[exit.stderr.len() - 20..]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_launch_is_checked_and_carries_the_environment_the_program_would_get_here() {
         let p = with_processes(&["cat []"]);
@@ -442,6 +447,7 @@ mod tests {
         assert_eq!(env("HOME").map(str::to_owned), std::env::var("HOME").ok(), "and what Wings' own environment has");
     }
 
+    #[cfg(unix)]
     #[test]
     fn runs_under_the_account_folder_the_host_gives_it() {
         let script = std::env::temp_dir().join(format!("wings-account-{}.sh", std::process::id()));
@@ -463,6 +469,7 @@ mod tests {
         std::fs::remove_file(&script).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_notifications_variable_is_set_only_when_the_host_asks() {
         let p = with_processes(&["cat []"]);

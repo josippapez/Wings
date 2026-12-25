@@ -166,7 +166,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = Command::new("/usr/bin/git")
+        // Windows has no `/usr/bin`: its git is the one on PATH.
+        let ok = Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" })
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
             .args(args)
             .current_dir(dir)

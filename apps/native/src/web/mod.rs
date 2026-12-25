@@ -20,9 +20,29 @@ pub mod guard;
 pub mod heap;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod record;
+// The rules for agents' files are Unix's owners and modes, so off Unix they are left out rather than loosened, and nothing
+// is served or added by them.
+#[cfg(unix)]
 pub mod policy;
 pub mod prompts;
+#[cfg(unix)]
 pub mod serve;
+/// Stands in for `serve.rs` off Unix.
+#[cfg(not(unix))]
+pub mod serve {
+    use std::path::{Path, PathBuf};
+
+    /// A file served to an agent's tab: none off Unix.
+    #[derive(Debug)]
+    pub struct Served {
+        pub url: String,
+        pub path: PathBuf,
+    }
+
+    pub fn serve(_: &Path, _: &str) -> Result<Served, String> {
+        Err("Opening local files in the browser isn't available on Windows yet".into())
+    }
+}
 pub mod sites;
 pub mod snapshot;
 #[cfg(feature = "ui")]
@@ -134,6 +154,9 @@ pub fn needs_click(go: &crate::page::tree::WebGo) -> bool {
 
 /// Why an extension's button didn't open without a click.
 pub const NO_CLICK: &str = "A page can do that only right after you click or type in it: an extension's button, a certificate choice, the inspector";
+
+/// What a web view's place says on Windows, where no engine draws one yet, and what each command sent to it answers.
+pub const NOT_ON_WINDOWS: &str = "The browser isn't available on Windows yet";
 
 /// What WebKit says to a command only Chromium does (`upload`, `screenshotDiff`, `record`, `input`, `network`, `emulate`,
 /// `styles`, `pdf`, `mock`, `logpoints`, `memory`, and a `snapshot` of more than what shows or with a `path`).

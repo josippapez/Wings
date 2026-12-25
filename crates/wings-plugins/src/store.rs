@@ -126,15 +126,16 @@ pub struct Store {
     dev: HashSet<String>,
 }
 
+/// debt: plugins are off on Windows until the checks of what one may run and read (`cli_rules`, `exec`, `panes`) are
+/// reviewed for it: there a program can be a script that a shell reads, and a path has other forms. Tests run with plugins on.
+const OFF: bool = cfg!(all(windows, not(test)));
+
 impl Store {
     /// Installed plugins from `root`, plus the repo's plugins in dev builds, which replace installed copies.
     pub fn load(root: PathBuf, state_file: PathBuf, dev_root: Option<&Path>) -> Self {
         let entries = fs::read_to_string(&state_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let mut store = Self { plugins: HashMap::new(), root, state_file, entries, dev: HashSet::new() };
-        // debt: on Windows WebView2 runs Tauri's IPC script in child frames too, and pages on the
-        // wings-plugin scheme count as local, so a plugin frame could call any command. Plugins stay
-        // off there until each one runs in its own webview with only plugin commands allowed.
-        if cfg!(windows) {
+        if OFF {
             return store;
         }
         store.plugins = loading::discover(std::slice::from_ref(&store.root));
@@ -213,7 +214,7 @@ impl Store {
     /// the secrets of a plugin it replaced from somewhere else, for the caller to delete. A newcomer gets a
     /// new secret scope either way, so it can't use them.
     pub fn install(&mut self, bytes: &[u8], source: Source, expected_id: Option<&str>) -> Result<(PluginView, Option<SecretScope>), String> {
-        if cfg!(windows) {
+        if OFF {
             return Err("Plugins aren't available on Windows yet".into());
         }
         let staging = self.root.with_file_name(format!(".plugin-install-{}", std::process::id()));
@@ -262,7 +263,7 @@ impl Store {
     /// and unapproved. An existing one keeps its approval for as long as the manifest asks for the same access
     /// and adds the same things. A folder that doesn't load leaves the plugin that's running as it was.
     pub fn link(&mut self, folder: &Path) -> Result<Linked, String> {
-        if cfg!(windows) {
+        if OFF {
             return Err("Plugins aren't available on Windows yet".into());
         }
         let folder = folder.canonicalize().map_err(|e| format!("Couldn't read {}: {e}", folder.display()))?;

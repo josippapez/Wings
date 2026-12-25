@@ -23,7 +23,7 @@ pub const APP_NAME: &str = if REPLACEMENT { "Wings" } else { "Wings Native" };
 /// The native state's file name in the replacement's folder, beside the desktop's own `workspace.json`.
 pub const REPLACEMENT_STATE: &str = "native-workspace.json";
 
-/// The platform's folder for app data: `~/Library/Application Support` on macOS, `%APPDATA%` on Windows, and
+/// The platform's folder for app data: `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows, and
 /// `$XDG_DATA_HOME` or `~/.local/share` elsewhere.
 fn app_support() -> Option<PathBuf> {
     let env = |key| {
@@ -34,13 +34,14 @@ fn app_support() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         Some(env("HOME")?.join("Library/Application Support"))
     } else if cfg!(windows) {
-        env("APPDATA")
+        // Not the roaming folder: what Wings keeps here is this computer's, and `wings` looks here (`wings_connect::cli`).
+        dirs::data_local_dir()
     } else {
         env("XDG_DATA_HOME").or_else(|| Some(env("HOME")?.join(".local/share")))
     }
 }
 
-/// The desktop app's data folder, which Tauri names after its bundle id (`wings_connect::cli::IDENTIFIER`, on Unix only).
+/// The desktop app's data folder, which Tauri names after its bundle id (`wings_connect::cli::IDENTIFIER`).
 pub fn desktop_dir() -> Option<PathBuf> {
     Some(app_support()?.join("dev.wings.app"))
 }

@@ -5,7 +5,6 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -16,6 +15,8 @@ use std::{
 };
 
 use serde_json::{json, Value};
+
+use crate::platform::{parent_id, UnixStream};
 
 /// Answered when Claude asks for one we know, else our newest. Claude Code accepts these on both of its
 /// MCP runtimes; on the 2026-07-28 revision `list_changed` would need a held-open stream instead.
@@ -233,7 +234,7 @@ fn handle(bridge: &Bridge, message: Value) {
         "tools/list" => {
             let request = json!({
                 "op": "list",
-                "ppid": std::os::unix::process::parent_id(),
+                "ppid": parent_id(),
                 "sessionId": message["params"]["_meta"]["ai.opencode/sessionID"],
             });
             let tools = bridge.ask(request, Duration::from_secs(5)).ok().and_then(|r| r.get("tools").cloned());
@@ -245,7 +246,7 @@ fn handle(bridge: &Bridge, message: Value) {
                 "op": "call",
                 "name": message["params"]["name"],
                 "arguments": message["params"].get("arguments").cloned().unwrap_or_else(|| json!({})),
-                "ppid": std::os::unix::process::parent_id(),
+                "ppid": parent_id(),
                 "sessionId": message["params"]["_meta"]["ai.opencode/sessionID"],
             });
             let timeout = call_wait(&bridge.waits.lock().unwrap(), message["params"]["name"].as_str());
@@ -305,7 +306,7 @@ mod tests {
             for (request, session) in received.join().unwrap().iter().zip(sessions) {
                 assert_eq!(request["sessionId"], json!(session));
                 assert_eq!(request["arguments"], json!({}));
-                assert_eq!(request["ppid"], std::os::unix::process::parent_id());
+                assert_eq!(request["ppid"], parent_id());
             }
         });
     }
@@ -372,7 +373,7 @@ mod tests {
         assert!(init["instructions"].as_str().unwrap().ends_with("\nEcho (echo): says it back."));
         handle(&bridge, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
         // The cli-only tool stays out of Claude's list, but the app still lists it for `wings tools` and a call still runs it.
-        assert_eq!(replies(2)[1]["result"]["tools"], json!([{ "name": "echo", "asked_by": std::os::unix::process::parent_id(), "inputSchema": { "type": "object" } }]));
+        assert_eq!(replies(2)[1]["result"]["tools"], json!([{ "name": "echo", "asked_by": parent_id(), "inputSchema": { "type": "object" } }]));
         assert_eq!(bridge.ask(json!({ "op": "list" }), Duration::from_secs(5)).unwrap()["tools"][1]["name"], "quiet");
         handle(&bridge, json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "quiet", "arguments": {} } }));
         assert_eq!(replies(3)[2]["result"]["content"][0]["text"], "quiet {}");

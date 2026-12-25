@@ -39,7 +39,8 @@ mod tests {
             include_str!("output.rs"),
             include_str!("proto.rs"),
         ];
-        let hash = sources.iter().flat_map(|source| source.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+        // A Windows checkout may end lines in CRLF.
+        let hash = sources.iter().flat_map(|source| source.bytes()).filter(|byte| *byte != b'\r').fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(
             (super::SERVER_VERSION, format!("{hash:016x}")),
             (10, "277834df441aa7fc".to_owned()),

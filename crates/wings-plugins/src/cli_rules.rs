@@ -237,7 +237,6 @@ mod tests {
         panes::pane_input,
         test_support::{plugin, with_panes},
     };
-    use std::fs;
 
     #[test]
     fn flags_that_run_code_or_write_are_refused() {
@@ -312,13 +311,15 @@ mod tests {
         ] {
             assert_eq!(check(args), Ok(()), "{args:?}");
         }
+        // A file that is there and outside the repo, whichever system runs this.
+        let hosts = if cfg!(windows) { r"C:\Windows\System32\drivers\etc\hosts" } else { "/etc/hosts" };
         for args in [
             // git turns on --no-index by itself when a path is outside the repo.
-            &["diff", "/etc/hosts", "/dev/null"][..],
-            &["diff", "--no-color", "--", "/etc/hosts", "/dev/null"],
+            &["diff", hosts, "/dev/null"][..],
+            &["diff", "--no-color", "--", hosts, "/dev/null"],
             &["diff", "--", "../outside.txt", "src/lib.rs"],
             &["show", "abc123:../../etc/hosts"],
-            &["diff", "-O", "/etc/hosts", "HEAD"],
+            &["diff", "-O", hosts, "HEAD"],
             // A refspec with a destination or `+` moves local refs.
             &["fetch", "origin", "+HEAD:refs/heads/main"],
             &["fetch", "origin", "main:main"],
@@ -327,21 +328,25 @@ mod tests {
             assert!(check(args).is_err(), "{args:?}");
         }
         // Run for real from this crate's repo, it printed /etc/hosts.
-        let args: Vec<String> = ["diff", "/etc/hosts", "/dev/null"].map(String::from).to_vec();
+        let args: Vec<String> = ["diff", hosts, "/dev/null"].map(String::from).to_vec();
         assert!(exec(&p, "git", &args, Some(&repo), EXEC_TIMEOUT, None).is_err());
         assert!(exec_check(&p, "git", &["diff".into(), "HEAD".into()], None).is_err(), "git needs a folder");
-        // In a folder that isn't a repo, git diff compared the files a symlink led to.
-        let base = std::env::temp_dir().join(format!("wings-git-link-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(base.join("outside")).unwrap();
-        fs::create_dir_all(base.join("project")).unwrap();
-        fs::write(base.join("outside/a"), "secret a\n").unwrap();
-        fs::write(base.join("outside/b"), "secret b\n").unwrap();
-        std::os::unix::fs::symlink(base.join("outside"), base.join("project/link")).unwrap();
-        let args: Vec<String> = ["diff", "link/a", "link/b"].map(String::from).to_vec();
-        let out = exec(&p, "git", &args, Some(&base.join("project")), EXEC_TIMEOUT, None);
-        assert!(out.as_ref().is_err(), "git diff printed {:?}", out.map(|o| o.stdout));
-        fs::remove_dir_all(&base).unwrap();
+        #[cfg(unix)]
+        {
+            use std::fs;
+            // In a folder that isn't a repo, git diff compared the files a symlink led to.
+            let base = std::env::temp_dir().join(format!("wings-git-link-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            fs::create_dir_all(base.join("outside")).unwrap();
+            fs::create_dir_all(base.join("project")).unwrap();
+            fs::write(base.join("outside/a"), "secret a\n").unwrap();
+            fs::write(base.join("outside/b"), "secret b\n").unwrap();
+            std::os::unix::fs::symlink(base.join("outside"), base.join("project/link")).unwrap();
+            let args: Vec<String> = ["diff", "link/a", "link/b"].map(String::from).to_vec();
+            let out = exec(&p, "git", &args, Some(&base.join("project")), EXEC_TIMEOUT, None);
+            assert!(out.as_ref().is_err(), "git diff printed {:?}", out.map(|o| o.stdout));
+            fs::remove_dir_all(&base).unwrap();
+        }
     }
 
     /// Whether `exec`'s own checks of an az call's flags and hosts let it through.

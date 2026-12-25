@@ -57,13 +57,10 @@ fn run() -> Result<(), String> {
         });
     }
     // The desktop app's socket: the `wings` command finds Wings there, whichever app serves it.
-    #[cfg(unix)]
-    {
-        // Taking it from a Wings that is still running would cut that app off from Claude Code and the `wings` command.
-        config.socket = wings_connect::cli::socket()
-            .ok()
-            .filter(|socket| !wings_connect::server::served(socket));
-    }
+    // Taking it from a Wings that is still running would cut that app off from Claude Code and the `wings` command.
+    config.socket = wings_connect::cli::socket()
+        .ok()
+        .filter(|socket| !wings_connect::server::served(socket));
     // New panes run in the terminal server, where they outlive the app, unless Settings turned it off. Off, the panes a
     // server still runs are attached all the same.
     #[cfg(unix)]
