@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.251 · 2026-12-25
+
+- **Settings, Tools installs the tools you're missing**: each command-line tool that isn't on your computer, like Claude Code or the GitHub CLI, has an Install button, and Install all does them in one go. They install in a new tab, where you see what they do and can answer a password prompt, and Wings tells you once they're there. On a Mac, the GitHub, GitLab and Azure tools and Git need Homebrew.
+- **On Windows (beta)**: Wings finds a tool you install while it's open, without a restart, starts OpenCode under Windows' default script policy, and no longer opens a terminal window called wings-embed.
+- **Plugins since 0.2.250**: Chat 0.118.1 takes a flagged message out of the conversation when you pick "Edit prompt", so your reworded message isn't flagged because of it.
+
 ## 0.2.250 · 2026-12-24
 
 - **An agent can set a wake-up call for itself**: with Schedules 0.12.0 an agent picks a time and a message, and Wings sends it into the same session then, in a terminal or a chat. It opens no tab and starts no agent, so you aren't asked, and the Schedules page lists each one to change, pause or delete. The session has to be open: a call that can't get in is tried again for an hour, then a notification says so. It needs "Let agents message each other" in Settings, Agents: without it the message waits in the session's message box.
