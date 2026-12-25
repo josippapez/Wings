@@ -1,5 +1,6 @@
 //! The cards the sidebar and the popover draw from `State`.
 
+use wings_plugin::paths;
 use crate::{
     accounts::{Account, Loaded, Project, account_label, distinct_start_label, name_problem, sign_in_label},
     actions::{self, CHANGED, DEFAULT},
@@ -317,7 +318,8 @@ fn remove_confirm(name: &str, dir: &str, users: &[&str], s: &State) -> Node {
     stack().prop("gap", "xs").child(confirm(
         format!("Remove {name}?"),
         [small(muted(format!(
-            "{moved}Its folder, {dir}, goes to the Trash with its sign-in, settings and history."
+            "{moved}Its folder, {dir}, goes to the {} with its sign-in, settings and history.",
+            if paths::is_windows(dir) { "Recycle Bin" } else { "Trash" }
         )))],
         [actions(
             Some(button("Cancel", "ghost", false, || with(|s| s.removing = None))),

@@ -188,7 +188,11 @@ const SESSION_CHAT: &str = "Act as the chat for coding agents: list the agent pl
 const PANE_OUTPUT: &str = "Read what your terminals show, their recent output. That can include passwords, tokens and other secrets a program printed";
 
 /// How the approval names `localFiles`: a file anywhere, not only in a project.
-const LOCAL_FILES: &str = "Show pictures from, open and show in Finder any file on this computer that you or Claude name, such as the screenshots and files Claude shares";
+const LOCAL_FILES: &str = if cfg!(windows) {
+    "Show pictures from, open and show in File Explorer any file on this computer that you or Claude name, such as the screenshots and files Claude shares"
+} else {
+    "Show pictures from, open and show in Finder any file on this computer that you or Claude name, such as the screenshots and files Claude shares"
+};
 
 /// How the approval names `writeFiles`: it replaces the text of files with these names, in any folder, after your click.
 const WRITE_FILES: &str = "Save changes you make in its pages to files with these names, in any folder on this computer, replacing their text";

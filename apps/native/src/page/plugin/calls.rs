@@ -540,6 +540,8 @@ impl Shared {
                 }
             }
             "projects" => reply.done(to_json(&*self.projects.lock().unwrap())),
+            // The system Wings runs on, for words that name a thing of one system. Any plugin may ask.
+            "platform" => reply.done(to_json(&if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" })),
             "disks" | "diskFind" | "diskUsage" | "diskUsageCancel" => {
                 self.disk_call(method, params, reply, access)
             }
@@ -1453,7 +1455,8 @@ fn asked_file(call: &str, access: &Access, params: &Value) -> Result<(std::path:
         return Err(format!("{call} needs the file's full path"));
     }
     // Where it really is, past `..` and links, so the check below is of the file that opens.
-    let file = asked.canonicalize().ok().filter(|file| file.is_file()).ok_or_else(|| format!("{path} isn't a file"))?;
+    let real = Some(asked).filter(|_| access.may_look_at(path)).and_then(|asked| wings_plugins::paths::canonical(asked).ok());
+    let file = real.filter(|file| file.is_file()).ok_or_else(|| format!("{path} isn't a file"))?;
     let folder = file.parent().ok_or_else(|| format!("{path} isn't a file"))?;
     if !is_claude_file(&file, &access.env.claude_dirs()) {
         wings_plugins::panes::pane_cwd(folder, &access.env.projects(), None).map_err(|_| format!("{path} isn't inside any of your Wings projects"))?;
@@ -1488,7 +1491,7 @@ fn open_in_editor(access: &Access, params: &Value) -> Result<String, String> {
 /// in an account's folder, and the memories (`.md`) in `projects/<project>/memory/`. `file` is already past `..` and
 /// links, and so are the folders, so a link can't lead out of them.
 pub(super) fn is_claude_file(file: &std::path::Path, claude_dirs: &[std::path::PathBuf]) -> bool {
-    claude_dirs.iter().filter_map(|dir| dir.canonicalize().ok()).any(|dir| {
+    claude_dirs.iter().filter_map(|dir| wings_plugins::paths::canonical(dir).ok()).any(|dir| {
         let Ok(inside) = file.strip_prefix(&dir) else { return false };
         let parts: Vec<_> = inside.components().map(|part| part.as_os_str().to_str().unwrap_or_default()).collect();
         match parts[..] {
@@ -1527,7 +1530,7 @@ mod mcp_blocks;
 #[cfg(test)]
 mod project_tabs;
 mod local_files;
-pub(crate) use local_files::{MAX_SHOWN_BYTES, runs_when_opened};
+pub(crate) use local_files::{MAX_SHOWN_BYTES, SHOW_IN_FILE_MANAGER, refused_to_run, runs_when_opened};
 mod write_files;
 mod pictures;
 mod pr_tracker;

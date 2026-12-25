@@ -4,6 +4,55 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::paths::may_open_in;
+
+/// The name the rules here know a program by. Windows runs git for `GIT` and for `git.exe` too, so a manifest that
+/// writes it so would otherwise have none of git's rules.
+pub(crate) fn rule_name(program: &str, windows: bool) -> String {
+    if !windows {
+        return program.to_owned();
+    }
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    let bare = [".exe", ".cmd", ".bat", ".com", ".ps1"].iter().find_map(|ending| name.strip_suffix(ending));
+    bare.unwrap_or(&name).to_owned()
+}
+
+/// An argument that has `program` open a path on another computer, which on Windows sends that computer the user's
+/// sign-in: `\\server\share`, `//server/share`, `file://server/x`, alone or as a flag's value. A project on a share, the `cwd`,
+/// stays open to it. git also finds such a path inside a pathspec (`:(top)//server/share`).
+pub(crate) fn network_path<'a>(program: &str, args: &'a [String], cwd: Option<&str>, windows: bool) -> Option<&'a String> {
+    if !windows {
+        return None;
+    }
+    let slash = |b: &u8| matches!(b, b'/' | b'\\');
+    let away = |text: &str| {
+        let starts = |with: &str| text.get(..with.len()).is_some_and(|start| start.eq_ignore_ascii_case(with));
+        let leads = matches!(text.as_bytes(), [a, b, ..] if slash(a) && slash(b)) || starts(r"\??\") || starts("file:/") || starts(r"file:\");
+        leads && !may_open_in(text, cwd, true)
+    };
+    let web = |text: &str| ["https://", "http://", "ssh://", "git://"].iter().any(|scheme| text.starts_with(scheme));
+    let git = program == "git";
+    let searches = |command: &str| git && args.first().is_some_and(|first| first == command);
+    let (mut words, mut options) = (args.iter(), true);
+    while let Some(arg) = words.next() {
+        options &= arg != "--";
+        // What git searches for is text, `//TODO` too.
+        if options && searches("grep") && (arg == "-e" || arg == "--regexp") {
+            words.next();
+            continue;
+        }
+        if options && searches("log") && (arg.starts_with("--grep=") || arg.starts_with("--author=")) {
+            continue;
+        }
+        let attached = arg.strip_prefix('-').filter(|flag| !flag.starts_with('-')).and_then(|flag| flag.char_indices().nth(1)).map(|(at, _)| &arg[at + 1..]);
+        let inside = || git && !arg.starts_with('-') && !web(arg) && !may_open_in(arg, cwd, true) && arg.as_bytes().windows(2).any(|pair| pair.iter().all(slash));
+        if away(arg) || attached.is_some_and(away) || arg.match_indices('=').any(|(at, _)| away(&arg[at + 1..])) || inside() {
+            return Some(arg);
+        }
+    }
+    None
+}
+
 /// The resource `az rest` gets a token for when it calls Azure DevOps.
 pub(crate) const AZURE_DEVOPS_RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 
@@ -292,6 +341,64 @@ mod tests {
         let p = plugin(Path::new("/tmp"), &["git"], &[]);
         let args = ["-c".into(), "core.fsmonitor=touch /tmp/wings-pwned".into(), "status".into()];
         assert!(exec(&p, "git", &args, None, EXEC_TIMEOUT, None).unwrap_err().contains("-c"));
+    }
+
+    #[test]
+    fn a_program_has_its_rules_however_windows_lets_it_be_written() {
+        for written in ["git", "GIT", "git.exe", "Git.CMD", "C:/Git/cmd/git.exe"] {
+            assert_eq!(rule_name(written, true), "git", "{written}");
+        }
+        assert_eq!(rule_name("claude-rtk", true), "claude-rtk");
+        assert_eq!(rule_name("GIT", false), "GIT");
+        #[cfg(windows)]
+        {
+            let p = plugin(Path::new("C:\\"), &["GIT", "gh.exe"], &[]);
+            let check = |program: &str, args: &[&str]| exec_check(&p, program, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), None);
+            assert!(check("GIT", &["log", "-ccore.fsmonitor=calc"]).unwrap_err().contains("may not pass"));
+            assert!(check("gh.exe", &["alias", "set", "x", "!calc"]).unwrap_err().contains("own settings"));
+        }
+    }
+
+    #[test]
+    fn an_argument_never_names_another_computer_on_windows() {
+        let found = |program: &str, args: &[&str], cwd: &str| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            assert_eq!(network_path(program, &args, Some(cwd), false), None, "only Windows sends a sign-in");
+            network_path(program, &args, Some(cwd), true).cloned()
+        };
+        for (program, args) in [
+            ("git", &["diff", "--", r"\\server\share\x"][..]),
+            ("git", &["diff", "--", "//server/share/x"]),
+            ("git", &["diff", r"/\server\share\x"]),
+            ("git", &["show", r"\??\UNC\server\share\x"]),
+            ("git", &["fetch", "file://server/share/repo"]),
+            ("git", &["fetch", "FILE:///server/share/repo"]),
+            ("git", &["diff", "--", ":(top)//server/share/x"]),
+            ("git", &["log", r"-O\\server\share\x"]),
+            ("git", &["diff", "-e", "//server/x"]),
+            ("git", &["grep", "-e", "x", "--", "-e", "//server/x"]),
+            ("git", &["grep", "-e", "-e", "//server/x"]),
+            ("claude", &["-p", r"--add-dir=\\server\share"]),
+            ("az", &["devops", "invoke", "--query-parameters", r"a=\\server\x"]),
+            ("gh", &["pr", "view", "//server/x"]),
+        ] {
+            assert!(found(program, args, r"C:\work").is_some(), "{program} {args:?}");
+        }
+        for (program, args) in [
+            ("git", &["diff", "HEAD", "--", r"C:\work\src\a.rs", "src/a.rs", r"src\a.rs", "C:/work/b"][..]),
+            ("git", &["fetch", "--quiet", "--end-of-options", "https://github.com/o/r", "main"]),
+            ("git", &["fetch", "git@github.com:o/r.git", "main"]),
+            ("git", &["grep", "--untracked", "-e", "//TODO", "--", "src"]),
+            ("git", &["log", "--grep=//server/x", "--format=%H//%s"]),
+            ("git", &["show", "origin/main:src/a.rs"]),
+            ("gh", &["pr", "view", "https://github.com/o/r/pull/1", "--json", "title"]),
+            ("az", &["boards", "query", "--wiql", "SELECT x // y"]),
+        ] {
+            assert_eq!(found(program, args, r"C:\work"), None, "{program} {args:?}");
+        }
+        // A project you opened from a share stays open to it.
+        assert_eq!(found("git", &["diff", "--", r"\\nas\code\app\src\a.rs", "//nas/code/app/b"], r"\\nas\code\app"), None);
+        assert!(found("git", &["diff", "--", r"\\nas\other\x"], r"\\nas\code\app").is_some());
     }
 
     #[test]

@@ -1395,7 +1395,7 @@ fn under(mark: u32, node: Node) -> Node {
 /// What a run of tool calls did, by kind: "Ran 2 commands · Read 3 files".
 fn describe(tools: &[&Tool], session: &Session) -> String {
     let kinds: [(&[&str], &str, &str); 8] = [
-        (&["Bash"], "Ran", "command"),
+        (&["Bash", "PowerShell"], "Ran", "command"),
         (&["Read"], "Read", "file"),
         (&["Edit", "MultiEdit", "Write", "NotebookEdit"], "Edited", "file"),
         (&["Grep", "Glob"], "Searched", "time"),
@@ -1624,7 +1624,7 @@ fn body(tool: &Tool, output: Option<(&str, bool)>, ran: Option<u64>, look: crate
             match (&tool.detail, failed) {
                 (Detail::Read(_), false) => body.child(code_view::block(&key, &code_view::unnumbered(output), language)),
                 // What a command printed ends with how it went: it folds to its last lines.
-                _ if matches!(tool.name.as_str(), "Bash" | "Shell") => body.child(code_view::tail_block(&key, output, "")),
+                _ if matches!(tool.name.as_str(), "Bash" | "PowerShell" | "Shell") => body.child(code_view::tail_block(&key, output, "")),
                 _ => body.child(code_view::block(&key, output, "")),
             }
         }
@@ -1778,7 +1778,8 @@ fn option_of(request: &wire::Request, effect: wire::Effect) -> Option<&wire::Req
 
 /// A title with the paths under the chat's folder read from it, as the chat shows paths.
 fn from_folder(title: &str, cwd: &str) -> String {
-    title.replace(&format!(" {}/", cwd.trim_end_matches('/')), " ")
+    let folder = wings_plugin::paths::join(cwd, "");
+    title.replace(&format!(" {folder}"), " ")
 }
 
 /// A card's title without the path of the file, which heads the card's diff.

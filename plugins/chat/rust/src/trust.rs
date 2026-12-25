@@ -138,7 +138,7 @@ pub fn card(c: &Chat) -> Option<Node> {
     };
     let body = [
         text(folder).prop("mono", true).prop("size", "small"),
-        text("Claude Code runs the hooks and MCP servers this folder sets up, and they can run any command on this Mac. Trust it only if it's your own code or comes from someone you trust."),
+        text("Claude Code runs the hooks and MCP servers this folder sets up, and they can run any command on this computer. Trust it only if it's your own code or comes from someone you trust."),
         muted(format!("Claude Code remembers a yes for {covers}, in the terminal and VS Code too. {then}")).prop("size", "small"),
     ];
     let actions = [button("Don't trust", "outline", false, || answer(false)), button("Trust", "default", false, || answer(true))];

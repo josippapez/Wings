@@ -613,6 +613,9 @@ impl Platform for ZoomPlatform {
     fn on_power_mode_change(&self, callback: Box<dyn FnMut()>) {
         self.0.on_power_mode_change(callback)
     }
+    fn set_app_identity(&self, identifier: &str, name: &str) {
+        self.0.set_app_identity(identifier, name)
+    }
     fn show_system_notification(&self, notification: gpui::SystemNotification) {
         self.0.show_system_notification(notification)
     }

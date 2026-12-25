@@ -94,7 +94,7 @@ fn input_of(state: &Value) -> Value {
 
 fn absolute(directory: Option<&str>, file: &str) -> String {
     match directory {
-        Some(dir) if !file.starts_with('/') => format!("{}/{}", dir.trim_end_matches('/'), file),
+        Some(dir) if !crate::is_absolute(file) => format!("{}/{}", dir.trim_end_matches(['/', '\\']), file),
         _ => file.to_string(),
     }
 }

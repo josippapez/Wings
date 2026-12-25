@@ -164,7 +164,7 @@ fn need_of(tool: &Tool, c: &Chat) -> Option<(Need, String, u64)> {
 
 /// What a blocked call asks to do, from its summary ("Bash pnpm test"): "Asks to run pnpm test".
 fn asks(summary: &str) -> String {
-    match summary.strip_prefix("Bash ") {
+    match summary.strip_prefix("Bash ").or_else(|| summary.strip_prefix("PowerShell ")) {
         Some(command) => format!("Asks to run {}", truncate(command, RESULT_KEPT)),
         None if summary.is_empty() => "Asks to go on".to_owned(),
         None => format!("Asks to use {}", truncate(summary, RESULT_KEPT)),

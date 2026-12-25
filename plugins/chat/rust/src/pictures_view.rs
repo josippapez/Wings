@@ -69,7 +69,7 @@ pub fn all(c: &Chat) -> Vec<Picture> {
             Row::Message { pictures: ids, .. } => (ids, "From you".to_owned()),
             Row::Pictures(ids) => (ids, "From Claude".to_owned()),
             Row::Call(tool) => {
-                let target = tool.summary.rsplit('/').next().unwrap_or_default();
+                let target = wings_plugin::paths::name(&tool.summary);
                 (tool.images.as_slice(), format!("From Claude · {} {target}", tool.name).trim_end().to_owned())
             }
             _ => continue,

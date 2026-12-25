@@ -4,7 +4,7 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio},
+    process::{ChildStderr, ChildStdin, ChildStdout, Stdio},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::{
     exec::{allowing_entry, args_check, command, not_allowed},
     manifest::Plugin,
+    started::Started,
 };
 
 /// The longest line a program may print. One stream-json line holds a whole message, tool results and all.
@@ -56,7 +57,7 @@ type Writes = mpsc::Receiver<(String, Written)>;
 /// A program a plugin runs, from before it starts until it ends.
 pub struct Process {
     /// Set once it has started.
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Started>>,
     /// Where writes wait for the writer, which closes the program's input once this is dropped.
     input: Mutex<Option<mpsc::Sender<(String, Written)>>>,
     /// The writes, until the writer takes them when the program starts.
@@ -85,7 +86,7 @@ impl Process {
 
     /// The program's process id while it runs, so Wings can tell which page started a program that calls it.
     pub fn pid(&self) -> Option<u32> {
-        self.child.lock().unwrap().as_ref().map(Child::id)
+        self.child.lock().unwrap().as_ref().map(|started| started.child.id())
     }
 
     /// Whether it was told to stop.
@@ -104,7 +105,7 @@ impl Process {
             let start = Instant::now();
             while start.elapsed() < STOP_GRACE {
                 // One not started yet starts with its input closed, and ends by itself.
-                let running = this.child.lock().unwrap().as_mut().is_some_and(|child| child.try_wait().ok().flatten().is_none());
+                let running = this.child.lock().unwrap().as_mut().is_some_and(|started| started.child.try_wait().ok().flatten().is_none());
                 if !running {
                     return;
                 }
@@ -115,8 +116,8 @@ impl Process {
     }
 
     fn kill(&self) {
-        if let Some(child) = self.child.lock().unwrap().as_mut() {
-            let _ = child.kill();
+        if let Some(started) = self.child.lock().unwrap().as_mut() {
+            started.kill();
         }
     }
 
@@ -204,11 +205,11 @@ pub fn run_under(
     drop(reader);
     // Polled, not waited on, so that `stop` can still reach the child to kill it.
     let status = loop {
-        let mut child = process.child.lock().unwrap();
-        if let Some(status) = child.as_mut().unwrap().try_wait().map_err(|error| error.to_string())? {
+        let mut started = process.child.lock().unwrap();
+        if let Some(status) = started.as_mut().unwrap().child.try_wait().map_err(|error| error.to_string())? {
             break status;
         }
-        drop(child);
+        drop(started);
         thread::sleep(Duration::from_millis(10));
     };
     process.input.lock().unwrap().take();
@@ -282,12 +283,13 @@ fn start(plugin: &Plugin, process: &Process, program: &str, args: &[String], cwd
     if notifications {
         chat_env(&mut command);
     }
-    let mut child = command.stdin(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
+    let mut started = Started::new(command.stdin(Stdio::piped()).spawn().map_err(|error| error.to_string())?);
+    let child = &mut started.child;
     let (stdout, stderr, stdin) = (child.stdout.take().unwrap(), child.stderr.take().unwrap(), child.stdin.take().unwrap());
     if let Some(writes) = process.writes.lock().unwrap().take() {
         thread::spawn(move || writer(stdin, writes));
     }
-    *process.child.lock().unwrap() = Some(child);
+    *process.child.lock().unwrap() = Some(started);
     Ok((stdout, stderr))
 }
 
@@ -407,6 +409,21 @@ mod tests {
         assert_eq!(heard, 3);
         assert_ne!(exit.code, Some(0));
         assert!(start.elapsed() < STOP_GRACE + Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    /// `claude.cmd` is a script that runs the real program. Killing only the script left that running, and its end of the
+    /// pipes held the page that ran it until it ended by itself.
+    #[cfg(windows)]
+    #[test]
+    fn stopping_a_script_stops_what_it_runs() {
+        let p = with_processes(&["cmd /c ping -n 120 127.0.0.1"]);
+        let (done, ended) = mpsc::channel();
+        thread::spawn(move || {
+            let words = args(&["/c", "ping", "-n", "120", "127.0.0.1"]);
+            let _ = done.send(run(&p, &Process::new(), "cmd", &words, &crate::paths::nowhere(), |_| false).map(|exit| exit.code));
+        });
+        let exit = ended.recv_timeout(Duration::from_secs(30)).expect("ping ran on, 120 s of it");
+        assert_ne!(exit, Ok(Some(0)));
     }
 
     #[cfg(unix)]

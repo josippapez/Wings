@@ -38,11 +38,12 @@ pub(super) struct Os {
     /// app's `Config` has them. Without a socket Claude Code is left alone.
     pub(super) socket: Option<PathBuf>,
     pub(super) state: Option<PathBuf>,
-    /// The window's events, to post notifications through when the app runs from its bundle.
+    /// The window's events, to post notifications through when the app runs from its bundle, and on Windows to open things.
     pub(super) bundle: Option<Sender<UiEvent>>,
 }
 
-/// Whether the app runs from its bundle: gpui posts no notifications outside one, and this is the check it makes.
+/// Whether the system takes notifications as the app's own. macOS does from an app that runs from its bundle: gpui posts
+/// none outside one, and this is the check it makes. Windows does once the app has told its identity (`main.rs`).
 #[cfg(target_os = "macos")]
 pub(super) fn in_bundle() -> bool {
     objc2_foundation::NSBundle::mainBundle()
@@ -52,7 +53,7 @@ pub(super) fn in_bundle() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn in_bundle() -> bool {
-    false
+    cfg!(windows)
 }
 
 fn succeeded(what: &str, result: std::io::Result<std::process::ExitStatus>) -> Result<(), String> {
@@ -63,8 +64,20 @@ fn succeeded(what: &str, result: std::io::Result<std::process::ExitStatus>) -> R
     }
 }
 
+impl Os {
+    /// Has gpui open something: on Windows that is a call of the shell's, no program, and gpui makes it off this thread.
+    fn open_on_window(&self, open: impl FnOnce(&mut gpui::App) + Send + 'static) -> Result<(), String> {
+        let sent = self.bundle.as_ref().map(|events| events.try_send(UiEvent::RunQuietly(Box::new(move |_, _, cx| open(cx)))));
+        sent.is_some_and(|sent| sent.is_ok()).then_some(()).ok_or_else(|| "The Wings window is closed or busy".into())
+    }
+}
+
 impl System for Os {
     fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
+        if cfg!(windows) {
+            let file = file.to_owned();
+            return self.open_on_window(move |cx| if reveal { cx.reveal_path(&file) } else { cx.open_with_system(&file) });
+        }
         let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
         if reveal && cfg!(target_os = "macos") {
             command.arg("-R");
@@ -84,6 +97,11 @@ impl System for Os {
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {
+        if cfg!(windows) {
+            // The call that opens an address runs programs and opens folders too, so it only ever gets an address.
+            let url = wings_plugins::fetch::web_address(url).ok_or_else(|| format!("{url} isn't a web address"))?;
+            return self.open_on_window(move |cx| cx.open_url(&url));
+        }
         let opener = if cfg!(target_os = "macos") {
             "open"
         } else {

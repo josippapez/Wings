@@ -48,7 +48,7 @@ thread_local! {
 }
 
 fn claude_md(home: &str) -> String {
-    format!("{}/CLAUDE.md", home.trim_end_matches('/'))
+    wings_plugin::paths::join(home, "CLAUDE.md")
 }
 
 /// The repos of the home `home` among `projects`: those Wings lists by name, and the ones it doesn't any more as missing.
@@ -73,10 +73,10 @@ pub fn heard(projects: &[Value], home: &str) {
 pub fn load() {
     let Some(home) = chat::with(|c| c.home.clone()) else { return };
     task::spawn(async move {
-        let read = |name: &str| host::exec_in(&home, "cat", &[&format!("{}/{name}", home.trim_end_matches('/'))]);
+        let read = |name: &str| host::exec_in(&home, "cat", &[&wings_plugin::paths::join(&home, name)]);
         let instructions_text = instructions::read_outcome(read("CLAUDE.md").await);
         let memory = instructions::read_outcome(read("MEMORY.md").await);
-        let listed = host::exec_in(&home, "ls", &["-1", "-p", &format!("{}/context", home.trim_end_matches('/'))]).await;
+        let listed = host::exec_in(&home, "ls", &["-1", "-p", &wings_plugin::paths::join(&home, "context")]).await;
         let files: Vec<String> = match listed {
             Ok(out) if out["code"].as_i64() == Some(0) => out["stdout"].as_str().unwrap_or_default().lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect(),
             _ => Vec::new(),
@@ -209,11 +209,11 @@ fn files_section(c: &Chat) -> Node {
         return muted("No files yet. What every thread should read goes in the project's context folder.").prop("size", "small").key("context-files");
     }
     let lines = files.iter().map(|name| {
-        // A folder has no file to show in Finder.
+        // A folder has no file to show in the file manager.
         let shown = name.trim_end_matches('/').to_owned();
-        let path = format!("{}/context/{shown}", home.trim_end_matches('/'));
+        let path = wings_plugin::paths::join(&home, &format!("context/{shown}"));
         let line = row().prop("gap", "s").prop("align", "center").key(format!("context-file-{name}")).child(text(shown.as_str()).prop("truncate", true).prop("grow", true).prop("title", shown.as_str()));
-        if name.ends_with('/') { line } else { line.child(button("Show in Finder", "ghost", false, move || reveal(path.clone())).prop("size", "sm")) }
+        if name.ends_with('/') { line } else { line.child(button(format!("Show in {}", wings_plugin::paths::file_manager(&home)), "ghost", false, move || reveal(path.clone())).prop("size", "sm")) }
     });
     rows_card(lines).key("context-files")
 }

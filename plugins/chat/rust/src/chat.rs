@@ -539,7 +539,7 @@ pub fn start() {
     // A commit, checkout or reset in the chat's repo changes which of Claude's edits aren't committed.
     git::on_change(|_, roots| async move {
         let (run, cwd) = with(|c| (c.run, c.cwd.clone()));
-        if roots.iter().any(|root| cwd == *root || cwd.starts_with(&format!("{root}/"))) {
+        if roots.iter().any(|root| wings_plugin::paths::within(root, &cwd)) {
             load_git(run, cwd);
         }
     });
@@ -2726,8 +2726,8 @@ pub fn changes(c: &Chat) -> Option<Summary> {
 /// Whether the full `path` is in the chat's folder and git shows it: tracked, or new and not ignored. Outside a repo, or
 /// before git has answered, every file under the folder counts.
 fn in_folder(c: &Chat, path: &str) -> bool {
-    let inside = crate::edits::relative(&c.cwd, path);
-    inside != path && (c.files.is_empty() || c.files.contains(inside) || c.files.len() >= crate::mentions::MOST_FILES)
+    let Some(inside) = wings_plugin::paths::rest_as_git(&c.cwd, path).filter(|inside| !inside.is_empty()) else { return false };
+    c.files.is_empty() || c.files.contains(&inside) || c.files.len() >= crate::mentions::MOST_FILES
 }
 
 /// The Changes button: the repo's uncommitted changes in the diff viewer, which takes comments. The viewer opens at once and

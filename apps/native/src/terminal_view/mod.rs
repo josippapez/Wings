@@ -600,7 +600,9 @@ impl TerminalView {
         // Windows can't ask the shell, so it is what the shell said, if it says: PowerShell and cmd don't on their own.
         // Elsewhere a program's word, say over ssh, never stands in for the shell's folder.
         if cfg!(windows) {
-            return cwd.or_else(|| self.runtime.folder.lock().unwrap().clone().filter(|path| on_a_drive(path)));
+            // Any program can print a network path, which would get the user's login sent to its server.
+            let safe = |path: &PathBuf| path.to_str().is_some_and(|path| wings_plugins::paths::may_open(path, []));
+            return cwd.or_else(|| self.runtime.folder.lock().unwrap().clone().filter(safe));
         }
         cwd
     }
@@ -716,10 +718,4 @@ impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
-}
-
-/// Whether `path` is on a drive (`C:\...`). Any program can report a folder, and Windows sends the user's login to the
-/// server of a network path (`\\server\share`) as soon as something opens it.
-fn on_a_drive(path: &std::path::Path) -> bool {
-    matches!(path.to_str().map(str::as_bytes), Some([drive, b':', b'\\' | b'/', ..]) if drive.is_ascii_alphabetic())
 }

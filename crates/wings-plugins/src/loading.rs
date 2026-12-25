@@ -18,6 +18,7 @@ use crate::{
         POPOVER_HEIGHT, POPOVER_WIDTH, RESUMABLE_AGENTS, UI_KINDS, VIEW_PLACES,
     },
     panes::plain_word,
+    paths::file_name_ok,
     post::post_entry,
     wings_version,
 };
@@ -111,7 +112,8 @@ pub fn discover(roots: &[PathBuf]) -> HashMap<String, Plugin> {
 pub fn load(dir: &Path) -> Result<Plugin, String> {
     let text = fs::read_to_string(dir.join("wings-plugin.json")).map_err(|e| e.to_string())?;
     let manifest: Manifest = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    if !valid_id(&manifest.id) {
+    // The id names the plugin's folder and its storage files.
+    if !valid_id(&manifest.id) || !file_name_ok(&manifest.id, cfg!(windows)) {
         return Err(format!("invalid id {:?}", manifest.id));
     }
     if manifest.api != API_VERSION {
@@ -127,7 +129,8 @@ pub fn load(dir: &Path) -> Result<Plugin, String> {
 
 /// What an install checks of a manifest past its id, API and Wings version.
 fn checked(dir: &Path, manifest: Manifest) -> Result<Plugin, String> {
-    if !dir.join(manifest.main.trim_start_matches('/')).is_file() {
+    let main = inside_only(&manifest.main, cfg!(windows)).ok_or("main is outside the plugin folder")?;
+    if !dir.join(main).is_file() {
         // A TypeScript plugin's repo holds its source, and its built files come in its release.
         return Err(if dir.join("src").is_dir() {
             format!("{} isn't built. Install the plugin from a release, or run `cargo wings-plugin build` in its folder", manifest.main)
@@ -344,10 +347,17 @@ fn write_file_name_ok(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && !name.starts_with('.') && !name.contains("..") && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// `relative` as it is joined to the plugin folder. On Windows, joining `\\server\share\x` or `C:x` gives that path and not
+/// one in the folder, and the server would get the user's login before anything could check where the path leads.
+fn inside_only(relative: &str, windows: bool) -> Option<&str> {
+    let relative = relative.trim_start_matches('/');
+    (!windows || !(relative.starts_with('\\') || relative.contains(':'))).then_some(relative)
+}
+
 /// A file inside the plugin folder; `None` if the path escapes it (`..`, symlinks out).
 pub fn resolve(dir: &Path, relative: &str) -> Option<PathBuf> {
     let root = dir.canonicalize().ok()?;
-    let path = root.join(relative.trim_start_matches('/')).canonicalize().ok()?;
+    let path = root.join(inside_only(relative, cfg!(windows))?).canonicalize().ok()?;
     path.starts_with(&root).then_some(path)
 }
 
@@ -387,6 +397,33 @@ mod tests {
             assert!(error.contains("writeFiles entry"), "{bad:?}: {error}");
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// On Windows each of these replaces the plugin's folder when joined to it, and installing the plugin would ask the
+    /// server in it for a file, before you approve anything.
+    #[test]
+    fn a_page_on_another_drive_or_server_is_refused_before_the_disk_is_asked() {
+        for path in [r"\\server\share\page.wasm", r"/\server\share\page.wasm", r"\Windows\x", "C:x.wasm", r"C:\x.wasm", "page.wasm:x"] {
+            assert_eq!(inside_only(path, true), None, "{path}");
+        }
+        for path in ["page.wasm", "/dist/native/page.wasm", "//dist/page.wasm"] {
+            assert_eq!(inside_only(path, true), Some(path.trim_start_matches('/')));
+            assert_eq!(inside_only(path, false), Some(path.trim_start_matches('/')));
+        }
+        assert_eq!(inside_only("a:b", false), Some("a:b"), "a name like any other elsewhere");
+        #[cfg(windows)]
+        {
+            let dir = std::env::temp_dir().join(format!("wings-main-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let load_with = |id: &str, main: &str| {
+                let m = serde_json::json!({ "id": id, "name": "T", "version": "1", "api": 1, "main": main });
+                fs::write(dir.join("wings-plugin.json"), m.to_string()).unwrap();
+                load(&dir).err().unwrap()
+            };
+            assert_eq!(load_with("t", r"\\wings.invalid\share\main.wasm"), "main is outside the plugin folder");
+            assert!(load_with("com1", "main.wasm").contains("invalid id"));
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

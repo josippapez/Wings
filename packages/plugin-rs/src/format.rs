@@ -84,9 +84,9 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// The last part of a path, like `repo` for `/Users/me/repo/`. A path with no parts, like `/`, comes back as it is.
+/// The last part of a path, as `paths::name` reads it on either system.
 pub fn basename(path: &str) -> &str {
-    path.split('/').rfind(|part| !part.is_empty()).unwrap_or(path)
+    crate::paths::name(path)
 }
 
 pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

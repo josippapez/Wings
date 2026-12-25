@@ -521,6 +521,21 @@ fn removing_an_account_gives_its_projects_the_default_then_trashes_its_folder() 
 }
 
 #[test]
+fn a_windows_account_folder_goes_first_so_a_missing_trash_changes_nothing() {
+    wings(None);
+    block_on(actions::reload());
+    let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = calls.clone();
+    testing::answer(move |method, _| {
+        seen.borrow_mut().push(method.to_owned());
+        if method == "exec" { Err("trash is not installed or not on PATH".into()) } else { Ok(Value::Null) }
+    });
+    block_on(actions::remove_account("work".into(), r"C:\Users\ada\.claude-work".into()));
+    assert_eq!(*calls.borrow(), ["exec"]);
+    with(|s| assert!(s.action("remove:work").error.as_deref().is_some_and(|why| why.contains(r"Delete the folder yourself") || why.contains("Recycle Bin"))));
+}
+
+#[test]
 fn removing_never_moves_a_folder_that_is_not_the_accounts_own() {
     let calls = wings(None);
     block_on(actions::reload());

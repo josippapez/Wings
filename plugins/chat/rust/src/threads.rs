@@ -237,9 +237,8 @@ pub fn publish() {
 
 /// The thread whose worktree is the folder `cwd`: its id, its home and its entry.
 pub fn thread_at(cwd: &str) -> Option<(String, String, Value)> {
-    let cwd = cwd.trim_end_matches('/');
     kv::entries("thread/").into_iter().find_map(|(key, value)| {
-        if value["worktree"].as_str()?.trim_end_matches('/') != cwd {
+        if !wings_plugin::paths::same(value["worktree"].as_str()?, cwd) {
             return None;
         }
         let id = key.strip_prefix("thread/")?.rsplit_once('/')?.1;

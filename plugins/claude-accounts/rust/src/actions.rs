@@ -1,5 +1,6 @@
 //! What the controls do: the calls to Wings, and loading the accounts again afterwards.
 
+use wings_plugin::paths;
 use crate::{
     accounts::{Project, account_label, load, name_problem},
     state::{Action, Note, with},
@@ -177,18 +178,21 @@ pub fn remove_key(name: &str) -> String {
 /// folder that isn't `~/.claude-<name>` is refused, so the default account's or anything else is never moved.
 pub async fn remove_account(name: String, dir: String) {
     let worked = act(&remove_key(&name), async {
-        if !dir.starts_with('/') || !dir.ends_with(&format!("/.claude-{name}")) {
+        if !paths::is_absolute(&dir) || paths::parent(&dir).is_none() || paths::name(&dir) != format!(".claude-{name}") {
             return Err(format!("Wings didn't list {name}'s folder as ~/.claude-{name}, so it was left alone."));
         }
         let projects: Vec<String> = with(|s| s.data.as_ref().map(|data| data.assigned.iter().filter(|(_, n)| **n == name).map(|(id, _)| id.clone()).collect()))
             .unwrap_or_default();
+        // A stock Windows has no `trash` to run: there the folder goes first, so a failure changes nothing.
+        let windows = paths::is_windows(&dir);
+        if windows {
+            trash(&dir).await.map_err(|why| format!("Couldn't move {dir} to the Recycle Bin ({why}). Delete the folder yourself to remove the account."))?;
+        }
         for project in projects {
             set_account(&project, None).await?;
         }
-        let out = host::exec("trash", &[dir.as_str()]).await?;
-        if out["code"] != 0 {
-            changed().await;
-            return Err(why_not(&out, "The account's folder couldn't be moved to the Trash"));
+        if !windows {
+            trash(&dir).await?;
         }
         changed().await;
         Ok(())
@@ -197,6 +201,15 @@ pub async fn remove_account(name: String, dir: String) {
     if worked {
         with(|s| s.removing = None);
     }
+}
+
+async fn trash(dir: &str) -> Result<(), String> {
+    let out = host::exec("trash", &[dir]).await?;
+    if out["code"] == 0 {
+        return Ok(());
+    }
+    changed().await;
+    Err(why_not(&out, "The account's folder couldn't be moved to the Trash"))
 }
 
 /// Closes the form that adds an account, empty.

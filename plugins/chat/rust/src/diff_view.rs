@@ -285,7 +285,7 @@ fn open(request: &str) {
         })?;
         let Peek::Ready(preview) = &ask.preview else { return None };
         let path = diff_preview::path_of(&ask.input)?;
-        let shown = relative(&c.cwd, path).trim_start_matches('/').to_owned();
+        let shown = wings_plugin::paths::slashed(relative(&c.cwd, path)).trim_start_matches('/').to_owned();
         Some((diff_preview::patch(&shown, preview), shown, c.cwd.clone(), c.folder.clone()))
     });
     if let Some((patch, title, cwd, folder)) = found {

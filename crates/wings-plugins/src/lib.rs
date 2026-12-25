@@ -11,11 +11,15 @@ pub mod links;
 pub mod loading;
 pub mod manifest;
 pub mod panes;
+pub mod paths;
 pub mod permissions;
 pub mod post;
 pub mod process;
+pub mod runnable;
+mod started;
 pub mod store;
 pub mod transcript;
+mod unix_tools;
 
 #[cfg(test)]
 mod shipped;

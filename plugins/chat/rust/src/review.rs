@@ -78,7 +78,7 @@ impl Comment {
 
     /// A chip's label: the file's name and the line.
     pub fn chip(&self) -> String {
-        format!("{}:{}", self.path.rsplit('/').next().unwrap_or(&self.path), self.line)
+        format!("{}:{}", wings_plugin::paths::name(&self.path), self.line)
     }
 
     fn json(&self) -> Value {

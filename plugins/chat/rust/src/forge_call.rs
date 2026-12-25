@@ -206,7 +206,7 @@ pub fn state_of(tool: &Tool, call: &Call) -> Option<State> {
 /// The call a tool is, when it is a `gh` command the cards draw.
 pub fn call_of(tool: &Tool) -> Option<Call> {
     match &tool.detail {
-        Detail::Command(command) if tool.name == "Bash" => parse(command),
+        Detail::Command(command) if crate::session::is_shell(&tool.name) => parse(command),
         _ => None,
     }
 }

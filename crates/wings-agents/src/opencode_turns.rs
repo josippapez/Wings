@@ -114,10 +114,10 @@ impl Turn {
 
 /// `path` as an absolute path: OpenCode gives paths relative to the session's folder or absolute.
 fn absolute(directory: &str, path: &str) -> String {
-    if path.starts_with('/') || directory.is_empty() {
+    if crate::is_absolute(path) || directory.is_empty() {
         return path.to_owned();
     }
-    format!("{}/{}", directory.trim_end_matches('/'), path.trim_start_matches("./"))
+    format!("{}/{}", directory.trim_end_matches(['/', '\\']), path.trim_start_matches("./"))
 }
 
 /// The files a patch names. Only these lines carry paths; the rest is the changes.

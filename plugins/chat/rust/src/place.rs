@@ -276,6 +276,10 @@ fn save_draft() {
 
 /// The saved scripts, each a row that runs it with a button that removes it, then the row (or the form) that adds one.
 fn script_rows(c: &chat::Chat) -> Vec<Node> {
+    // A script runs through `sh`, which a stock Windows doesn't have.
+    if wings_plugin::paths::is_windows(&c.cwd) {
+        return vec![muted("Project scripts don't run on Windows yet.").prop("size", "small").key("place-script-none")];
+    }
     let saved = with(|s| s.scripts.get_or_insert_with(|| prefs::project_scripts().get()).get(&c.cwd).cloned()).unwrap_or_default();
     let mut rows: Vec<Node> = saved
         .into_iter()

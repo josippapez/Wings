@@ -1018,7 +1018,7 @@ pub(crate) use ask::shown;
 use ask::ask_detail;
 #[cfg(any(feature = "chat", test))]
 pub(crate) use tool::doing;
-pub use tool::{Writing, is_subagent_tool, summary};
+pub use tool::{Writing, is_shell, is_subagent_tool, summary};
 use tool::{detail, input_of};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use frames::Place;

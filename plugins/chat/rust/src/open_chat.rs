@@ -37,14 +37,13 @@ fn text(input: &Value, name: &str) -> Option<String> {
 /// The project a name, path or id names, or the caller's own when none is given.
 fn project_of<'a>(projects: &'a [Value], wanted: Option<&str>, caller: &Value) -> Result<&'a Value, String> {
     let field = |project: &Value, key: &str| project[key].as_str().unwrap_or_default().to_owned();
-    let bare = |path: &str| if path.len() > 1 { path.trim_end_matches('/').to_owned() } else { path.to_owned() };
     let list = || projects.iter().map(|project| field(project, "name")).collect::<Vec<_>>().join(", ");
     let Some(wanted) = wanted else {
         // A worktree's project is the folder of its own; the caller's id is found among the projects either way.
         let id = caller["id"].as_str().or_else(|| caller["parentId"].as_str());
         return id.and_then(|id| projects.iter().find(|project| project["id"] == id)).ok_or_else(|| format!("Give project: this call didn't come from a project's terminal. The projects are: {}.", list()));
     };
-    if let Some(found) = projects.iter().find(|project| bare(&field(project, "path")) == bare(wanted) || field(project, "id") == wanted) {
+    if let Some(found) = projects.iter().find(|project| wings_plugin::paths::same(&field(project, "path"), wanted) || field(project, "id") == wanted) {
         return Ok(found);
     }
     let named: Vec<&Value> = projects.iter().filter(|project| field(project, "name").to_lowercase() == wanted.to_lowercase()).collect();

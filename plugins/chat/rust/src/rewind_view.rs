@@ -80,7 +80,7 @@ pub fn dialog(c: &Chat) -> Option<Node> {
 
 /// The files restoring the code writes back, each by its path in the project, with the lines it adds and takes out.
 fn files(check: &Check, cwd: &str) -> Node {
-    let path = |file: &str| file.strip_prefix(cwd).and_then(|inside| inside.strip_prefix('/')).unwrap_or(file).to_owned();
+    let path = |file: &str| crate::edits::relative(cwd, file).to_owned();
     let head = row()
         .prop("gap", "s")
         .prop("align", "baseline")

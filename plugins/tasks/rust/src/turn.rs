@@ -2,6 +2,7 @@
 //! the message arrived, the files the agent edited and the `git commit`s it ran while it worked. At the end, the commits it
 //! made, the files it changed and its last words go on the issue it worked on (`claude_hooks::stop`).
 
+use wings_plugin::paths;
 use crate::domain::{Issue, Status};
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap};
@@ -54,7 +55,7 @@ pub fn note(input: &Value) {
     let (file, command) = match input["tool_name"].as_str() {
         Some("Edit" | "Write" | "MultiEdit") => (tool["file_path"].as_str(), None),
         Some("NotebookEdit") => (tool["notebook_path"].as_str(), None),
-        Some("Bash") => (None, tool["command"].as_str().filter(|c| runs_git_commit(c))),
+        Some("Bash" | "PowerShell") => (None, tool["command"].as_str().filter(|c| runs_git_commit(c))),
         _ => return,
     };
     TURNS.with(|turns| {
@@ -178,8 +179,9 @@ pub fn made_by(commands: &[String], log: &[Commit]) -> Vec<Commit> {
 /// The turn's files from the repo's top: the ones it edited inside the repo, then the ones its commits changed.
 pub fn paths_of(root: &str, edited: &[String], made: &[Commit]) -> Vec<String> {
     let inside = |path: &String| {
-        let relative = path.strip_prefix(root)?.strip_prefix('/')?;
-        (!relative.is_empty() && !relative.split('/').any(|p| p == "..")).then(|| relative.to_owned())
+        // git writes its root and its files with `/`, Claude Code a Windows path with backslashes.
+        let relative = paths::rest_as_git(root, path)?;
+        (!relative.is_empty() && !relative.split('/').any(|p| p == "..")).then(|| relative.into_owned())
     };
     let mut paths: Vec<String> = Vec::new();
     for path in edited.iter().filter_map(inside).chain(made.iter().flat_map(|c| c.files.iter().cloned())) {
@@ -349,6 +351,15 @@ mod tests {
         assert_eq!(made_by(&commands, &log).iter().map(|c| c.hash.as_str()).collect::<Vec<_>>(), ["aaa"]);
         let made = made_by(&commands, &commits_of("ddd\x1fAdd: two files\0\nx/y.rs\0"));
         assert_eq!(paths_of("/w", &["/w/a.rs".into(), "/other/b.rs".into(), "/w/../c.rs".into(), "/wx/d.rs".into(), "/w/a.rs".into()], &made), ["a.rs", "x/y.rs"]);
+    }
+
+    #[test]
+    fn a_windows_file_claude_edited_is_named_as_git_names_it_and_powershell_commits_count() {
+        let edited = [r"C:\Users\me\shop\src\a.rs".to_owned(), r"C:\Users\me\shop-two\b.rs".to_owned(), r"C:\Users\me\shop\..\c.rs".to_owned()];
+        assert_eq!(paths_of("C:/Users/me/shop", &edited, &[]), ["src/a.rs"]);
+        start("win", Turn::default());
+        note(&json!({ "session_id": "win", "tool_name": "PowerShell", "tool_input": { "command": "git commit -m \"Fix: a\"" } }));
+        assert_eq!(end("win").map(|turn| turn.commits.len()), Some(1));
     }
 
     #[test]

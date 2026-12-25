@@ -189,9 +189,22 @@ fn each(accounts: &[Option<String>], task: impl Fn(Option<&str>) -> Result<(), S
     failed.map_or(Ok(()), Err)
 }
 
-/// Whether this is an installed app, `<name>.app/Contents/MacOS/<binary>`, the only copy that may write itself into
-/// the agents' configs on start. A release binary run from `target/` would point them at the build folder.
+/// The program `name` beside `exe`, `<name>.exe` on Windows.
+pub fn beside(exe: &Path, name: &str) -> PathBuf {
+    exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Whether this is an installed app, the only copy that may write itself into the agents' configs on start. A release
+/// binary run from `target/` would point them at the build folder. On the Mac it is `<name>.app/Contents/MacOS/<binary>`.
+/// On Windows Wings is a folder anywhere, so it is any but one Cargo built into, which it marks with these files.
 pub fn installed_app(exe: &Path) -> bool {
+    installed_in(exe, cfg!(windows), |file| file.is_file())
+}
+
+fn installed_in(exe: &Path, windows: bool, is_file: impl Fn(&Path) -> bool) -> bool {
+    if windows {
+        return exe.is_absolute() && !exe.ancestors().skip(1).any(|folder| [".cargo-lock", "CACHEDIR.TAG"].iter().any(|mark| is_file(&folder.join(mark))));
+    }
     let mut parents = exe.ancestors().skip(1);
     let (macos, contents, bundle) = (parents.next(), parents.next(), parents.next());
     macos.and_then(|p| p.file_name()).is_some_and(|n| n == "MacOS")
@@ -201,7 +214,7 @@ pub fn installed_app(exe: &Path) -> bool {
 
 /// The `wings` program beside `exe` in an installed app, the one Claude Code's config points at.
 pub fn installed_wings(exe: &Path) -> Option<PathBuf> {
-    Some(exe.with_file_name("wings")).filter(|wings| installed_app(wings))
+    Some(beside(exe, "wings")).filter(|wings| installed_app(wings))
 }
 
 #[cfg(test)]
@@ -210,13 +223,26 @@ mod tests {
 
     #[test]
     fn only_the_installed_app_connects_the_agents_on_start() {
-        assert!(installed_app(Path::new("/Applications/Wings.app/Contents/MacOS/wings")));
+        let mac = |path: &str| installed_in(Path::new(path), false, |_| false);
+        assert!(mac("/Applications/Wings.app/Contents/MacOS/wings"));
         // A release binary in the build folder, the test harness, or a binary copied anywhere else does not.
         for other in ["/w/apps/desktop/src-tauri/target/release/deps/wings-224b4daf414bfdd7", "/w/target/release/wings", "/usr/local/bin/wings", "/x/MacOS/wings", "wings"] {
-            assert!(!installed_app(Path::new(other)), "{other}");
+            assert!(!mac(other), "{other}");
         }
-        assert_eq!(installed_wings(Path::new("/Applications/W.app/Contents/MacOS/wings-native")), Some("/Applications/W.app/Contents/MacOS/wings".into()));
-        assert_eq!(installed_wings(Path::new("/w/target/release/wings-native")), None);
+    }
+
+    #[test]
+    fn on_windows_any_folder_but_a_cargo_build_is_an_install() {
+        let base = std::env::temp_dir();
+        let marks = [base.join("target").join("CACHEDIR.TAG"), base.join("shared").join("release").join(".cargo-lock")];
+        let installed = |folder: &[&str]| {
+            let exe = folder.iter().fold(base.clone(), |path, part| path.join(part)).join("wings.exe");
+            installed_in(&exe, true, |file| marks.iter().any(|mark| mark == file))
+        };
+        assert!(installed(&["Programs", "Wings"]) && installed(&["Downloads", "wings-windows"]));
+        assert!(!installed(&["target", "release"]) && !installed(&["target", "x86_64-pc-windows-msvc", "debug", "deps"]));
+        assert!(!installed(&["shared", "release"]), "a renamed target folder");
+        assert!(!installed_in(Path::new("wings.exe"), true, |_| false));
     }
 
     #[test]

@@ -663,29 +663,34 @@ fn imports(engine: &wasmtime::Engine) -> wasmtime::Result<Linker<Host>> {
         charge(&mut caller, QUICK_FUEL)?;
         Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64() * 1000.0))
     })?;
-    // debt: UTC where `localtime_r` isn't (Windows).
-    #[cfg(not(unix))]
-    linker.func_wrap("wings", "utc_offset", |mut caller: Caller<'_, Host>, _: f64| -> wasmtime::Result<i32> {
-        charge(&mut caller, QUICK_FUEL)?;
-        Ok(0)
-    })?;
-    #[cfg(unix)]
     linker.func_wrap("wings", "utc_offset", |mut caller: Caller<'_, Host>, ms: f64| -> wasmtime::Result<i32> {
         charge(&mut caller, QUICK_FUEL)?;
-        let at = (ms / 1000.0).floor() as libc::time_t;
-        // SAFETY: `localtime_r` writes the `tm` it is given and keeps neither pointer.
-        let local = unsafe {
-            let mut local = std::mem::zeroed::<libc::tm>();
-            libc::localtime_r(&at, &mut local);
-            local
-        };
-        Ok((local.tm_gmtoff / 60) as i32)
+        Ok(utc_offset((ms / 1000.0).floor() as i64))
     })?;
     linker.func_wrap("wings", "focused", |mut caller: Caller<'_, Host>| {
         charge(&mut caller, QUICK_FUEL)?;
         Ok(caller.data().link.focused() as i32)
     })?;
     Ok(linker)
+}
+
+/// Minutes this computer's clock is ahead of UTC at `at`, in seconds since 1970.
+#[cfg(unix)]
+fn utc_offset(at: i64) -> i32 {
+    let at = at as libc::time_t;
+    // SAFETY: `localtime_r` writes the `tm` it is given and keeps neither pointer.
+    let local = unsafe {
+        let mut local = std::mem::zeroed::<libc::tm>();
+        libc::localtime_r(&at, &mut local);
+        local
+    };
+    (local.tm_gmtoff / 60) as i32
+}
+
+#[cfg(windows)]
+fn utc_offset(at: i64) -> i32 {
+    use chrono::{Offset, TimeZone};
+    chrono::Local.timestamp_opt(at, 0).single().map_or(0, |local| local.offset().fix().local_minus_utc() / 60)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! setup mean the same in both.
 
 pub mod claude_accounts;
+pub mod paths;
 pub mod project_info;
 pub mod spaces;
 pub mod worktree;

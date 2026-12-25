@@ -68,7 +68,7 @@ fn file_card(path: &str) -> Node {
             .child(lead(icon(24, 2.0, &FILE)))
             .child(words)
             .child(button("Open", "outline", false, move || went(host::open_local_file(&to_open))).prop("size", "sm"))
-            .child(button("Show in Finder", "ghost", false, move || went(host::reveal_file(&to_show))).prop("size", "sm")),
+            .child(button(format!("Show in {}", wings_plugin::paths::file_manager(path)), "ghost", false, move || went(host::reveal_file(&to_show))).prop("size", "sm")),
     )
 }
 

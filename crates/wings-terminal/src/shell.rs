@@ -83,12 +83,24 @@ fn windows_shell(env: &[(OsString, OsString)]) -> CommandBuilder {
     match powershell(env, |path| path.symlink_metadata().is_ok()) {
         Some(program) => {
             let mut cmd = CommandBuilder::new(program);
-            cmd.arg("-NoLogo");
+            // The command runs after the profile, so it wraps the prompt the profile set.
+            cmd.args(["-NoLogo", "-NoExit", "-Command", REPORT_FOLDER]);
             cmd
         }
         None => CommandBuilder::new_default_prog(),
     }
 }
+
+/// Has the prompt report the folder the shell is in (OSC 9;9, as Windows Terminal's prompts do), which Windows can't
+/// read off the process: `cd` doesn't move it. The user's prompt, Oh My Posh's or Starship's say, is called first, so it
+/// still sees how the last command ended in `$?`. No `"`, so nothing needs quoting.
+#[cfg(windows)]
+const REPORT_FOLDER: &str = "$global:__wingsPrompt = $function:prompt; function global:prompt { \
+    $shown = & $global:__wingsPrompt; \
+    $at = $executionContext.SessionState.Path.CurrentLocation; \
+    if ($at.Provider.Name -eq 'FileSystem') { \
+        [string][char]27 + ']9;9;' + [char]34 + $at.ProviderPath + [char]34 + [char]27 + '\\' + $shown \
+    } else { $shown } }";
 
 #[cfg(windows)]
 fn powershell(env: &[(OsString, OsString)], exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -151,6 +163,23 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// What only Windows can show: the wrapped prompt reports the folder, and the one it wraps still sees `$?`.
+    #[cfg(windows)]
+    #[test]
+    fn the_prompt_reports_the_folder_and_keeps_yours() {
+        let yours = "function global:prompt { if ($?) { 'ok> ' } else { 'failed> ' } }";
+        let script = format!("{yours}; {REPORT_FOLDER}; Set-Location $env:SystemRoot; Get-Item nothing-here -ErrorAction SilentlyContinue; prompt");
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            send.send(std::process::Command::new("powershell").args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script]).output())
+        });
+        let out = receive.recv_timeout(std::time::Duration::from_secs(60)).expect("PowerShell ended").unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout);
+        let folder = std::env::var("SystemRoot").unwrap();
+        assert!(shown.to_lowercase().contains(&format!("\u{1b}]9;9;\"{}\"\u{1b}\\", folder.to_lowercase())), "{shown:?}");
+        assert!(shown.contains("failed> "), "{shown:?}");
     }
 
     #[cfg(windows)]

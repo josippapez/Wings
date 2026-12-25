@@ -15,7 +15,7 @@ use crate::{host::SessionSource, theme, ui, ui::live};
 
 /// How often the Settings row's fill moves on while it indexes: its layer draws it again this often, and nothing else.
 const STEP: Duration = Duration::from_secs(1);
-const HINT: &str = "Finds a past session from what it was about, not only its words, with a small model on this Mac.";
+const HINT: &str = "Finds a past session from what it was about, not only its words, with a small model on this computer.";
 
 /// The app's side of the semantic index.
 #[derive(Default)]
@@ -34,7 +34,7 @@ impl Workspace {
         else {
             return;
         };
-        let Some(helper) = std::env::current_exe().ok().map(|exe| exe.with_file_name("wings-embed")) else { return };
+        let Some(helper) = std::env::current_exe().ok().map(|exe| wings_connect::register::beside(&exe, "wings-embed")) else { return };
         let semantic = Semantic::open(dir, helper);
         self.sessions.set_semantic(semantic.clone());
         let (tell, told) = async_channel::unbounded::<()>();

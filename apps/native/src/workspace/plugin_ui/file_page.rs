@@ -16,7 +16,7 @@ use crate::{
     fonts::MONO,
     icons::Icon,
     markdown::{self, Block},
-    page::plugin::{Env, LocalFileView, runs_when_opened},
+    page::plugin::{Env, LocalFileView, SHOW_IN_FILE_MANAGER, refused_to_run, runs_when_opened},
     theme,
     ui::{self, Variant},
     workspace::{Workspace, right_stack::Key},
@@ -160,7 +160,7 @@ impl FilePage {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_outside(false, cx))),
                     )
                     .child(
-                        ui::button("file-too-large-reveal", "Show in Finder", Variant::Secondary, false, "Show in Finder")
+                        ui::button("file-too-large-reveal", SHOW_IN_FILE_MANAGER, Variant::Secondary, false, SHOW_IN_FILE_MANAGER)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_outside(true, cx))),
                     ),
             )
@@ -249,7 +249,7 @@ impl Workspace {
     /// The page's buttons: the file in its default app, which refuses what the system would run, or shown in Finder.
     pub(in crate::workspace) fn open_local_file_outside(&mut self, file: &Path, reveal: bool, cx: &mut Context<Self>) {
         let result = if !reveal && runs_when_opened(file) {
-            Err(format!("{} is a program or script, so it isn't opened: show it in Finder instead", file.display()))
+            Err(refused_to_run(file))
         } else {
             self.plugin_env.open_local_file(file, reveal)
         };
@@ -265,7 +265,7 @@ impl Workspace {
             ui::icon_button("file-page-open", Icon::ExternalLink, "Open in default app", ui::ButtonSize::Xs)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_local_file_outside(&open, false, cx)))
                 .into_any_element(),
-            ui::icon_button("file-page-reveal", Icon::FolderOpen, "Show in Finder", ui::ButtonSize::Xs)
+            ui::icon_button("file-page-reveal", Icon::FolderOpen, SHOW_IN_FILE_MANAGER, ui::ButtonSize::Xs)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_local_file_outside(&reveal, true, cx)))
                 .into_any_element(),
         ]

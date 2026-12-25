@@ -64,7 +64,7 @@ mod focus_tests;
 pub mod ui;
 
 pub use calls::{SectionIcon, SectionMark, SectionRow, SectionStatus, SessionParent};
-pub(crate) use calls::{MAX_SHOWN_BYTES, runs_when_opened};
+pub(crate) use calls::{MAX_SHOWN_BYTES, SHOW_IN_FILE_MANAGER, refused_to_run, runs_when_opened};
 pub use env::{
     Access, AgentEntry, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
     PanePort, Project, ProjectHome, Running, SessionEntry, ToolCall,

@@ -356,7 +356,7 @@ impl Setup {
     /// What Claude Code says of where a hook is set, with the user settings file as it is under this account.
     pub fn where_set(&self, detail: &str) -> String {
         match &self.user_dir {
-            Some(dir) => detail.replace("~/.claude/settings.json", &format!("{}/settings.json", dir.trim_end_matches('/'))),
+            Some(dir) => detail.replace("~/.claude/settings.json", &wings_plugin::paths::join(dir, "settings.json")),
             None => detail.to_owned(),
         }
     }
@@ -462,7 +462,7 @@ pub fn source_file(source: &str) -> Option<&'static str> {
 /// `user_dir` once known (Claude Code's own labels say `~/.claude` whatever the account), else the default account's.
 pub fn source_path(source: &str, user_dir: Option<&str>) -> Option<String> {
     match (source, user_dir) {
-        ("userSettings", Some(dir)) => Some(format!("{}/settings.json", dir.trim_end_matches('/'))),
+        ("userSettings", Some(dir)) => Some(wings_plugin::paths::join(dir, "settings.json")),
         _ => source_file(source).map(str::to_owned),
     }
 }
@@ -471,7 +471,8 @@ pub fn source_path(source: &str, user_dir: Option<&str>) -> Option<String> {
 /// first row it lists, `CLAUDE.md` in that folder.
 fn user_dir_of(answer: &Value) -> Option<String> {
     let file = list(&answer["files"]).find(|file| file["kind"] == "user")?;
-    file["path"].as_str()?.strip_suffix("/CLAUDE.md").filter(|dir| !dir.is_empty()).map(str::to_owned)
+    let path = file["path"].as_str().filter(|path| wings_plugin::paths::name(path) == "CLAUDE.md")?;
+    wings_plugin::paths::parent(path).map(str::to_owned)
 }
 
 /// A permission mode as the mode picker names it.

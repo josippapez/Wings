@@ -43,6 +43,8 @@ enum Scanning {
 
 #[derive(Default)]
 struct Page {
+    /// Wings runs on Windows, for the words about this computer.
+    windows: bool,
     /// None before the first load.
     repos: Option<Vec<Repo>>,
     errors: Vec<String>,
@@ -359,20 +361,21 @@ fn repo_section(p: &Page, repo: &Repo, can_open: bool) -> Node {
 /// end, what a scan is doing or found, and the repos it found.
 fn elsewhere_section(p: &Page, found: &[&Repo]) -> Node {
     let at = p.scanned_at;
+    let computer = if p.windows { "PC" } else { "Mac" };
     let note = match &p.scanning {
         Some(Scanning::Finding(count)) => format!("{} files looked at", grouped(*count)),
         Some(Scanning::Checking(count)) => format!("Checking {} for worktrees…", plural(*count, "repo")),
-        None if at == 0.0 => "Finds repos with worktrees anywhere on this Mac, not just your projects. It reads folder names only, and macOS may ask for access to some folders.".into(),
+        None if at == 0.0 => format!("Finds repos with worktrees anywhere on this {computer}, not just your projects. It reads folder names only{}.", if p.windows { "" } else { ", and macOS may ask for access to some folders" }),
         None if !found.is_empty() => format!("Scanned {} · {} with worktrees", ago(at, host::now()), plural(found.len(), "repo")),
         None => format!("Scanned {}. No repo outside your projects has more than one worktree.", ago(at, host::now())),
     };
     let note = muted(note).prop("size", "small");
     let stop = p.scan.clone().map(|scan| small_button("Stop", false, move || scan.stop()));
-    let actions = [Some(small_button(if at == 0.0 { "Scan this Mac" } else { "Scan again" }, p.scanning.is_some(), scan_mac)), stop].into_iter().flatten().collect();
+    let actions = [Some(small_button(if at == 0.0 { format!("Scan this {computer}") } else { "Scan again".to_owned() }, p.scanning.is_some(), scan_mac)), stop].into_iter().flatten().collect();
     stack()
         .key("elsewhere")
         .prop("gap", "s")
-        .child(section_label("Elsewhere on this Mac", None, actions))
+        .child(section_label(&format!("Elsewhere on this {computer}"), None, actions))
         .child(if p.scanning.is_some() { note.prop("numeric", true) } else { note })
         .maybe(p.scan_error.as_ref().map(|error| notice("danger", error)))
         .children(p.other_errors.iter().map(|error| notice("warn", error).key(error)))
@@ -411,6 +414,10 @@ fn view() -> Vec<Node> {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub fn start() {
     wings_plugin::run(view);
+    spawn(async {
+        let windows = host::platform().await == "windows";
+        with(|page| page.windows = windows);
+    });
     host::on_panes(|list| {
         let next = folders(list, "cwd");
         if with(|page| std::mem::replace(&mut page.cwds, next.clone()) != next) {

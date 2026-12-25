@@ -46,7 +46,7 @@ impl Workspace {
             self.switch_row(
                 "follow-system",
                 "Follow the system",
-                "Shows the Light theme while macOS is in light mode, and the theme chosen above while it is in dark \
+                "Shows the Light theme while the system is in light mode, and the theme chosen above while it is in dark \
                  mode (Wings if that is Light).",
                 self.prefs.follow_system,
                 |this, on, cx| this.set_follow_system(on, cx),

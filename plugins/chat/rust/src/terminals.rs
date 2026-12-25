@@ -106,7 +106,7 @@ pub fn from_list(list: &[Value]) -> Vec<Pane> {
     for pane in list {
         let Some(id) = pane["paneId"].as_str() else { continue };
         let cwd = pane["cwd"].as_str().unwrap_or_default();
-        let folder = cwd.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("terminal");
+        let folder = Some(wings_plugin::paths::name(cwd)).filter(|name| !name.is_empty() && *name != "/").unwrap_or("terminal");
         let base: String = folder.chars().map(|ch| if ch.is_whitespace() { '-' } else { ch }).collect();
         let same = |name: &str| name == base || name.strip_prefix(&base).and_then(|n| n.strip_prefix('-')).is_some_and(|n| n.parse::<u32>().is_ok());
         let taken = panes.iter().filter(|other| same(&other.name)).count();

@@ -21,6 +21,7 @@ use wings_agents::{
     history::{Agent, Filter, History, Hit, Results, Role as Speaker, Snippet, highlights, terms},
 };
 use wings_plugins::{
+    panes::{power_shell_line, power_shell_quote},
     manifest::View,
     transcript::{account_of, bring_transcript},
 };
@@ -53,8 +54,14 @@ const OPENCODE_POLL: Duration = Duration::from_secs(1);
 const COPIED: Duration = Duration::from_millis(1500);
 const DAY: u64 = 86_400_000;
 /// Programs that sit at a prompt, which a typed command reaches (the desktop's `isShellCommand`).
+#[cfg(not(windows))]
 pub(super) const SHELLS: [&str; 11] = [
     "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh",
+];
+/// The detector gives Windows' names in lower case without `.exe`.
+#[cfg(windows)]
+pub(super) const SHELLS: [&str; 14] = [
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh", "powershell", "cmd",
 ];
 
 /// A session to continue, and where it started.
@@ -262,37 +269,81 @@ fn resuming(views: &[View], agent: Agent) -> impl Iterator<Item = &View> {
     views.iter().filter(move |view| view.resumes.iter().any(|name| name == agent_key(agent)))
 }
 
-/// The line that continues a session, without its Enter. `None` when `id` isn't one of the agent's: it gets typed into a
-/// shell, so nothing else goes through.
-pub(super) fn resume_command(agent: Agent, id: &str) -> Option<String> {
-    let argv = match agent {
-        Agent::Claude if claude_id(id) => ["claude", "--resume", id],
-        Agent::OpenCode if opencode_id(id) => ["opencode", "--session", id],
-        _ => return None,
+/// The words that continue a session. `None` when `id` isn't one of the agent's: it gets typed into a shell, so nothing
+/// else goes through.
+fn resume_words(agent: Agent, id: &str) -> Option<[&str; 3]> {
+    match agent {
+        Agent::Claude if claude_id(id) => Some(["claude", "--resume", id]),
+        Agent::OpenCode if opencode_id(id) => Some(["opencode", "--session", id]),
+        _ => None,
+    }
+}
+
+/// `words`, the program first, as the line a pane's shell reads. A pane on Windows runs PowerShell.
+fn shell_line(words: &[&str], windows: bool) -> String {
+    if windows {
+        let set = |name: &str| std::env::var_os(name).is_some();
+        power_shell_line(words, &[], set)
+    } else {
+        words.iter().map(|word| shell_quote(word)).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// The line that goes to the folder `dir` and runs `command` there, with the command's Enter at its end if it has one.
+/// Windows PowerShell has no `&&`, and `-LiteralPath` reads `[` in a folder's name as itself.
+pub(super) fn in_folder(dir: &str, command: &str, windows: bool) -> String {
+    if !windows {
+        return format!("cd {} && {command}", shell_quote(dir));
+    }
+    let (command, enter) = match command.strip_suffix('\r') {
+        Some(command) => (command, "\r"),
+        None => (command, ""),
     };
-    Some(argv.map(shell_quote).join(" "))
+    let dir = power_shell_quote(dir);
+    format!("Set-Location -LiteralPath {dir}; if ($?) {{ {command} }}{enter}")
+}
+
+/// The line to copy that resumes a session from any folder, under the `account` it is in if that isn't your usual one.
+/// PowerShell has no variable for one command only, so there it stays set in that terminal.
+fn copied_line(cwd: &str, account: Option<&str>, command: &str, windows: bool) -> String {
+    let command = match account {
+        Some(account) if windows => {
+            format!("$env:CLAUDE_CONFIG_DIR={}; {command}", power_shell_quote(account))
+        }
+        Some(account) => format!("CLAUDE_CONFIG_DIR={} {command}", shell_quote(account)),
+        None => command.to_owned(),
+    };
+    in_folder(cwd, &command, windows)
+}
+
+/// The line that continues a session, without its Enter.
+pub(super) fn resume_command(agent: Agent, id: &str) -> Option<String> {
+    resume_words(agent, id).map(|words| shell_line(&words, cfg!(windows)))
 }
 
 /// The line a restored pane types to continue its saved session, Enter included, as the desktop's `resumeLine`: Claude
 /// Code's with the flags it was started with, unless one holds a control character, which would act as a key press.
 pub(super) fn resume_line(session: &crate::saved::SavedSession) -> Option<String> {
+    resume_line_in(session, cfg!(windows))
+}
+
+fn resume_line_in(session: &crate::saved::SavedSession, windows: bool) -> Option<String> {
     use crate::saved::SessionKind;
     let agent = match session.kind {
         SessionKind::Claude => Agent::Claude,
         SessionKind::Opencode => Agent::OpenCode,
     };
-    let mut line = resume_command(agent, &session.id)?;
+    let mut words = resume_words(agent, &session.id)?.to_vec();
     if agent == Agent::Claude {
-        line = line.replacen("claude", &claude_program(session), 1);
-        push_flags(&mut line, &session.args);
+        words[0] = claude_program(session);
+        words.extend(flags(&session.args));
     }
-    line.push('\r');
-    Some(line)
+    Some(shell_line(&words, windows) + "\r")
 }
 
 /// The command a Claude Code session was started with: its wrapper, like `claude-rtk`, or `claude`.
-fn claude_program(session: &crate::saved::SavedSession) -> String {
-    shell_quote(session.launcher.as_deref().filter(|name| typeable(name)).unwrap_or("claude"))
+fn claude_program(session: &crate::saved::SavedSession) -> &str {
+    session.launcher.as_deref().filter(|name| typeable(name)).unwrap_or("claude")
 }
 
 /// What a restored pane types to bring its agent back: `resume_line`, except for a Claude Code session with no
@@ -308,10 +359,9 @@ pub(super) fn restore_line(
             if session.kind == crate::saved::SessionKind::Claude
                 && !has_transcript(dir, &session.id) =>
         {
-            let mut line = claude_program(session);
-            push_flags(&mut line, &session.args);
-            line.push('\r');
-            Some(line)
+            let mut words = vec![claude_program(session)];
+            words.extend(flags(&session.args));
+            Some(shell_line(&words, cfg!(windows)) + "\r")
         }
         _ => Some(resume),
     }
@@ -328,21 +378,15 @@ fn has_transcript(claude_dir: &Path, id: &str) -> bool {
 }
 
 /// The flags a Claude Code session started with, unless one holds a control character, which would act as a key press.
-fn push_flags(line: &mut String, args: &[String]) {
-    if args.iter().all(|arg| typeable(arg)) {
-        for arg in args {
-            line.push(' ');
-            line.push_str(&shell_quote(arg));
-        }
-    }
+fn flags(args: &[String]) -> impl Iterator<Item = &str> {
+    let typed = args.iter().all(|arg| typeable(arg));
+    args.iter().filter(move |_| typed).map(String::as_str)
 }
 
 /// The line that starts a copy of a session. Only Claude Code can fork.
 pub(super) fn fork_command(agent: Agent, id: &str) -> Option<String> {
     (agent == Agent::Claude && claude_id(id)).then(|| {
-        ["claude", "--resume", id, "--fork-session"]
-            .map(shell_quote)
-            .join(" ")
+        shell_line(&["claude", "--resume", id, "--fork-session"], cfg!(windows))
     })
 }
 
@@ -733,16 +777,17 @@ impl Workspace {
         }
         let cwd = Path::new(&session.cwd);
         let project = self.project_holding(&session.cwd)?;
-        let cd = if cwd == project {
-            String::new()
+        let line = if cwd == project {
+            command
         } else {
-            format!("cd {} && ", shell_quote(&session.cwd))
+            in_folder(&session.cwd, &command, cfg!(windows))
         };
-        Ok((project, format!("{cd}{command}\r")))
+        Ok((project, line + "\r"))
     }
 
     /// The project that holds the folder `cwd`, else a new project made of it.
     fn project_holding(&mut self, cwd: &str) -> Result<PathBuf, String> {
+        self.check_folder(cwd)?;
         let folder = Path::new(cwd);
         match self.holder(folder) {
             Some(path) => Ok(path),
@@ -752,6 +797,17 @@ impl Workspace {
                 Ok(added.path.into())
             }
             None => Err(format!("{cwd} isn't there any more.")),
+        }
+    }
+
+    /// Refuses a session's folder that Windows mustn't be asked about, before a shell or Wings goes there: it comes from
+    /// a file on disk, and on a network path that sends your login to that server.
+    fn check_folder(&self, cwd: &str) -> Result<(), String> {
+        let projects = self.projects.iter().filter_map(|project| project.path.to_str());
+        if wings_spaces::paths::may_open(cwd, projects) {
+            Ok(())
+        } else {
+            Err(format!("{cwd} isn't on a drive or inside a Wings project."))
         }
     }
 
@@ -905,14 +961,18 @@ impl Workspace {
         if !typeable(&session.cwd) {
             return;
         }
+        if let Err(error) = self.check_folder(&session.cwd) {
+            self.show_notice("Couldn't resume the session".into(), error, cx);
+            return;
+        }
         let here = self
             .pane_info
             .get(&pane)
             .and_then(|info| info.cwd.as_deref());
-        let cd = if here == Some(session.cwd.as_str()) {
-            String::new()
+        let line = if here == Some(session.cwd.as_str()) {
+            command
         } else {
-            format!("cd {} && ", shell_quote(&session.cwd))
+            in_folder(&session.cwd, &command, cfg!(windows))
         };
         let account = self
             .panes
@@ -921,7 +981,7 @@ impl Workspace {
         let brought = self.bring_over(session, self.account_dir(account));
         self.close_history(window, cx);
         match brought {
-            Ok(()) => self.type_into(pane, &format!("{cd}{command}\r"), window, cx),
+            Ok(()) => self.type_into(pane, &format!("{line}\r"), window, cx),
             Err(error) => self.show_notice("Couldn't resume the session".into(), error, cx),
         }
     }
@@ -936,14 +996,12 @@ impl Workspace {
             .as_deref()
             .and_then(account_of)
             .filter(|account| Some(*account) != self.sessions.default_account().as_deref())
-            .map(|account| {
-                format!(
-                    "CLAUDE_CONFIG_DIR={} ",
-                    shell_quote(&account.to_string_lossy())
-                )
-            })
-            .unwrap_or_default();
-        let line = format!("cd {} && {account}{command}", shell_quote(&session.cwd));
+            .map(|account| account.to_string_lossy().into_owned());
+        if let Err(error) = self.check_folder(&session.cwd) {
+            self.show_notice("Couldn't copy the command".into(), error, cx);
+            return;
+        }
+        let line = copied_line(&session.cwd, account.as_deref(), &command, cfg!(windows));
         cx.write_to_clipboard(ClipboardItem::new_string(line));
         let id = session.id.clone();
         let Some(sheet) = &mut self.sheet else {
@@ -1958,5 +2016,35 @@ mod tests {
             .collect();
         assert_eq!(marked, ["Fix the", "LOGIN", "fix the", "login"]);
         assert!(highlights(text, &terms("")).is_empty());
+    }
+
+    #[test]
+    fn a_windows_pane_gets_lines_power_shell_reads() {
+        use crate::saved::{SavedSession, SessionKind};
+        let id = "0f8a1c52-3b6d-4e0f-9a47-2c1d5e7f8a90";
+        let session = SavedSession {
+            kind: SessionKind::Claude,
+            id: id.into(),
+            args: vec!["--add-dir".into(), "my docs".into(), "it's; calc".into()],
+            name: None,
+            launcher: Some(r"C:\Program Files\claude.cmd".into()),
+        };
+        assert_eq!(
+            resume_line_in(&session, true).unwrap(),
+            format!(r"& 'C:\Program Files\claude.cmd' --resume {id} --add-dir 'my docs' 'it''s; calc'") + "\r"
+        );
+        // A folder's name stays inside its quotes, whichever of PowerShell's quotes it holds.
+        assert_eq!(
+            in_folder("C:\\a[1]\\x'; calc; \u{2019}", "claude\r", true),
+            "Set-Location -LiteralPath 'C:\\a[1]\\x''; calc; \u{2019}\u{2019}'; if ($?) { claude }\r"
+        );
+        assert_eq!(
+            copied_line(r"C:\w", Some(r"C:\Users\me\.claude work"), "claude", true),
+            r"Set-Location -LiteralPath 'C:\w'; if ($?) { $env:CLAUDE_CONFIG_DIR='C:\Users\me\.claude work'; claude }"
+        );
+        assert_eq!(
+            copied_line("/w", Some("/a b"), "claude", false),
+            "cd /w && CLAUDE_CONFIG_DIR='/a b' claude"
+        );
     }
 }

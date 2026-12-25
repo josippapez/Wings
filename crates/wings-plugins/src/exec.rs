@@ -15,8 +15,11 @@ use std::{
 use serde::Serialize;
 
 use crate::{
-    cli_rules::{api_endpoints_ok, az_reaches_azure_devops_only, command_refused, flag_not_taken, git_args_ok, is_unsafe_flag, jq_reads_env},
+    cli_rules::{api_endpoints_ok, az_reaches_azure_devops_only, command_refused, flag_not_taken, git_args_ok, is_unsafe_flag, jq_reads_env, network_path, rule_name},
     manifest::Plugin,
+    paths::on_a_drive,
+    started::Started,
+    unix_tools,
 };
 
 /// A program Wings runs itself. On Windows, Wings has no console, so one made for a console would open a window for it.
@@ -45,7 +48,7 @@ const EXEC_TIMEOUT_MAX: Duration = Duration::from_secs(300);
 pub fn exec_timeout(requested_ms: Option<u64>) -> Duration {
     requested_ms.map_or(EXEC_TIMEOUT, |ms| Duration::from_millis(ms).clamp(Duration::from_secs(1), EXEC_TIMEOUT_MAX))
 }
-const EXEC_OUTPUT_LIMIT: u64 = 8 * 1024 * 1024;
+pub(crate) const EXEC_OUTPUT_LIMIT: u64 = 8 * 1024 * 1024;
 /// What a plugin's exec rejects with when a program prints more than `EXEC_OUTPUT_LIMIT` bytes to stdout or stderr.
 pub const EXEC_OUTPUT_TOO_LARGE: &str = "Output is larger than 8 MB";
 
@@ -112,7 +115,7 @@ pub fn exec(plugin: &Plugin, program: &str, args: &[String], cwd: Option<&Path>,
 
 /// `exec` with `CLAUDE_CONFIG_DIR` set to `config_dir`, the Claude Code account a command runs under. The host picks it
 /// from an account it knows; a plugin never names the folder. With `on_link`, a link the program opens in a browser goes
-/// to `on_link` instead (`Links`).
+/// to `on_link` instead (`Links`); on Windows, which has no `BROWSER` script, it still opens in the browser.
 #[allow(clippy::too_many_arguments)]
 pub fn exec_under(
     plugin: &Plugin,
@@ -199,20 +202,6 @@ impl Drop for Links {
     }
 }
 
-#[cfg(not(unix))]
-struct Links;
-
-#[cfg(not(unix))]
-impl Links {
-    fn start(_: OnLine) -> std::io::Result<Self> {
-        Err(std::io::Error::other("Wings can't do this on Windows yet"))
-    }
-
-    fn script(&self) -> PathBuf {
-        PathBuf::new()
-    }
-}
-
 /// Everything `exec` checks before it runs a command in `cwd`.
 pub(crate) fn exec_check(plugin: &Plugin, program: &str, args: &[String], cwd: Option<&Path>) -> Result<(), String> {
     if !may_exec(plugin, program, args) {
@@ -230,6 +219,11 @@ pub(crate) fn not_allowed(plugin: &Plugin, program: &str, args: &[String]) -> St
 /// The checks of a command's arguments that hold whatever the manifest allows.
 pub(crate) fn args_check(plugin: &Plugin, program: &str, args: &[String], cwd: Option<&Path>) -> Result<(), String> {
     let id = &plugin.manifest.id;
+    let program = &*rule_name(program, cfg!(windows));
+    // First, on the text alone: the checks after it look at the disk.
+    if let Some(arg) = network_path(program, args, cwd.and_then(Path::to_str), cfg!(windows)) {
+        return Err(format!("{id} may not pass {arg} to {program}: on Windows, a path on another computer sends it your sign-in"));
+    }
     command_refused(id, program, args)?;
     if let Some(flag) = args.iter().find(|a| is_unsafe_flag(program, a)) {
         return Err(format!("{id} may not pass {flag} to {program}"));
@@ -258,18 +252,25 @@ pub(crate) fn run(program: &str, args: &[String], cwd: Option<&Path>, timeout: D
 }
 
 /// `run`, with the links the program opens going to `on_link` (`Links`).
+#[cfg_attr(not(unix), allow(unused_variables))]
 fn run_with(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration, on_line: Option<OnLine>, config_dir: Option<&Path>, on_link: Option<OnLine>) -> Result<ExecResult, String> {
+    if unix_tools::answers(&rule_name(program, cfg!(windows))) {
+        return unix_tools::run(&rule_name(program, true), args, cwd, on_line);
+    }
     let mut cmd = command(program, args, cwd)?;
     if let Some(dir) = config_dir {
         cmd.env("CLAUDE_CONFIG_DIR", dir);
     }
     // Dropped as this returns, which hands on the last links before the answer goes.
+    #[cfg(unix)]
     let links = on_link.map(Links::start).transpose().map_err(|error| format!("couldn't catch the links {program} opens: {error}"))?;
+    #[cfg(unix)]
     if let Some(links) = &links {
         cmd.env("BROWSER", links.script());
     }
     cmd.stdin(Stdio::null());
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut started = Started::new(cmd.spawn().map_err(|e| e.to_string())?);
+    let child = &mut started.child;
     let overflow = Arc::new(AtomicBool::new(false));
     let out_reader = read_pipe(child.stdout.take().unwrap(), on_line.clone(), overflow.clone());
     let err_reader = read_pipe(child.stderr.take().unwrap(), on_line, overflow.clone());
@@ -277,15 +278,15 @@ fn run_with(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duratio
     let status = loop {
         // Checked before the exit status: a program cut off by the closed pipe dies by signal and would look like a failure.
         if overflow.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
+            started.kill();
+            let _ = started.child.wait();
             return Err(EXEC_OUTPUT_TOO_LARGE.into());
         }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = started.child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
         if start.elapsed() > timeout {
-            let _ = child.kill();
+            started.kill();
             return Err(format!("{program} timed out after {}s", timeout.as_secs()));
         }
         // 2 ms: at 20 ms every exec paid ~22 ms of waiting after the program had already finished (measured on echo: 25 ms -> 3 ms).
@@ -300,6 +301,10 @@ fn run_with(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duratio
 
 /// The command for a program a plugin runs, once its arguments have been checked, with stdout and stderr piped.
 pub(crate) fn command(program: &str, args: &[String], cwd: Option<&Path>) -> Result<Command, String> {
+    let rule_name = rule_name(program, cfg!(windows));
+    if unix_tools::answers(&rule_name) {
+        return Err(format!("{program} doesn't run as a program on Windows"));
+    }
     let path = find_program(program).ok_or_else(|| format!("{program} is not installed or not on PATH"))?;
     let mut cmd = quiet(path);
     // The program gets the PATH it was found on: started from the Dock, Wings has only the system's, and what the program
@@ -309,7 +314,11 @@ pub(crate) fn command(program: &str, args: &[String], cwd: Option<&Path>) -> Res
     // runs commands (`diff.external`, `remote.<name>.uploadpack`) when git, or the az, gh and glab that call git, start
     // inside it. git takes this setting only from config a repo can't write, like the command line's.
     cmd.env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "safe.bareRepository").env("GIT_CONFIG_VALUE_0", "explicit");
-    if program == "git" {
+    // cmd.exe, which runs `claude.cmd` and other scripts, looks for a program in the folder it runs in before PATH, so a
+    // project with a `node.exe` in it would run that. This is Windows' own setting against it.
+    #[cfg(windows)]
+    cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+    if rule_name == "git" {
         // Makes git reject abbreviated options outright, on top of the prefix check above.
         cmd.env("GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS", "1");
     }
@@ -390,11 +399,18 @@ fn login_shell_path(shell: &str, timeout: Duration) -> Option<String> {
 }
 
 pub fn find_program(program: &str) -> Option<PathBuf> {
-    if program.contains(['/', '\\']) {
-        return None;
+    candidates(program, std::env::split_paths(&search_path()), cfg!(windows)).into_iter().find(|p| p.is_file())
+}
+
+/// Where `program` may be, in the order the folders on PATH give. On Windows a folder on PATH that isn't a full path is
+/// skipped, since it is one inside whatever folder Wings runs in, and so is a name with a drive, which would replace the folder.
+fn candidates(program: &str, path: impl IntoIterator<Item = PathBuf>, windows: bool) -> Vec<PathBuf> {
+    if program.contains(['/', '\\']) || windows && program.contains(':') {
+        return Vec::new();
     }
-    let names: Vec<String> = if cfg!(windows) { vec![format!("{program}.exe"), format!("{program}.cmd")] } else { vec![program.into()] };
-    std::env::split_paths(&search_path()).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| p.is_file())
+    let names: Vec<String> = if windows { vec![format!("{program}.exe"), format!("{program}.cmd")] } else { vec![program.into()] };
+    let full = |dir: &PathBuf| !windows || dir.to_str().is_none_or(|dir| on_a_drive(dir) || dir.starts_with(r"\\"));
+    path.into_iter().filter(full).flat_map(|dir| names.iter().map(move |n| dir.join(n)).collect::<Vec<_>>()).collect()
 }
 
 #[cfg(test)]
@@ -439,6 +455,49 @@ mod tests {
         for path in [quick, background, hung] {
             let _ = fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn a_program_on_windows_never_comes_from_the_folder_wings_runs_in() {
+        let path = ["", ".", "node_modules/.bin", r"tools\bin", "C:", "C:tools", r"\tools", r"C:\Git\cmd", r"\\nas\tools"].map(PathBuf::from);
+        let found = candidates("git", path.clone(), true);
+        assert_eq!(found, [r"C:\Git\cmd", r"\\nas\tools"].map(|dir| ["git.exe", "git.cmd"].map(|name| Path::new(dir).join(name))).concat());
+        assert_eq!(candidates("git", path.clone(), false).len(), path.len(), "PATH as it is elsewhere");
+        for name in ["C:evil", "a/b", r"a\b"] {
+            assert!(candidates(name, path.clone(), true).is_empty(), "{name}");
+        }
+    }
+
+    /// A project can hold a program with the name of one a script runs, and cmd.exe would take that one.
+    #[cfg(windows)]
+    #[test]
+    fn a_script_does_not_run_a_program_from_the_project_folder() {
+        let dir = std::env::temp_dir().join(format!("wings-exec-project-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("wings-planted.cmd"), "@echo planted\r\n").unwrap();
+        let p = plugin(Path::new("C:\\"), &["cmd"], &[]);
+        let out = exec(&p, "cmd", &["/c".into(), "wings-planted".into()], Some(&dir), EXEC_TIMEOUT, None).unwrap();
+        assert!(out.code != Some(0) && !out.stdout.contains("planted"), "{out:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `claude.cmd` and `az.cmd` are read by cmd.exe, which ends a value at a quote and runs what comes after `&`.
+    #[cfg(windows)]
+    #[test]
+    fn a_script_gets_each_argument_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("wings-exec-script-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let me = std::env::current_exe().unwrap();
+        fs::write(dir.join("wings-said.cmd"), format!("@\"{}\" --exact panes::tests::says_its_arguments %*\r\n", me.display())).unwrap();
+        for value in ["plain", "a b", "x\" & echo pwned & \"", "x\"&calc", "%PATH%", "%CMDCMDLINE:~-1%&calc", "50% & 60%", "a^b|c>d<e", "C:\\dir\\", "a b\\", "it's"] {
+            let said = dir.join("said.json");
+            let mut cmd = quiet(dir.join("wings-said.cmd"));
+            let status = cmd.arg(value).env(crate::panes::tests::SAID, &said).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+            let heard: Vec<String> = serde_json::from_str(&fs::read_to_string(&said).unwrap_or_else(|_| panic!("{value}: {status}"))).unwrap();
+            assert_eq!(heard, [value]);
+            fs::remove_file(&said).unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

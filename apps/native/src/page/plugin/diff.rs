@@ -45,7 +45,8 @@ impl Shared {
                     plugin_id: this.config.id.clone(),
                     title,
                     subtitle: diff::text(params.get("subtitle"), 200),
-                    cwd: diff::text(params.get("cwd"), 1000),
+                    // The files of the patch are read from it as the diff is on screen.
+                    cwd: Some(diff::text(params.get("cwd"), 1000)).filter(|cwd| access.may_look_at(cwd)).unwrap_or_default(),
                     refresh: params.get("refresh") == Some(&Value::Bool(true)),
                     sidebar: Some(diff::text(params.get("sidebar"), 100))
                         .filter(|id| !id.is_empty()),

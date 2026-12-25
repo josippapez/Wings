@@ -57,7 +57,8 @@ pub fn inside(repo: &Path, path: &str) -> Result<PathBuf, String> {
     if !file.is_file() {
         return Err(format!("{path} isn't a file"));
     }
-    Ok(file)
+    // An editor, which a file of the diff opens in, can't read Windows' `\\?\` form.
+    Ok(wings_plugins::paths::plain(&file))
 }
 
 /// `inside`, from a folder that isn't known to be a repository yet.

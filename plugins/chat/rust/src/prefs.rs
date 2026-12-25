@@ -427,7 +427,7 @@ pub fn project_scripts() -> Setting<ProjectScripts> {
 /// What a chat in the folder `cwd` sets Claude Code's `ENABLE_TOOL_SEARCH` to as it starts: the choice of the project it is in,
 /// else every chat's. A worktree goes by the project it is one of. None leaves Claude Code's own setting.
 pub fn tool_search(all: &str, own: &ProjectTools, projects: &[Value], cwd: &str) -> Option<&'static str> {
-    let holds = |path: &str| cwd == path || cwd.strip_prefix(path.trim_end_matches('/')).is_some_and(|rest| rest.starts_with('/'));
+    let holds = |path: &str| wings_plugin::paths::within(path, cwd);
     let project = projects.iter().filter(|project| project["path"].as_str().is_some_and(holds)).max_by_key(|project| project["path"].as_str().map_or(0, str::len));
     let id = project.and_then(|project| project["parentId"].as_str().or(project["id"].as_str()));
     match id.and_then(|id| own.get(id)).map_or(all, String::as_str) {

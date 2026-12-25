@@ -8,7 +8,24 @@ use wings_plugins::permissions::may_use_local_files;
 use super::Access;
 use crate::page::plugin::LocalFileView;
 
-/// Kinds of file the system runs or installs when it opens them. Never opened for a plugin, whatever its permission.
+/// The system's file manager as Wings' own texts name it, and what a button that shows a file there says.
+const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
+    "Finder"
+} else if cfg!(windows) {
+    "File Explorer"
+} else {
+    "the file manager"
+};
+pub const SHOW_IN_FILE_MANAGER: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in File Explorer"
+} else {
+    "Show in file manager"
+};
+
+/// Kinds of file the system runs or installs when it opens them, on Windows with those `wings_plugins::runnable` lists.
+/// Never opened for a plugin, whatever its permission.
 const RUNS: &[&str] = &[
     "app", "command", "terminal", "tool", "workflow", "action", "scpt", "scptd", "applescript", "sh", "bash", "zsh", "pkg", "mpkg", "dmg", "jar", "webloc",
     "inetloc", "url", "desktop", "exe", "msi", "bat", "cmd", "ps1", "vbs", "lnk", "appimage", "saver", "prefpane", "workflowx", "shortcut",
@@ -26,7 +43,8 @@ fn file_of(access: &Access, call: &str, params: &Value, folders: bool) -> Result
         return Err(format!("{call} needs the file's full path"));
     }
     let what = if folders { "a file or folder" } else { "a file" };
-    asked.canonicalize().ok().filter(|file| file.is_file() || (folders && file.is_dir())).ok_or_else(|| format!("{path} isn't {what}"))
+    let real = Some(asked).filter(|_| access.may_look_at(path)).and_then(|asked| wings_plugins::paths::canonical(asked).ok());
+    real.filter(|file| file.is_file() || (folders && file.is_dir())).ok_or_else(|| format!("{path} isn't {what}"))
 }
 
 /// `registerImageFile`: `id` and `path`. Reads the picture (png, jpeg, gif or webp of up to 5 MB, by its first bytes, not
@@ -111,10 +129,19 @@ pub const MAX_SHOWN_BYTES: u64 = 1024 * 1024;
 
 /// Whether the system would run or install `file` when it opens it: a kind in `RUNS`, or anything that can execute.
 pub fn runs_when_opened(file: &std::path::Path) -> bool {
-    let runs = file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| RUNS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
+    let ext = file.extension().and_then(|ext| ext.to_str());
+    let runs = ext.is_some_and(|ext| RUNS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
+    #[cfg(windows)]
+    let runs = runs || wings_plugins::runnable::windows_runs(ext.unwrap_or_default(), &std::env::var("PATHEXT").unwrap_or_default());
     #[cfg(unix)]
     let runs = runs || std::fs::metadata(file).is_ok_and(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0);
     runs
+}
+
+/// Why a file `runs_when_opened` finds isn't opened.
+pub fn refused_to_run(file: &std::path::Path) -> String {
+    let why = if cfg!(windows) && file.extension().is_none_or(|ext| ext.is_empty()) { "has no file extension" } else { "is a program or script" };
+    format!("{} {why}, so it isn't opened: show it in {FILE_MANAGER} instead", file.display())
 }
 
 /// What the window shows of `file` itself, read here (off the window's thread), or None when it goes to the default app:
@@ -155,13 +182,17 @@ fn shown_in_wings(file: &std::path::Path) -> Option<LocalFileView> {
 pub(super) fn open(access: &Access, params: &Value, reveal: bool) -> Result<String, String> {
     let file = file_of(access, if reveal { "revealFile" } else { "openLocalFile" }, params, reveal)?;
     if !reveal {
-        if runs_when_opened(&file) {
-            return Err(format!("{} is a program or script, so it isn't opened: show it in Finder instead", file.display()));
-        }
-        if let Some(view) = shown_in_wings(&file) {
-            if access.env.show_local_file(&file, view).is_ok() {
-                return Ok("null".into());
+        let runs = runs_when_opened(&file);
+        // What Windows runs includes a project's own source, `.js` and `.py`, which Wings only shows as text.
+        if !runs || cfg!(windows) {
+            if let Some(view) = shown_in_wings(&file) {
+                if access.env.show_local_file(&file, view).is_ok() {
+                    return Ok("null".into());
+                }
             }
+        }
+        if runs {
+            return Err(refused_to_run(&file));
         }
     }
     access.env.open_local_file(&file, reveal)?;

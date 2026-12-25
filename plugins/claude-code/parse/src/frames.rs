@@ -639,7 +639,7 @@ pub fn action(tool: &str) -> ToolAction {
     match tool {
         "Read" | "NotebookRead" => ToolAction::Read,
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ToolAction::Edit,
-        "Bash" | "BashOutput" | "KillShell" => ToolAction::Run,
+        "Bash" | "PowerShell" | "BashOutput" | "KillShell" => ToolAction::Run,
         "Grep" | "Glob" => ToolAction::Search,
         "WebFetch" => ToolAction::Fetch,
         "WebSearch" => ToolAction::Web,
@@ -671,12 +671,12 @@ fn request(asked: &Permission, now: u64) -> wire::Request {
         edit: edit_key(tool).map(|key| wire::EditField {
             key: key.into(),
             label: match tool.as_str() {
-                "Bash" => "Command",
+                tool if crate::is_shell(tool) => "Command",
                 "Write" => "File content",
                 _ => "New text",
             }
             .into(),
-            lines: if tool == "Bash" { 3 } else { 8 },
+            lines: if crate::is_shell(tool) { 3 } else { 8 },
         }),
         url: None,
     };
@@ -748,7 +748,7 @@ fn request(asked: &Permission, now: u64) -> wire::Request {
 pub fn ask_title(tool: &str, input: &Value) -> String {
     let on_file = |verb: &str, key: &str| input[key].as_str().map_or_else(|| format!("Claude wants to {verb} a file"), |path| format!("Claude wants to {verb} {path}"));
     match tool {
-        "Bash" => "Claude wants to run a command".into(),
+        tool if crate::is_shell(tool) => "Claude wants to run a command".into(),
         "Edit" | "MultiEdit" => on_file("edit", "file_path"),
         "NotebookEdit" => on_file("edit", "notebook_path"),
         "Write" => on_file("write", "file_path"),

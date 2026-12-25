@@ -55,7 +55,7 @@ async fn project_files(home: &str, claude_md: bool) -> String {
         if name == "CLAUDE.md" && !claude_md {
             continue;
         }
-        if let Ok(Some(text)) = crate::instructions::read_outcome(host::exec_in(home, "cat", &[&format!("{}/{name}", home.trim_end_matches('/'))]).await)
+        if let Ok(Some(text)) = crate::instructions::read_outcome(host::exec_in(home, "cat", &[&wings_plugin::paths::join(home, name)]).await)
             && !text.trim().is_empty()
         {
             out.push_str(&format!("\n\n{label}:\n{}", text.trim_end()));
@@ -66,10 +66,10 @@ async fn project_files(home: &str, claude_md: bool) -> String {
 
 /// The role, for a session that runs in a home's folder or in a thread's worktree.
 async fn session_start(input: Value, _: Value) -> Option<Say> {
-    let cwd = input["cwd"].as_str()?.trim_end_matches('/');
+    let cwd = input["cwd"].as_str().map(wings_plugin::paths::trim)?;
     let projects = host::projects().await.ok()?;
     let projects = projects.as_array()?;
-    let Some(home) = projects.iter().find(|project| project["home"].is_object() && project["path"].as_str().is_some_and(|path| path.trim_end_matches('/') == cwd)) else {
+    let Some(home) = projects.iter().find(|project| project["home"].is_object() && project["path"].as_str().is_some_and(|path| wings_plugin::paths::same(path, cwd))) else {
         let (_, home_id, thread) = crate::threads::thread_at(cwd)?;
         let home = projects.iter().find(|project| project["home"].is_object() && project["id"] == home_id.as_str())?;
         let said = thread_role(thread["title"].as_str().unwrap_or_default(), home["name"].as_str().unwrap_or_else(|| basename(&home_id)));

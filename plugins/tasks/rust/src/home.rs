@@ -1,6 +1,7 @@
 //! Where a project's issues live. A worktree Wings made for an agent is a project of its own, but its issues belong to the
 //! project it is a worktree of: one store, one set of keys, one sidebar section.
 
+use wings_plugin::paths;
 use serde_json::Value;
 use wings_plugin::host;
 
@@ -35,8 +36,8 @@ pub async fn home_of(project: &Value) -> Home {
 
 /// The project `reference` names, by folder path, id or name (any case), for reading another project's issues.
 pub fn pick_project<'a>(projects: &'a [Value], reference: &str) -> Result<&'a Value, String> {
-    let want = reference.trim().trim_end_matches('/');
-    if let Some(found) = projects.iter().find(|p| field(p, "path").trim_end_matches('/') == want || field(p, "id") == want) {
+    let want = paths::trim(reference.trim());
+    if let Some(found) = projects.iter().find(|p| paths::same(&field(p, "path"), want) || field(p, "id") == want) {
         return Ok(found);
     }
     let named: Vec<&Value> = projects.iter().filter(|p| p["parentId"].is_null() && field(p, "name").to_lowercase() == want.to_lowercase()).collect();

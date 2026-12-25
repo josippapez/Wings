@@ -755,6 +755,10 @@ impl Server {
             // The CLI sends files as absolute paths; anything else is a GitHub link.
             "install" => {
                 let source = arg("source");
+                if Path::new(&source).is_absolute() {
+                    let projects = self.env.on_window(WINDOW_WAIT, |workspace, _, _| workspace.spaces.spaces())?;
+                    named_path(&source, &projects, cfg!(windows))?;
+                }
                 Some(if Path::new(&source).is_absolute() {
                     wings_plugins::store::read_package(Path::new(&source))
                         .map(|bytes| (bytes, wings_plugins::store::Source::File))?
@@ -788,6 +792,7 @@ impl Server {
                 }
                 // `cargo wings-plugin dev` sends this after each build. Linking a linked folder again is the reload.
                 "link" => {
+                    named_path(&folder, &workspace.spaces.spaces(), cfg!(windows))?;
                     let linked = workspace.link_plugin(Path::new(&folder), window, cx)?;
                     if linked.review {
                         workspace.review_plugin(&linked.view.manifest.id, window, cx);
@@ -1056,12 +1061,35 @@ impl Host for NativeHost<'_> {
     }
 }
 
+/// Refuses a path a `wings plugin` command names that Windows mustn't be asked about, before anything is: on a network
+/// path it would send the user's login to that server (`paths::may_open`).
+fn named_path(path: &str, projects: &[Space], windows: bool) -> Result<(), String> {
+    if wings_spaces::paths::may_open_in(path, projects.iter().map(|space| space.path.as_str()), windows) {
+        Ok(())
+    } else {
+        Err(format!("{path} isn't on a drive or inside a Wings project"))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_plugin_command_opens_a_network_path_only_inside_a_project() {
+    let open = [wings_spaces::spaces::new_space(r"\\nas\code\app")];
+    for path in [r"C:\plugins\p.wings-plugin", r"\\nas\code\app\p"] {
+        assert!(named_path(path, &open, true).is_ok(), "{path}");
+    }
+    for path in [r"\\server\share\p.wings-plugin", "//server/share/p"] {
+        assert!(named_path(path, &open, true).is_err(), "{path}");
+        assert!(named_path(path, &open, false).is_ok(), "{path}: the Mac reads it as ever");
+    }
+}
+
 // ---- Connecting Claude Code ----
 
 /// The `wings` program Claude Code's config points at: the one beside this app's binary.
 pub(super) fn wings_program() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.with_file_name("wings")).filter(|wings| wings.is_file())
+    Some(register::beside(&exe, "wings")).filter(|wings| wings.is_file())
 }
 
 /// Who is signed in to the account a status line came from. A status comes every few seconds from every session and

@@ -73,6 +73,8 @@ pub enum Error {
     BadBody,
     /// The service that answered is not the one `service.json` names.
     Mismatch,
+    /// The process `service.json` names is gone.
+    NotRunning,
 }
 
 impl fmt::Display for Error {
@@ -87,6 +89,7 @@ impl fmt::Display for Error {
             Error::Status(code) => write!(f, "service answered {code}"),
             Error::BadBody => f.write_str("unexpected answer from the service"),
             Error::Mismatch => f.write_str("the service is not the registered one"),
+            Error::NotRunning => f.write_str("OpenCode isn't running"),
         }
     }
 }
@@ -144,7 +147,19 @@ pub fn service_path() -> Option<PathBuf> {
 
 fn read_service() -> Result<Service, Error> {
     let text = std::fs::read_to_string(service_path().ok_or(Error::NoService)?).map_err(|_| Error::NoService)?;
-    Service::parse(&text)
+    let service = Service::parse(&text)?;
+    // A connection to a port nobody listens on is refused at once, but Windows tries again until it times out.
+    if cfg!(windows) && !alive(service.pid) {
+        return Err(Error::NotRunning);
+    }
+    Ok(service)
+}
+
+fn alive(pid: u32) -> bool {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[pid]), true, sysinfo::ProcessRefreshKind::nothing());
+    system.process(pid).is_some()
 }
 
 /// A client for the service `service.json` names, for the history search. Never starts opencode. A page of
@@ -1012,6 +1027,16 @@ mod tests {
     };
 
     const SERVICE: &str = r#"{"id":"253f","version":"2.0.27","url":"http://127.0.0.1:49374","pid":31204,"password":"hunter2-secret"}"#;
+
+    #[test]
+    fn a_service_whose_process_is_gone_reads_as_not_running() {
+        assert!(alive(std::process::id()));
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" }).args(cfg!(windows).then_some(["/c", "exit"]).into_iter().flatten()).spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        drop(child);
+        assert!(!alive(pid));
+    }
 
     #[test]
     fn a_placeholder_title_is_no_title() {

@@ -169,6 +169,10 @@ impl Shared {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("{method} needs a path"))?
                 .to_owned();
+            // `~` is the home folder, which a scan reads as.
+            if !path.starts_with('~') && !access.may_look_at(&path) {
+                return Err(format!("There's no file or folder at {path}"));
+            }
             let work = Work::of(method, &params)?;
             let stream = params.get("stream") == Some(&Value::Bool(true));
             let flag = Arc::new(AtomicBool::new(false));

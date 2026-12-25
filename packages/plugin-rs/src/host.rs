@@ -647,6 +647,12 @@ pub fn close_pane(pane: &str) -> Pending<Result<Value, String>> {
     call("closePane", json!({ "paneId": pane }))
 }
 
+/// `wings.platform`: the system Wings runs on, `macos`, `windows` or `linux`, for words that name a thing of one system
+/// where no path says which (`paths` reads it from a path). A Wings without the call is a Mac's.
+pub async fn platform() -> String {
+    call("platform", json!({})).await.ok().and_then(|answer| answer.as_str().map(str::to_owned)).unwrap_or_else(|| "macos".to_owned())
+}
+
 /// `wings.disks`: the disks Finder shows, each with its `name`, `mount`, `total` and `free`.
 pub fn disks() -> Pending<Result<Value, String>> {
     call("disks", json!({}))

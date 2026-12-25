@@ -23,5 +23,5 @@ pub mod usage;
 mod frames_tests;
 
 pub use said::{ATTACHED_MANY, ATTACHED_ONE, RELAYED, Said, allowed, relayed_note, said, said_or_finished};
-pub use tool::{is_subagent_tool, summarized, summary};
+pub use tool::{is_shell, is_subagent_tool, summarized, summary};
 pub use types::*;

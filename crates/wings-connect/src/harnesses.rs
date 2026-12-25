@@ -41,7 +41,15 @@ struct Harness {
     /// Run after the program name.
     login: &'static str,
     install: &'static str,
+    /// Typed into Windows PowerShell 5.1 instead: the vendor's own command for it.
+    windows_install: &'static str,
     docs: &'static str,
+}
+
+impl Harness {
+    fn install_line(&self, windows: bool) -> &'static str {
+        if windows { self.windows_install } else { self.install }
+    }
 }
 
 /// Status commands and their output, from each CLI's docs or source (the desktop's table):
@@ -63,6 +71,7 @@ const HARNESSES: [Harness; 6] = [
         read: |_, _| (Auth::Unknown, None),
         login: "acp --login",
         install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        windows_install: "irm https://antigravity.google/cli/install.ps1 | iex",
         docs: "https://antigravity.google/docs/getting-started",
     },
     Harness {
@@ -75,6 +84,7 @@ const HARNESSES: [Harness; 6] = [
         read: read_claude,
         login: "auth login",
         install: "curl -fsSL https://claude.ai/install.sh | bash",
+        windows_install: "irm https://claude.ai/install.ps1 | iex",
         docs: "https://code.claude.com/docs/en/setup",
     },
     Harness {
@@ -87,6 +97,7 @@ const HARNESSES: [Harness; 6] = [
         read: read_codex,
         login: "login",
         install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        windows_install: "powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
         docs: "https://developers.openai.com/codex/cli",
     },
     Harness {
@@ -100,6 +111,7 @@ const HARNESSES: [Harness; 6] = [
         read: |_, _| (Auth::Unknown, None),
         login: "login",
         install: "curl https://cursor.com/install -fsS | bash",
+        windows_install: "irm 'https://cursor.com/install?win32=true' | iex",
         docs: "https://cursor.com/docs/cli/overview",
     },
     Harness {
@@ -112,6 +124,7 @@ const HARNESSES: [Harness; 6] = [
         read: read_grok,
         login: "login",
         install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+        windows_install: "irm https://x.ai/cli/install.ps1 | iex",
         docs: "https://github.com/xai-org/grok-build",
     },
     Harness {
@@ -124,6 +137,7 @@ const HARNESSES: [Harness; 6] = [
         read: read_opencode,
         login: "auth login",
         install: "curl -fsSL https://opencode.ai/install | bash",
+        windows_install: "npm install -g @opencode/cli",
         docs: "https://opencode.ai/docs/",
     },
 ];
@@ -323,7 +337,7 @@ fn check(lookup: &Lookup, h: &Harness) -> HarnessStatus {
         account: None,
         note: None,
         login: format!("{program} {}", h.login),
-        install: h.install.into(),
+        install: h.install_line(cfg!(windows)).into(),
         docs: h.docs.into(),
     };
     let Some((_, path)) = found else {
@@ -585,5 +599,14 @@ exec sleep 30"#;
         );
         assert_eq!(grok.version.as_deref(), Some("1.0.0"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn windows_gets_each_vendors_own_install_command() {
+        for h in &HARNESSES {
+            let line = h.install_line(true);
+            assert!(!line.contains("&&") && !line.contains("bash") && !line.contains(".sh"), "{line}");
+            assert!(h.install_line(false).starts_with("curl "), "{}", h.id);
+        }
     }
 }

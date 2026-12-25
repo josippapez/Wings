@@ -492,9 +492,9 @@ pub fn menu(c: &Chat) -> Option<Node> {
         }
     }
     // A file a reply names: its path, which Wings 0.2.244 and later send.
-    if let Some(path) = at["link"]["href"].as_str().filter(|href| href.starts_with('/')) {
+    if let Some(path) = at["link"]["href"].as_str().filter(|href| wings_plugin::paths::is_absolute(href)) {
         let (shown, copied) = (path.to_owned(), path.to_owned());
-        rows.push(button("Show in Finder", "ghost", false, move || {
+        rows.push(button(format!("Show in {}", wings_plugin::paths::file_manager(path)), "ghost", false, move || {
             drop(host::reveal_file(&shown));
             close_menu();
         }).key("reveal-file"));

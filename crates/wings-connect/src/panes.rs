@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 use wings_agents::detect::{Agent, AgentState};
 use wings_spaces::{
+    paths,
     spaces::{Made, Space},
     worktree::Checkout,
 };
@@ -285,7 +286,7 @@ pub fn call_tool(host: &dyn Host, name: &str, args: &Value, caller: &dyn Fn() ->
                     reply["reusedTab"] = json!(true);
                 }
                 if let (true, Ok(exe)) = (opened.ran, std::env::current_exe()) {
-                    reply["waitCommand"] = json!(format!("'{}' wait {}", wait_program(exe).display(), opened.pane_id));
+                    reply["waitCommand"] = json!(wait_command(&wait_program(exe), &opened.pane_id, cfg!(windows)));
                 }
                 if run && !opened.ran {
                     reply["note"] = json!("Running commands in new tabs is off in Wings Settings, Agents, so the command waits for the user to press Enter. To start it now, run it yourself in the background.");
@@ -319,7 +320,7 @@ pub fn call_tool(host: &dyn Host, name: &str, args: &Value, caller: &dyn Fn() ->
 fn project_id(host: &dyn Host, spaces: &[Space], caller: Option<&str>, args: &Value) -> Result<String, String> {
     match args.get("project").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()) {
         Some(name) => {
-            let named: Vec<&Space> = spaces.iter().filter(|s| s.id == name || s.path == name.trim_end_matches('/') || s.name == name).collect();
+            let named: Vec<&Space> = spaces.iter().filter(|s| s.id == name || s.path == paths::id_form(name.trim_end_matches('/')) || s.name == name).collect();
             match named.as_slice() {
                 [one] => Ok(one.id.clone()),
                 [] => Err(format!("No project {name} in Wings. Pass a project's name or folder path.")),
@@ -435,7 +436,11 @@ fn worktree_setup(host: &dyn Host, caller: Option<&str>, args: &Value) -> Result
 fn setup_worktree(host: &dyn Host, _caller: Option<&str>, args: &Value) -> Result<String, String> {
     let folder = args.get("folder").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).ok_or("setup_worktree needs a folder")?;
     let spaces = host.spaces();
-    let folder = Path::new(folder).canonicalize().map_err(|_| format!("{folder} isn't on disk any more"))?;
+    // Before anything on disk is asked about what the agent named (`paths::may_open`).
+    if !paths::may_open(folder, spaces.iter().map(|s| s.path.as_str())) {
+        return Err(format!("{folder} isn't a folder on a drive or inside a Wings project"));
+    }
+    let folder = paths::plain(&Path::new(folder).canonicalize().map_err(|_| format!("{folder} isn't on disk any more"))?);
     let mut owners = Vec::new();
     for space in &spaces {
         let Some(owner) = wings_spaces::spaces::settings_owner_in(&spaces, &space.id) else { continue };
@@ -504,16 +509,16 @@ struct SetupRun {
 
 /// Runs the configured line in a new process group with files, not pipes, for output. A descendant that retains stdout
 /// or stderr therefore cannot hold this tool call open after its shell exits.
-#[cfg(unix)]
 fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<SetupRun, String> {
-    use std::os::unix::process::CommandExt;
-    use std::os::unix::fs::OpenOptionsExt;
-
     static NEXT_LOG: AtomicU64 = AtomicU64::new(0);
     let output = loop {
         let nonce = NEXT_LOG.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("wings-setup-{}-{nonce}.log", std::process::id()));
-        match OpenOptions::new().write(true).read(true).create_new(true).mode(0o600).open(&path) {
+        let mut options = OpenOptions::new();
+        options.write(true).read(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
             Ok(file) => break (path, file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
@@ -521,14 +526,12 @@ fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<
     };
     let (output_path, output_file) = output;
     let stderr = output_file.try_clone().map_err(|e| e.to_string())?;
-    let mut child = Command::new("/bin/sh")
-        .args(["-c", command])
+    let mut child = setup_shell(command)?
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::from(output_file))
         .stderr(Stdio::from(stderr))
         .env("PATH", wings_plugins::exec::search_path())
-        .process_group(0)
         .spawn()
         .map_err(|e| {
             let _ = std::fs::remove_file(&output_path);
@@ -542,10 +545,9 @@ fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<
         }
         if start.elapsed() >= timeout {
             timed_out = true;
-            signal_group(child.id(), "TERM");
-            std::thread::sleep(Duration::from_secs(2));
-            // The shell can exit on TERM while a descendant ignores it. Kill the group regardless.
-            signal_group(child.id(), "KILL");
+            end_tree(child.id());
+            // Should the tree not have ended, the shell itself does.
+            let _ = child.kill();
             break child.wait().map_err(|e| e.to_string())?;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -555,9 +557,39 @@ fn run_setup_command(folder: &Path, command: &str, timeout: Duration) -> Result<
     Ok(SetupRun { exit_code: status.code(), timed_out, output: tail(&output, 40, 32 * 1024).0 })
 }
 
-#[cfg(not(unix))]
-fn run_setup_command(_: &Path, _: &str, _: Duration) -> Result<SetupRun, String> {
-    Err("Wings can't run setup commands on Windows yet".into())
+/// The shell the line runs in, in a process group of its own so its whole tree can be ended.
+#[cfg(unix)]
+fn setup_shell(line: &str) -> Result<Command, String> {
+    use std::os::unix::process::CommandExt;
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", line]).process_group(0);
+    Ok(shell)
+}
+
+/// PowerShell, as Wings' terminals run, without the profile as `sh -c` reads none. `-Command` alone exits 0 or 1, so the
+/// last program's code is passed on; a line of its own, since the setup line may end in a comment.
+#[cfg(windows)]
+fn setup_shell(line: &str) -> Result<Command, String> {
+    let find = wings_plugins::exec::find_program;
+    let powershell = find("pwsh").or_else(|| find("powershell")).ok_or("Couldn't find PowerShell to run the setup command")?;
+    let mut shell = wings_plugins::exec::quiet(powershell);
+    shell.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+    shell.arg(format!("{line}\nif ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}"));
+    Ok(shell)
+}
+
+#[cfg(unix)]
+fn end_tree(pid: u32) {
+    signal_group(pid, "TERM");
+    std::thread::sleep(Duration::from_secs(2));
+    // The shell can exit on TERM while a descendant ignores it. Kill the group regardless.
+    signal_group(pid, "KILL");
+}
+
+#[cfg(windows)]
+fn end_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = wings_plugins::exec::quiet("taskkill").args(["/T", "/F", "/PID", &pid]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 #[cfg(unix)]
@@ -681,7 +713,7 @@ fn send_to_agent(host: &dyn Host, caller: Option<&str>, id: &str, message: &str)
     let mut reply = json!({ "sent": true, "submitted": submitted });
     if submitted {
         if let Ok(exe) = std::env::current_exe() {
-            reply["waitCommand"] = json!(format!("'{}' wait {id}", wait_program(exe).display()));
+            reply["waitCommand"] = json!(wait_command(&wait_program(exe), id, cfg!(windows)));
         }
     } else {
         let waits_in = if tab.is_some() { "message box for the user to send it" } else { "prompt for the user to press Enter" };
@@ -790,6 +822,9 @@ fn plan_open(spaces: &[Space], caller: Option<&PaneRow>, cwd: Option<&str>, comm
     let current = caller.and_then(|p| spaces.iter().position(|s| s.id == p.space_id));
     let (project, dir) = match cwd {
         Some(cwd) => {
+            if !paths::may_open(cwd, spaces.iter().map(|s| s.path.as_str())) {
+                return Err(format!("{cwd} isn't a folder on a drive or inside a Wings project"));
+            }
             let path = std::path::Path::new(cwd);
             let (project, dir) = match wings_plugins::panes::pane_cwd(path, &roots, current) {
                 Ok(found) => found,
@@ -799,7 +834,7 @@ fn plan_open(spaces: &[Space], caller: Option<&PaneRow>, cwd: Option<&str>, comm
                     _ => return Err(e),
                 },
             };
-            (project, Some(dir.to_string_lossy().into_owned()))
+            (project, Some(paths::plain(&dir).to_string_lossy().into_owned()))
         }
         None => (current.ok_or("Pass cwd, a folder inside one of the user's Wings projects")?, None),
     };
@@ -809,8 +844,22 @@ fn plan_open(spaces: &[Space], caller: Option<&PaneRow>, cwd: Option<&str>, comm
 /// The program that runs `wings wait`: the desktop app's own executable, or the `wings` command beside the native app's
 /// executable in its bundle, since the native app doesn't take commands.
 fn wait_program(exe: PathBuf) -> PathBuf {
-    let command = exe.with_file_name("wings");
+    let command = crate::register::beside(&exe, "wings");
     if command.is_file() { command } else { exe }
+}
+
+/// `wings wait <pane>` as a line the agent's shell runs. On Windows that is Git Bash or PowerShell, and a quoted program
+/// is only a string to PowerShell unless called with `&`, which Git Bash refuses: a path with nothing to quote goes as it
+/// is, any other through a `powershell` both can start.
+fn wait_command(program: &Path, pane: &str, windows: bool) -> String {
+    if !windows {
+        return format!("'{}' wait {pane}", program.display());
+    }
+    let program = program.to_string_lossy().replace('\\', "/");
+    if crate::settings::is_one_word(&program) {
+        return format!("{program} wait {pane}");
+    }
+    format!("powershell -NoProfile -Command \"& '{}' wait {pane}\"", program.replace('\'', "''"))
 }
 
 #[cfg(test)]
@@ -1040,7 +1089,7 @@ mod tests {
         // With the setting on, it's submitted, and the caller gets a way to wait for the reply.
         let allowed = Fake { allow_run: true, ..host };
         let reply: Value = serde_json::from_str(&run(&allowed, "send_to_agent", json!({ "pane_id": "p2", "message": "go" }), None).unwrap()).unwrap();
-        assert_eq!(reply["waitCommand"], json!(format!("'{}' wait p2", std::env::current_exe().unwrap().display())));
+        assert_eq!(reply["waitCommand"], json!(wait_command(&std::env::current_exe().unwrap(), "p2", cfg!(windows))));
         assert!(allowed.sent.borrow()[1].1.starts_with("(Message from another agent,"));
     }
 
@@ -1050,9 +1099,30 @@ mod tests {
         std::fs::create_dir_all(&bundle).unwrap();
         let app = bundle.join("wings-native");
         assert_eq!(wait_program(app.clone()), app, "the desktop's app is the command itself");
-        std::fs::write(bundle.join("wings"), "").unwrap();
-        assert_eq!(wait_program(app), bundle.join("wings"));
+        let wings = crate::register::beside(&app, "wings");
+        std::fs::write(&wings, "").unwrap();
+        assert_eq!(wait_program(app), wings);
         std::fs::remove_dir_all(bundle).unwrap();
+    }
+
+    /// Asking Windows about a network path sends the user's login to that server, so it is refused as text.
+    #[cfg(windows)]
+    #[test]
+    fn a_network_folder_an_agent_names_is_refused_before_it_is_looked_at() {
+        let host = Fake { panes: vec![row("p1", "s1", r"C:\work\app")], spaces: vec![space("s1", "app", r"C:\work\app")].into(), ..Fake::default() };
+        for (tool, args) in [("open_pane", json!({ "cwd": r"\\server\share" })), ("setup_worktree", json!({ "folder": "//server/share" }))] {
+            let refused = run(&host, tool, args, Some("p1")).unwrap_err();
+            assert!(refused.contains("on a drive or inside a Wings project"), "{refused}");
+        }
+        assert!(host.opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_wait_command_runs_in_the_shells_agents_have() {
+        let command = |program: &str, windows| wait_command(Path::new(program), "p2", windows);
+        assert_eq!(command("/Apps/My Wings/wings", false), "'/Apps/My Wings/wings' wait p2");
+        assert_eq!(command(r"C:\Programs\Wings\wings.exe", true), "C:/Programs/Wings/wings.exe wait p2");
+        assert_eq!(command(r"C:\Jane O'Neil\wings.exe", true), "powershell -NoProfile -Command \"& 'C:/Jane O''Neil/wings.exe' wait p2\"");
     }
 
     #[test]
@@ -1077,10 +1147,10 @@ mod tests {
         assert_eq!(opened[0], OpenPlan { space_id: "s1".into(), cwd: None, input: Some("npm test".into()), run: false, next_to: Some("p1".into()) });
         assert_eq!(opened[1].input.as_deref(), Some("ls"));
         assert!(opened[1].run);
-        assert_eq!(opened[1].cwd.as_deref(), Some(sub.canonicalize().unwrap().to_str().unwrap()));
+        assert_eq!(opened[1].cwd.as_deref(), paths::plain(&sub.canonicalize().unwrap()).to_str());
         drop(opened);
         for (args, caller, needle) in [
-            (json!({ "cwd": "/" }), None, "from a Wings pane"),
+            (json!({ "cwd": std::env::temp_dir().ancestors().last() }), None, "from a Wings pane"),
             (json!({ "cwd": dir.join("missing").to_str().unwrap() }), Some("p1"), "not a folder"),
             (json!({}), None, "Pass cwd"),
             (json!({ "command": "ls\nrm -rf ~" }), Some("p1"), "control characters"),
@@ -1093,7 +1163,7 @@ mod tests {
         assert_eq!(host.opened.borrow().len(), 2, "refused calls open nothing");
         // A folder outside every project opens in the caller's project.
         run(&host, "open_pane", json!({ "cwd": dir.to_str().unwrap() }), Some("p1")).unwrap();
-        let outside = OpenPlan { space_id: "s1".into(), cwd: Some(dir.canonicalize().unwrap().to_string_lossy().into_owned()), input: None, run: false, next_to: Some("p1".into()) };
+        let outside = OpenPlan { space_id: "s1".into(), cwd: Some(paths::plain(&dir.canonicalize().unwrap()).to_string_lossy().into_owned()), input: None, run: false, next_to: Some("p1".into()) };
         assert_eq!(host.opened.borrow()[2], outside);
         // new_tab, or no calling pane: a tab, not a split.
         run(&host, "open_pane", json!({ "command": "npm run dev", "new_tab": true }), Some("p1")).unwrap();
@@ -1101,7 +1171,7 @@ mod tests {
         // With the setting on, run presses Enter.
         let allowed = Fake { allow_run: true, ..host };
         let reply: Value = serde_json::from_str(&run(&allowed, "open_pane", json!({ "command": "npm run dev", "run": true }), Some("p1")).unwrap()).unwrap();
-        let wait = format!("'{}' wait p9", std::env::current_exe().unwrap().display());
+        let wait = wait_command(&std::env::current_exe().unwrap(), "p9", cfg!(windows));
         assert_eq!(reply, json!({ "paneId": "p9", "commandTyped": true, "commandRun": true, "waitCommand": wait }));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1180,9 +1250,9 @@ mod tests {
         let allowed = Fake { allow_run: true, ..host };
         let reply: Value = serde_json::from_str(&run(&allowed, "send_to_agent", json!({ "pane_id": "p1", "message": "Done." }), Some("tab-4")).unwrap()).unwrap();
         assert!(allowed.sent.borrow()[1].1.starts_with("(Message from the agent in Wings tab tab-4,"));
-        assert_eq!(reply["waitCommand"], json!(format!("'{}' wait p1", std::env::current_exe().unwrap().display())));
+        assert_eq!(reply["waitCommand"], json!(wait_command(&std::env::current_exe().unwrap(), "p1", cfg!(windows))));
         let reply: Value = serde_json::from_str(&run(&allowed, "send_to_agent", json!({ "pane_id": "tab-4", "message": "go" }), Some("p1")).unwrap()).unwrap();
-        assert_eq!(reply["waitCommand"], json!(format!("'{}' wait tab-4", std::env::current_exe().unwrap().display())));
+        assert_eq!(reply["waitCommand"], json!(wait_command(&std::env::current_exe().unwrap(), "tab-4", cfg!(windows))));
     }
 
     #[test]
@@ -1371,6 +1441,21 @@ mod tests {
             path.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(path)
         };
         (real(&repo), real(&linked))
+    }
+
+    /// What only Windows can show: the line runs in PowerShell, its exit code comes back, and a timeout ends it.
+    #[cfg(windows)]
+    #[test]
+    fn a_setup_line_runs_in_powershell_and_a_slow_one_is_ended() {
+        let within = |line: &'static str, timeout: Duration| {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || send.send(run_setup_command(&std::env::temp_dir(), line, timeout)));
+            receive.recv_timeout(Duration::from_secs(90)).expect("the setup command ended").unwrap()
+        };
+        let ran = within("Write-Output \"one two\"; cmd /c exit 3 # done", Duration::from_secs(60));
+        assert_eq!((ran.exit_code, ran.timed_out), (Some(3), false));
+        assert!(ran.output.contains("one two"), "{}", ran.output);
+        assert!(within("ping -n 60 127.0.0.1", Duration::from_secs(3)).timed_out);
     }
 
     #[cfg(unix)]

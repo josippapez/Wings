@@ -9,6 +9,7 @@
 //! after reading the file again to be sure it didn't change meanwhile, and Draft for me sends Claude a message to write or
 //! improve it.
 
+use wings_plugin::paths;
 use wings_plugin::{
     format::{ago, tokens},
     host, task,
@@ -128,8 +129,8 @@ fn hook_row(setup: &Setup, at: usize, hook: &Hook, cwd: &str) -> Node {
     // Your user settings are named `~/.claude/...` until Claude Code has said which account's folder they are in; a project's
     // are in the project.
     let file = hook.stored.as_ref().and_then(|(source, ..)| source_path(source, setup.user_dir.as_deref())).and_then(|file| match file.strip_prefix(".claude/") {
-        Some(rest) => Some(format!("{}/.claude/{rest}", cwd.trim_end_matches('/'))),
-        None => file.starts_with('/').then_some(file),
+        Some(rest) => Some(paths::join(cwd, &format!(".claude/{rest}"))),
+        None => paths::is_absolute(&file).then_some(file),
     });
     row()
         .prop("gap", "s")
@@ -211,6 +212,10 @@ const ICON_SLOT: u32 = 28;
 /// A path or name for a title: kept whole when it is short, else its first part, an ellipsis and as many of its last
 /// parts as fit, so the file's name always shows.
 fn short_title(name: &str) -> String {
+    // A Windows path is cut as one with `/`, and written back as it came.
+    if paths::is_windows(name) && name.contains('\\') {
+        return short_title(&paths::slashed(name)).replace('/', "\\");
+    }
     if name.chars().count() <= TITLE_CHARS {
         return name.to_owned();
     }
@@ -245,7 +250,7 @@ fn path_row(setup: &Setup, path: &str, name: &str, about: &str, fact: String, de
     let head = title(short_title(name)).prop("truncate", true).prop("title", tip);
     let copied = setup.copied.as_deref() == Some(path);
     let owned = path.to_owned();
-    let copy_button = if copied { icon_button("Copied", &icons::CHECK, || {}) } else { icon_button("Copy path", &icons::COPY, move || copy(&owned)).tooltip("Copies the path, to open it in Finder") };
+    let copy_button = if copied { icon_button("Copied", &icons::CHECK, || {}) } else { icon_button("Copy path", &icons::COPY, move || copy(&owned)).tooltip(&format!("Copies the path, to open it in {}", paths::file_manager(path))) };
     let slot = |node: Option<Node>| stack().prop("width", ICON_SLOT).child(row().prop("justify", "center").maybe(node));
     row()
         .prop("gap", "s")

@@ -250,6 +250,13 @@ pub fn may_open_url(plugin: &Plugin, url: &str) -> bool {
     (url.starts_with("https://") || is_loopback_http(url)) && plugin.manifest.permissions.open_url.iter().any(|prefix| url.starts_with(prefix))
 }
 
+/// `url` as the system may be asked to open it: the normal form of a web address, with no space or quote left in it, and
+/// `None` for anything else. Windows opens an address with the same call that runs programs and opens folders.
+pub fn web_address(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.has_host()).then(|| url.into())
+}
+
 /// An http URL that can only reach this computer: host `localhost`, `127.0.0.1` or `[::1]`, no credentials,
 /// and already in the normal form the browser would read, so no backslash or odd escape can move the host.
 fn is_loopback_http(url: &str) -> bool {
@@ -631,6 +638,18 @@ mod tests {
         assert!(may_open_url(&p, "https://github.com/a/b/pull/1"));
         assert!(!may_open_url(&p, "https://evil.example/"));
         assert!(!may_open_url(&p, "file:///etc/passwd"));
+    }
+
+    #[test]
+    fn the_system_only_opens_web_addresses() {
+        assert_eq!(web_address("https://github.com/a/b?c=d#e").as_deref(), Some("https://github.com/a/b?c=d#e"));
+        assert_eq!(web_address("http://localhost:5173/").as_deref(), Some("http://localhost:5173/"));
+        // A quote or a space would end the address in the command line of the browser it starts.
+        let spaced = web_address("https://x.example/a\" --flag 'b'?c=\" d#\" e").unwrap();
+        assert!(!spaced.contains([' ', '"']), "{spaced}");
+        for other in ["file:///C:/Windows/System32/calc.exe", r"C:\Windows\System32\calc.exe", r"\\server\share\x.exe", "calc.exe", "ms-settings:", "javascript:1", "https://", "search-ms:query=x", ""] {
+            assert_eq!(web_address(other), None, "{other}");
+        }
     }
 
     #[test]

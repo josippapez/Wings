@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     exec, loading, log_line,
     manifest::{Contributes, Manifest, Permissions, Plugin},
+    paths::{canonical, file_name_ok},
     permissions,
 };
 
@@ -126,18 +127,11 @@ pub struct Store {
     dev: HashSet<String>,
 }
 
-/// debt: plugins are off on Windows until the checks of what one may run and read (`cli_rules`, `exec`, `panes`) are
-/// reviewed for it: there a program can be a script that a shell reads, and a path has other forms. Tests run with plugins on.
-pub const OFF: bool = cfg!(all(windows, not(test)));
-
 impl Store {
     /// Installed plugins from `root`, plus the repo's plugins in dev builds, which replace installed copies.
     pub fn load(root: PathBuf, state_file: PathBuf, dev_root: Option<&Path>) -> Self {
         let entries = fs::read_to_string(&state_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let mut store = Self { plugins: HashMap::new(), root, state_file, entries, dev: HashSet::new() };
-        if OFF {
-            return store;
-        }
         store.plugins = loading::discover(std::slice::from_ref(&store.root));
         for (id, folder) in store.entries.iter().filter_map(|(id, e)| Some((id.clone(), e.folder.clone()?))) {
             match loading::load(&folder) {
@@ -214,9 +208,6 @@ impl Store {
     /// the secrets of a plugin it replaced from somewhere else, for the caller to delete. A newcomer gets a
     /// new secret scope either way, so it can't use them.
     pub fn install(&mut self, bytes: &[u8], source: Source, expected_id: Option<&str>) -> Result<(PluginView, Option<SecretScope>), String> {
-        if OFF {
-            return Err("Plugins aren't available on Windows yet".into());
-        }
         let staging = self.root.with_file_name(format!(".plugin-install-{}", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -263,10 +254,7 @@ impl Store {
     /// and unapproved. An existing one keeps its approval for as long as the manifest asks for the same access
     /// and adds the same things. A folder that doesn't load leaves the plugin that's running as it was.
     pub fn link(&mut self, folder: &Path) -> Result<Linked, String> {
-        if OFF {
-            return Err("Plugins aren't available on Windows yet".into());
-        }
-        let folder = folder.canonicalize().map_err(|e| format!("Couldn't read {}: {e}", folder.display()))?;
+        let folder = canonical(folder).map_err(|e| format!("Couldn't read {}: {e}", folder.display()))?;
         let plugin = loading::load(&folder)?;
         let id = plugin.manifest.id.clone();
         let offered = |s: &Store| s.active(&id).map(|p| (p.manifest.contributes.mcp_tools, p.manifest.contributes.mcp_instructions));
@@ -274,7 +262,7 @@ impl Store {
         let mut is_new = false;
         if self.dev.contains(&id) {
             // A debug build's own repo plugin: only to read it again.
-            if self.plugins[&id].dir.canonicalize().ok().as_deref() != Some(folder.as_path()) {
+            if canonical(&self.plugins[&id].dir).ok().as_deref() != Some(folder.as_path()) {
                 return Err(format!("{id} is loaded from the repo in this dev build"));
             }
         } else {
@@ -505,6 +493,12 @@ fn set_manifest_id(dir: &Path, id: &str) -> Result<(), String> {
     fs::write(&file, serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
+/// Whether each folder and file in a package's path is written under the name it has there. On Windows `C:x` would land
+/// outside the folder, `.git.` would become `.git`, and `NUL` or `a:b` would be no file at all.
+fn names_ok(path: &str, windows: bool) -> bool {
+    path.split(['/', '\\']).filter(|name| !matches!(*name, "" | ".")).all(|name| file_name_ok(name, windows))
+}
+
 /// Extracts the folder that holds `wings-plugin.json`. Refuses paths that leave the folder and oversized packages.
 /// With `folder`, a repo's source zip gives only that folder (`<top>/<folder>/`). A release's
 /// `<id>.wings-plugin` has no such folder, so it's read like any package.
@@ -539,6 +533,9 @@ fn unpack(bytes: &[u8], into: &Path, folder: Option<&str>) -> Result<(), String>
         let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
         let path = file.enclosed_name().ok_or_else(|| format!("Unsafe path in package: {}", file.name()))?;
         let Ok(relative) = path.strip_prefix(&base) else { continue };
+        if !names_ok(file.name(), cfg!(windows)) {
+            return Err(format!("Unsafe path in package: {}", file.name()));
+        }
         // A `.git` folder or file makes its folder a repo whose config runs commands when a plugin's git, az, gh or glab
         // starts there. The disk ignores case, so `.GIT` counts too.
         if relative.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
@@ -865,10 +862,16 @@ fn available_with(fetch: impl Fn(&str, &str) -> Result<Option<String>, String> +
         // A folder with no manifest isn't a plugin, like a library some plugins share. Any other failure fails the list,
         // so it's never shown with plugins silently missing.
         if let Some(text) = text? {
-            list.extend(available_from(folder, &text));
+            list.extend(available_from(folder, &text).filter(|plugin| offered_on(&plugin.id, cfg!(windows))));
         }
     }
     Ok(list)
+}
+
+/// Whether an official plugin is offered on this system. These can't do their work on Windows yet: the app has no browser
+/// and lists no ports there, and `disk` and `share` run programs only a Mac has.
+fn offered_on(id: &str, windows: bool) -> bool {
+    !windows || !["browser", "dev-servers", "disk", "share"].contains(&id)
 }
 
 fn available_from(folder: &str, manifest_text: &str) -> Option<Available> {
@@ -945,6 +948,12 @@ mod tests {
         };
         assert_eq!(catalogue("").unwrap().iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(catalogue("b"), Err("GitHub's rate limit was hit.".into()));
+    }
+
+    #[test]
+    fn windows_is_not_offered_a_plugin_that_cannot_work_there() {
+        assert!(!offered_on("browser", true) && offered_on("browser", false));
+        assert!(offered_on("chat", true) && offered_on("chat", false));
     }
 
     #[test]
@@ -1451,6 +1460,26 @@ mod tests {
     }
 
     #[test]
+    fn a_package_with_a_name_windows_reads_as_another_place_is_refused_there() {
+        for path in ["demo/wings-plugin.json", "demo/dist/native/main.wasm", "./dist/main.wasm", "demo/"] {
+            assert!(names_ok(path, true) && names_ok(path, false), "{path}");
+        }
+        for path in ["C:x", "demo/C:x.dll", "demo\\C:x", "a/..\\..\\x", "a:b", "x/.git./config", "x/.git /config", ".git::$INDEX_ALLOCATION/config", "dist/NUL", "aux.js"] {
+            assert!(!names_ok(path, true), "{path}");
+        }
+        #[cfg(windows)]
+        {
+            let (mut s, dir) = store();
+            for name in ["dist/C:wings-escaped.txt", ".git./config", "nul.txt", "main.js:x"] {
+                let bad = package(&[("wings-plugin.json", &manifest("bad", &[])), ("main.js", ""), (name, "x")]);
+                assert!(s.install(&bad, Source::File, None).unwrap_err().contains("Unsafe path"), "{name}");
+            }
+            assert!(s.view("bad").is_none() && !Path::new("C:wings-escaped.txt").exists());
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
     fn parses_github_repo_urls() {
         for input in [
             "owner/repo",
@@ -1617,7 +1646,7 @@ mod tests {
         // Source stays `file`, and the folder is a new field next to it.
         let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("plugins.json")).unwrap()).unwrap();
         assert_eq!(saved["demo"]["source"], serde_json::json!({ "kind": "file" }));
-        assert_eq!(saved["demo"]["folder"], serde_json::json!(path.canonicalize().unwrap()));
+        assert_eq!(saved["demo"]["folder"], serde_json::json!(canonical(&path).unwrap()));
 
         s.set_enabled("demo", true, Some(Grant::of(&s.plugins["demo"].manifest))).unwrap();
         let again = Store::load(dir.join("plugins"), dir.join("plugins.json"), None);

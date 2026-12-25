@@ -36,6 +36,9 @@ pub(super) fn write_text_file(access: &Access, params: &Value) -> Result<String,
         return Err("writeTextFile needs the file's full path".into());
     }
     allowed(access, asked)?;
+    if !access.may_look_at(path) {
+        return Err(format!("The folder of {path} isn't there"));
+    }
     let mut target = asked.to_path_buf();
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.file_type().is_symlink() => {

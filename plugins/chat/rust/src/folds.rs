@@ -56,7 +56,7 @@ impl Kind {
     /// The kind of fold a tool call's output is.
     pub fn of_tool(name: &str) -> Kind {
         match name {
-            "Bash" => Kind::Command,
+            name if crate::session::is_shell(name) => Kind::Command,
             "Read" => Kind::Read,
             "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => Kind::Edit,
             "Grep" | "Glob" => Kind::Search,

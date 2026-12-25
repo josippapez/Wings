@@ -93,8 +93,8 @@ fn actions(view: &str, key: &str, label: impl Fn(&str) -> String, terminal: &str
 }
 
 /// "Search everything", which takes what was typed to Wings' palette.
-fn search_everything(view: &str, key: &str) -> Node {
-    menu_pick("Search everything ⌘K", true, |query| drop(host::open_palette(Some(query).filter(|query| !query.trim().is_empty()))))
+fn search_everything(view: &str, key: &str, windows: bool) -> Node {
+    menu_pick(if windows { "Search everything Ctrl+Shift+K" } else { "Search everything ⌘K" }, true, |query| drop(host::open_palette(Some(query).filter(|query| !query.trim().is_empty()))))
         .key(key)
         .prop("view", view)
         .child(icon(24, 2.0, &icons::SEARCH).prop("size", 16))
@@ -104,7 +104,7 @@ fn search_everything(view: &str, key: &str) -> Node {
 /// a line "New…", which opens the second view. The second: a chat for each agent under "Chat", then a terminal under "Beside
 /// the chat", and "Search everything". While something is typed in the first, the new tabs that match show under "New", and
 /// "Search everything" last, so a tab opens without going into the second.
-fn items(tabs: &[ProjectTab], project: bool) -> Vec<Node> {
+fn items(tabs: &[ProjectTab], project: bool, windows: bool) -> Vec<Node> {
     let mut items = Vec::new();
     let open: Vec<Node> = [Kind::Chat, Kind::Terminal, Kind::Page].into_iter().flat_map(|kind| tabs.iter().filter(move |tab| tab.kind == kind)).map(row).collect();
     if !open.is_empty() {
@@ -115,7 +115,7 @@ fn items(tabs: &[ProjectTab], project: bool) -> Vec<Node> {
     items.push(menu_pick("New…", false, |_| {}).key("title-new").prop("opens", NEW).child(plus()));
     items.push(menu_heading("New").key("title-heading-found").prop("view", FOUND));
     items.extend(actions(FOUND, "title-found", |name| format!("New {name} chat"), "New terminal", project).into_iter().map(|(_, node)| node));
-    items.push(search_everything(FOUND, "title-found-search-everything"));
+    items.push(search_everything(FOUND, "title-found-search-everything", windows));
     let mut group = "";
     for (heading, node) in actions(NEW, "title-new", str::to_owned, "Terminal", project) {
         if heading != group {
@@ -125,7 +125,7 @@ fn items(tabs: &[ProjectTab], project: bool) -> Vec<Node> {
         items.push(node);
     }
     items.push(menu_separator().key("title-new-separator").prop("view", NEW));
-    items.push(search_everything(NEW, "title-new-search-everything"));
+    items.push(search_everything(NEW, "title-new-search-everything", windows));
     items
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn title(c: &Chat, name: &str, hover: &str) -> Node {
         .child(text(name).prop("weight", "strong").prop("truncate", true))
         .maybe(busy.map(busy_dot))
         .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
-    search_menu_views(trigger, items(&c.project_tabs, c.home.is_some()), false, "Search tabs, or type to open one", &[(NEW, "New…")]).prop("shrink", true).prop("trigger", "chip").key("title-menu")
+    search_menu_views(trigger, items(&c.project_tabs, c.home.is_some(), wings_plugin::paths::is_windows(&c.cwd)), false, "Search tabs, or type to open one", &[(NEW, "New…")]).prop("shrink", true).prop("trigger", "chip").key("title-menu")
 }
 
 #[cfg(test)]

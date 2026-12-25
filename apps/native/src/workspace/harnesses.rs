@@ -139,7 +139,7 @@ impl Workspace {
         });
         let mut rows = vec![ui::setting_row(
             "Coding agents",
-            "The agent CLIs on this Mac, and whether each is signed in.",
+            "The agent CLIs on this computer, and whether each is signed in.",
             checks
                 .error
                 .clone()

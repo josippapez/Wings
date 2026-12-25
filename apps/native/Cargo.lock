@@ -9185,6 +9185,7 @@ name = "wings-disk-usage"
 version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
+ "dunce",
  "libc",
  "rayon",
  "serde",
@@ -9290,11 +9291,13 @@ dependencies = [
 name = "wings-plugins"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "regex",
  "serde",
  "serde_json",
  "ureq",
  "url",
+ "windows 0.62.2",
  "zip",
 ]
 

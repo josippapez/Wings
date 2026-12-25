@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::worktree;
+use crate::{paths, worktree};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +118,8 @@ impl SpaceStore {
     }
 
     pub fn add(&mut self, path: &str) -> Space {
+        let path = paths::id_form(path);
+        let path = path.as_str();
         if let Some(existing) = self.spaces.iter().find(|s| s.path == path) {
             return existing.clone();
         }
@@ -129,6 +131,8 @@ impl SpaceStore {
 
     /// Adds a worktree Wings made, shown under `parent`.
     pub fn add_worktree(&mut self, path: &str, parent: &str) -> Space {
+        let path = paths::id_form(path);
+        let path = path.as_str();
         if let Some(existing) = self.spaces.iter().find(|s| s.path == path) {
             return existing.clone();
         }
@@ -140,6 +144,8 @@ impl SpaceStore {
 
     /// `add_worktree`, giving the worktree `session` as its agent when it has none yet.
     pub fn add_worktree_for(&mut self, path: &str, parent: &str, session: Option<&str>) -> Space {
+        let path = paths::id_form(path);
+        let path = path.as_str();
         let space = self.add_worktree(path, parent);
         let Some(session) = session else { return space };
         let Some(at) = self.spaces.iter().position(|s| s.path == path && s.agent_session.is_none()) else { return space };
@@ -348,6 +354,8 @@ pub fn worktree_setup(spaces: &[Space], id: &str) -> Option<WorktreeSetup> {
 pub const COLORS: u8 = 8;
 
 pub fn new_space(path: &str) -> Space {
+    let path = paths::id_form(path);
+    let path = path.as_str();
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
     // The path is unique per space, so it doubles as a stable id.
     let added_at = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
@@ -421,6 +429,10 @@ pub fn git_branch(dir: &Path) -> Option<String> {
     let git_dir = if dot_git.is_file() {
         let text = fs::read_to_string(&dot_git).ok()?;
         let target = text.trim().strip_prefix("gitdir:")?.trim();
+        // The file says where, and a network path in it would be opened (`paths::may_open`).
+        if target.starts_with(['/', '\\']) && !paths::may_open(target, dir.to_str()) {
+            return None;
+        }
         dot_git.parent()?.join(target)
     } else {
         dot_git

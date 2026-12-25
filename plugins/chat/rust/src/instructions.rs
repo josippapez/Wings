@@ -9,8 +9,7 @@ const MAX_BYTES: usize = 150_000;
 
 /// Whether the dialog can edit the file at `path`: a full path to a file with one of the names above.
 pub fn editable(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or_default();
-    path.starts_with('/') && WRITABLE.contains(&name)
+    wings_plugin::paths::is_absolute(path) && WRITABLE.contains(&wings_plugin::paths::name(path))
 }
 
 /// The file being edited and what is typed in it.

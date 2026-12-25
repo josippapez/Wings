@@ -762,3 +762,15 @@ fn a_rewritten_transcript_never_shows_a_broken_result() {
     fs::remove_file(&path).unwrap();
     assert!(history.search(&dirs, "scrollback relaunching", &Filter::default(), 10).sessions.is_empty(), "removed");
 }
+
+#[test]
+fn a_windows_project_holds_the_sessions_of_its_folders() {
+    // As Claude Code names its folder: every character that isn't a letter or a digit becomes `-`.
+    assert_eq!(project_folder_name(r"C:\Users\me\proj"), "C--Users-me-proj");
+    let project = r"C:\Users\me\proj";
+    for (folder, cwd) in [("c--users-me-proj", None), ("x", Some(r"c:\users\me\proj")), ("x", Some(r"C:\Users\me\proj\src")), ("x", Some("C:/Users/me/proj/src"))] {
+        assert!(in_project(folder, cwd, project, true), "{folder} {cwd:?}");
+    }
+    assert!(!in_project("x", Some(r"C:\Users\me\project"), project, true));
+    assert!(!in_project("x", Some(r"/a/b\c"), "/a/b", false) && in_project("x", Some("/a/b/c"), "/a/b", false));
+}

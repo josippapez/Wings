@@ -15,6 +15,8 @@ use serde::Serialize;
 
 use wings_plugins::exec::{find_program, quiet};
 
+use crate::paths;
+
 const BRANCH_MAX: usize = 200;
 /// Folders a worktree must never end up in or under: dependencies and build output get wiped and re-created.
 const FORBIDDEN_DIRS: [&str; 3] = ["node_modules", "target", ".git"];
@@ -357,6 +359,8 @@ pub fn create_with(dir: &Path, branch: &str, base: Option<&str>, include: Option
         Ok(common) => Path::new(&common).parent().filter(|p| p.join(".git").exists()).map(Path::to_path_buf).unwrap_or(root),
         Err(_) => root,
     };
+    // Git prints `C:/x/y`; the worktree's path becomes its project's id.
+    let root = paths::plain(&root);
     let path = worktree_path(&root, branch)?;
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
@@ -464,8 +468,11 @@ fn registered(repo: &Path, path: &Path) -> Result<(PathBuf, Option<String>), Str
     let want = path.canonicalize().map_err(|_| format!("{} isn't on disk any more", path.display()))?;
     linked(repo)?
         .into_iter()
+        // Git's list is text from the repo's folder: a network path in it isn't opened (`paths::may_open`).
+        .filter(|(p, _)| p.to_str().is_some_and(|p| paths::may_open(p, repo.to_str())))
         .find(|(p, _)| p.canonicalize().map(|p| p == want).unwrap_or(false))
-        .map(|(_, branch)| (want, branch))
+        // Not canonicalize's `\\?\` form, which `cmd` can't start in and no project's id has.
+        .map(|(_, branch)| (paths::plain(&want), branch))
         .ok_or_else(|| format!("{} isn't a git worktree of {}", path.display(), repo.display()))
 }
 

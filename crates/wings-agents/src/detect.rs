@@ -177,7 +177,7 @@ impl Detector {
             .iter()
             .map(|pane| match (pane.foreground_pid.map(Pid::from_u32), pane.shell_pid.map(Pid::from_u32)) {
                 (Some(fg), _) => (Some(fg), processes.get(&fg).and_then(|p| is_agent(p.name(), p.cmd())).map(|kind| (fg, kind))),
-                (None, Some(shell)) => (Some(newest_child(&children, shell)), find_agent(processes, &children, shell)),
+                (None, Some(shell)) => (Some(newest_child(processes, &children, shell)), find_agent(processes, &children, shell)),
                 (None, None) => (None, None),
             })
             .collect();
@@ -212,7 +212,8 @@ impl Detector {
         if !new.is_empty() {
             self.system.refresh_processes_specifics(ProcessesToUpdate::Some(&new), false, ProcessRefreshKind::nothing().with_environ(UpdateKind::Always));
             for (pid, at) in claudes.iter().filter(|(pid, _)| new.contains(pid)) {
-                let wrapper = self.system.process(*pid).and_then(|p| launcher::launcher(p.environ()));
+                // Wrappers are `sh` scripts, so Windows has none, and a `PATH` there may name network folders.
+                let wrapper = self.system.process(*pid).filter(|_| !cfg!(windows)).and_then(|p| launcher::launcher(p.environ()));
                 self.launchers.insert((pid.as_u32(), *at), wrapper);
             }
         }
@@ -375,7 +376,8 @@ const MCP_LAUNCHERS: &[&str] = &["node", "npm", "npx", "pnpm", "bun", "bunx", "d
 /// MCP servers. Anything that is neither a known launcher nor named for MCP counts as work, so doubt reads as busy.
 fn is_background_work(name: &str, cmd: &[OsString]) -> bool {
     let mcp = cmd.iter().any(|a| a.to_string_lossy().to_lowercase().contains("mcp"));
-    !(mcp || MCP_LAUNCHERS.contains(&name))
+    // Windows gives a console program a console host as a child of its own.
+    !(mcp || MCP_LAUNCHERS.contains(&name) || name == "conhost")
 }
 
 /// True when `pid`, an agent, has a child that is running work (see `is_background_work`). A one-off read of the
@@ -440,17 +442,18 @@ fn find_agent(
 
 /// Windows fallback, where there is no foreground process group: the shell's newest child, or the shell itself.
 // debt: newest child approximates the foreground job; background jobs can fool it.
-fn newest_child(children: &HashMap<Pid, Vec<Pid>>, shell: Pid) -> Pid {
-    children.get(&shell).and_then(|kids| kids.iter().max().copied()).unwrap_or(shell)
+fn newest_child(processes: &HashMap<Pid, Process>, children: &HashMap<Pid, Vec<Pid>>, shell: Pid) -> Pid {
+    let kids = children.get(&shell).into_iter().flatten().copied();
+    // By start time: Windows reuses process ids, so the highest isn't the newest.
+    let jobs = kids.filter(|pid| name_of(processes, *pid) != "conhost");
+    jobs.max_by_key(|pid| (processes.get(pid).map_or(0, Process::start_time), *pid)).unwrap_or(shell)
 }
 
 fn name_of(processes: &HashMap<Pid, Process>, pid: Pid) -> String {
     let Some(process) = processes.get(&pid) else { return String::new() };
     // From argv, which is re-read each scan; the cached name is still the old program's after an exec.
-    let name = match process.cmd().first() {
-        Some(argv0) => Path::new(argv0).file_name().unwrap_or(argv0).to_string_lossy().into_owned(),
-        None => process.name().to_string_lossy().into_owned(),
-    };
+    let name = crate::program_name(process.cmd().first().map_or(process.name(), OsString::as_os_str), cfg!(windows));
+    let name = name.to_string_lossy();
     // Login shells are named `-zsh`.
     name.trim_start_matches('-').to_string()
 }
@@ -468,12 +471,18 @@ const ANTIGRAVITY_SUBCOMMANDS: [&str; 15] = [
 /// is a generic name, and Grok Build installs one too, so Cursor needs that path. Antigravity is a native `agy`; with
 /// one of its subcommands (`agy acp`, `agy models`, …) it is a tool, not the agent in the terminal.
 fn is_agent(name: &OsStr, cmd: &[OsString]) -> Option<AgentKind> {
-    let argv0 = cmd.first().map(|a| Path::new(a).file_name().unwrap_or(a));
-    let named = |n: &str| name == n || argv0 == Some(OsStr::new(n));
+    is_agent_on(name, cmd, cfg!(windows))
+}
+
+fn is_agent_on(name: &OsStr, cmd: &[OsString], windows: bool) -> Option<AgentKind> {
+    let name = if windows { crate::program_name(name, true) } else { name.to_owned() };
+    let argv0 = cmd.first().map(|a| crate::program_name(a, windows));
+    let named = |n: &str| name == n || argv0.as_deref() == Some(OsStr::new(n));
     let mut npm = None;
     let mut cursor = false;
     for a in cmd {
         let a = a.to_string_lossy();
+        let a = if windows { a.replace('\\', "/").into() } else { a };
         if a.contains("@anthropic-ai/claude-code") {
             npm = Some(AgentKind::Claude);
         } else if a.contains("@openai/codex") {
@@ -671,6 +680,59 @@ mod tests {
         assert_eq!(is_agent(OsStr::new("opencode-x"), &argv(&["/opt/homebrew/bin/opencode", "--port", "4096"])), Some(AgentKind::Opencode));
         assert_eq!(is_agent(OsStr::new("node"), &argv(&["node", "server.js"])), None);
         assert_eq!(is_agent(OsStr::new("zsh"), &argv(&["-zsh"])), None);
+    }
+
+    #[test]
+    fn recognises_agents_as_windows_names_them() {
+        let argv = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+        let is = |name: &str, cmd: &[&str]| is_agent_on(OsStr::new(name), &argv(cmd), true);
+        assert_eq!(is("claude.exe", &[r"C:\Users\me\.local\bin\claude.exe"]), Some(AgentKind::Claude));
+        assert_eq!(is("node.exe", &[r"C:\Program Files\nodejs\node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"]), Some(AgentKind::Claude));
+        assert_eq!(is("opencode.exe", &[]), Some(AgentKind::Opencode));
+        assert_eq!(is("node.exe", &["node", r"C:\npm\node_modules\@openai\codex\bin\codex.js"]), Some(AgentKind::Codex));
+        assert_eq!(is("pwsh.exe", &[r"C:\Program Files\PowerShell\7\pwsh.exe"]), None);
+    }
+
+    /// Stands in for a program that keeps running, in a copy of the test binary.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "only run by the copy `finds_claude_exe_under_a_windows_shell` starts"]
+    fn sleeps_as_a_copy() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    /// What only Windows can show: `claude.exe` is found under the pane's shell, which has no foreground process group.
+    #[cfg(windows)]
+    #[test]
+    fn finds_claude_exe_under_a_windows_shell() {
+        use std::time::{Duration, Instant};
+        let tmp = std::env::temp_dir().join(format!("wings-detect-win-{}", std::process::id()));
+        fs::create_dir_all(tmp.join("sessions")).unwrap();
+        let claude = tmp.join("claude.exe");
+        fs::copy(std::env::current_exe().unwrap(), &claude).unwrap();
+        let mut shell = std::process::Command::new("cmd")
+            .args(["/d", "/c"])
+            .arg(&claude)
+            .args(["--exact", "detect::tests::sleeps_as_a_copy", "--ignored"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let probe = PaneProbe { pane_id: "p1".into(), space_id: "s1".into(), shell_pid: Some(shell.id()), foreground_pid: None, title: String::new(), codex_status: None };
+        let mut detector = Detector::new(&tmp);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let scan = loop {
+            let scan = detector.scan(std::slice::from_ref(&probe), None);
+            if !scan.agents.is_empty() || Instant::now() >= deadline {
+                break scan;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        // The whole tree: killing the shell alone would leave the copy running.
+        let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &shell.id().to_string()]).output();
+        let _ = shell.wait();
+        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(scan.agents.first().map(|a| a.kind), Some(AgentKind::Claude));
+        assert_eq!((scan.panes["p1"].command.as_str(), scan.panes["p1"].busy), ("claude", true));
     }
 
     #[test]

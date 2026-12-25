@@ -21,7 +21,6 @@ use crate::{
     icons::{Icon, icon},
     layout::{Dir, Layout},
     page::plugin::OpenPane,
-    projects::shell_quote,
     theme,
     ui::{self, ButtonSize, motion},
 };
@@ -31,6 +30,7 @@ use wings_connect::panes::PaneRow;
 use super::{
     Active, TerminalTab, Workspace,
     floating::{EDGE, Gesture, Panel, Rect},
+    history::in_folder,
     pane_card::PaneAction,
 };
 
@@ -384,7 +384,7 @@ impl Workspace {
             .get(&pane)
             .and_then(|info| info.cwd.as_deref());
         let typed = match here {
-            Some(here) if here != dir => format!("cd {} && {input}", shell_quote(&dir)),
+            Some(here) if here != dir => in_folder(&dir, input, cfg!(windows)),
             _ => input.to_owned(),
         };
         self.terminal(pane)?

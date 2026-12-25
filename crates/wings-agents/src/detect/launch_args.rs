@@ -2,7 +2,7 @@
 //! Arguments are read the way Claude Code's commander parser reads them: that is the only way to tell a
 //! flag's value from a prompt given as a plain argument (`claude --model opus "fix the bug"`).
 
-use std::{collections::VecDeque, ffi::OsStr, ffi::OsString, path::Path};
+use std::{collections::VecDeque, ffi::OsString};
 
 // The flag tables are copied from the argv pre-scan built into Claude Code 2.1.294. It covers the hidden flags
 // too; `claude --help` lists the public ones.
@@ -79,7 +79,7 @@ fn is_flag(arg: &str) -> bool {
 pub fn launch_args(cmd: &[OsString]) -> Vec<String> {
     let program = cmd
         .iter()
-        .position(|a| Path::new(a).file_name() == Some(OsStr::new("claude")) || a.to_string_lossy().contains("@anthropic-ai/claude-code"))
+        .position(|a| crate::program_name(a, cfg!(windows)) == "claude" || a.to_string_lossy().replace('\\', "/").contains("@anthropic-ai/claude-code"))
         .unwrap_or(0);
     let args: Vec<String> = cmd.iter().skip(program + 1).map(|a| a.to_string_lossy().into_owned()).collect();
     resume_args(&args)

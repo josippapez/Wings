@@ -83,7 +83,7 @@ impl Call {
 pub fn call_of(tool: &Tool) -> Option<Call> {
     match &tool.detail {
         Detail::Tracker(call) => Some(call.clone()),
-        Detail::Command(command) if tool.name == "Bash" => Call::of_command(command),
+        Detail::Command(command) if crate::session::is_shell(&tool.name) => Call::of_command(command),
         _ => None,
     }
 }

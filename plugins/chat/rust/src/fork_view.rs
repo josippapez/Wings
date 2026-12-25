@@ -148,21 +148,13 @@ pub fn folders(c: &Chat) -> Option<Node> {
     Some(crate::view::fold(c, "folders", "Folders", rows))
 }
 
-/// A folder as it reads best: under the chat's folder, its path from there; else with the home folder as "~". The plugin
-/// can't ask for the home folder, so it is the first two parts of a path under /Users or /home.
+/// A folder as it reads best: under the chat's folder, its path from there; else with the home folder as "~".
 pub(crate) fn shown_path(cwd: &str, dir: &str) -> String {
     let inside = crate::edits::relative(cwd, dir);
-    if inside != dir && !inside.is_empty() {
+    if inside != dir {
         return inside.to_owned();
     }
-    let parts: Vec<&str> = dir.split('/').collect();
-    match parts.as_slice() {
-        ["", "Users" | "home", user, rest @ ..] if !user.is_empty() => match rest.is_empty() {
-            true => "~".to_owned(),
-            false => format!("~/{}", rest.join("/")),
-        },
-        _ => dir.to_owned(),
-    }
+    wings_plugin::paths::tilde(dir)
 }
 
 /// Why the chat can't start Claude Code again now, or None. A turn that runs would be lost, so it waits.
@@ -282,7 +274,7 @@ pub fn cd(path: String) {
         return say("Say which folder: /cd <path>");
     }
     let dir = normalized(&resolve(&cwd, &path));
-    if dir == cwd.trim_end_matches('/') || dir == cwd {
+    if wings_plugin::paths::same(&dir, &cwd) {
         return say(format!("This chat is in {dir} already."));
     }
     task::spawn(async move {

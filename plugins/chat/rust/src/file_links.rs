@@ -2,6 +2,8 @@
 //! A reference is a link only when it resolves, inside the chat's folder, to a file the chat knows: one of the project's
 //! files or one the session changed.
 
+use wings_plugin::paths;
+
 /// A file a reply names, by its full path, and the line when it says one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reference {
@@ -23,16 +25,16 @@ pub fn resolve(cwd: &str, text: &str, known: &dyn Fn(&str) -> bool) -> Option<Re
         return None;
     }
     let (path, line) = split_line(text);
-    let joined = if path.starts_with('/') { path.to_owned() } else { format!("{}/{path}", cwd.trim_end_matches('/')) };
-    let full = normal(&joined)?;
-    let inside = full.strip_prefix(cwd.trim_end_matches('/')).is_some_and(|rest| rest.starts_with('/'));
+    let joined = if paths::is_absolute(path) { path.to_owned() } else { paths::join(cwd, path) };
+    let full = paths::normal(&joined)?;
+    let inside = paths::rest(cwd, &full).is_some_and(|rest| !rest.is_empty());
     (inside && known(&full)).then_some(Reference { path: full, line })
 }
 
 /// Whether a full path is a file the chat knows: one the session `changed`, or one of the project's `files` in `cwd`.
-pub fn known<'a>(changed: &'a [String], cwd: &str, files: &'a crate::mentions::Files) -> impl Fn(&str) -> bool + 'a {
-    let folder = format!("{}/", cwd.trim_end_matches('/'));
-    move |full: &str| changed.iter().any(|path| path == full) || full.strip_prefix(&folder).is_some_and(|path| files.contains(path))
+pub fn known<'a>(changed: &'a [String], cwd: &'a str, files: &'a crate::mentions::Files) -> impl Fn(&str) -> bool + 'a {
+    // git lists a repo's files with `/`, on every system.
+    move |full: &str| changed.iter().any(|path| paths::same(path, full)) || paths::rest_as_git(cwd, full).is_some_and(|path| files.contains(&path))
 }
 
 /// The path and the line of `src/cart.ts:42:7` or `src/cart.ts#L42`.
@@ -53,19 +55,6 @@ fn split_line(text: &str) -> (&str, Option<u32>) {
         };
     }
     (text, None)
-}
-
-/// The path without `.` and `..` parts. None when `..` would go above the root.
-fn normal(path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/').filter(|part| !part.is_empty() && *part != ".") {
-        if part == ".." {
-            parts.pop()?;
-        } else {
-            parts.push(part);
-        }
-    }
-    Some(format!("/{}", parts.join("/")))
 }
 
 /// `text` cut into its words and the references among them, each word's wrapping punctuation (backticks, quotes, brackets,
@@ -91,7 +80,7 @@ pub fn pieces(cwd: &str, text: &str, known: &dyn Fn(&str) -> bool) -> Vec<Piece>
         let head = word.len() - word.trim_start_matches(['(', '[', '{', '"', '\'', '`']).len();
         let core = word[head..].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '`']);
         // A file name has an extension or a folder, which keeps most words from being looked up.
-        match Some(core).filter(|core| core.contains(['/', '.'])).and_then(|core| resolve(cwd, core, known)) {
+        match Some(core).filter(|core| core.contains(['/', '\\', '.'])).and_then(|core| resolve(cwd, core, known)) {
             Some(reference) => {
                 plain.push_str(&word[..head]);
                 flush(&mut out, &mut plain);
@@ -159,5 +148,20 @@ mod tests {
             ]
         );
         assert_eq!(pieces(CWD, "nothing here", &known), [Piece::Text("nothing here".into())]);
+    }
+
+    #[test]
+    fn a_windows_folders_files_are_references_written_with_either_slash() {
+        let files = crate::mentions::Files::from_git("src/cart.ts");
+        let changed = ["C:\\Users\\me\\shop\\new.rs".to_owned()];
+        let cwd = r"C:\Users\me\shop";
+        let is = super::known(&changed, cwd, &files);
+        let at = |text| resolve(cwd, text, &is).map(|found| (found.path, found.line));
+        let cart = r"C:\Users\me\shop\src\cart.ts".to_owned();
+        assert_eq!(at("src/cart.ts:42:7"), Some((cart.clone(), Some(42))));
+        assert_eq!(at(r"src\cart.ts"), Some((cart.clone(), None)));
+        assert_eq!(at(r"C:\Users\me\shop\src\cart.ts:12"), Some((cart, Some(12))));
+        assert_eq!(at("c:/users/me/shop/new.rs").map(|found| found.0), Some("c:/users/me/shop/new.rs".to_owned()));
+        assert_eq!(at(r"..\other\src\cart.ts"), None);
     }
 }

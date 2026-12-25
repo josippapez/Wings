@@ -239,7 +239,7 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let (path, _) = lookup
                 .find(&plan.program)
-                .ok_or_else(|| format!("Couldn't find {} on this Mac.", plan.program))?;
+                .ok_or_else(|| format!("Couldn't find {} on this computer.", plan.program))?;
             lookup.update(&path, &plan.args)?;
             Ok::<_, String>(want.and_then(|want| tools::check(&*lookup, &[want]).pop()))
         });
@@ -331,7 +331,7 @@ impl Workspace {
         let plan = OpenPane {
             cwd: project.clone(),
             project,
-            input: Some(format!("{command} && exit\r")),
+            input: Some(then_exit(&command, cfg!(windows))),
             placement: "tab".into(),
             claude_account: None,
             replace: None,
@@ -563,7 +563,7 @@ fn tool_row(tool: &ToolStatus, run: Option<&Run>, busy: bool, cx: &mut Context<W
     };
     let details = if !tool.found {
         format!(
-            "{}Not found on this Mac.",
+            "{}Not found on this computer.",
             if tool.uses.is_empty() {
                 String::new()
             } else {
@@ -685,6 +685,22 @@ fn tool_row(tool: &ToolStatus, run: Option<&Run>, busy: bool, cx: &mut Context<W
         )
         .children(controls)
         .into_any_element()
+}
+
+/// `command` typed with its Enter, ending the shell only if it worked. Windows PowerShell has no `&&`.
+fn then_exit(command: &str, windows: bool) -> String {
+    if windows {
+        format!("{command}; if ($?) {{ exit }}\r")
+    } else {
+        format!("{command} && exit\r")
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_tool_update_on_windows_closes_its_shell_only_when_it_worked() {
+    assert_eq!(then_exit("npm i -g x", true), "npm i -g x; if ($?) { exit }\r");
+    assert_eq!(then_exit("brew upgrade x", false), "brew upgrade x && exit\r");
 }
 
 #[cfg(test)]

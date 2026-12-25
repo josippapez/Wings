@@ -414,7 +414,7 @@ fn appearance() -> Node {
                     ),
                 setting_field(
                     "Background",
-                    "What lies behind the conversation. The shaders are dim, move slowly while Wings is in front, and stand still when your Mac reduces motion. They need a newer Wings.",
+                    "What lies behind the conversation. The shaders are dim, move slowly while Wings is in front, and stand still when your computer reduces motion. They need a newer Wings.",
                     background(),
                 ),
             ],

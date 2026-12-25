@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{json, Value};
+use wings_spaces::paths;
 
 use crate::platform::{parent_id, UnixStream};
 
@@ -37,7 +38,7 @@ pub fn run(args: &[String]) -> i32 {
             // The app runs elsewhere, so a file goes as an absolute path.
             let source = if path.exists() {
                 match path.canonicalize() {
-                    Ok(full) => full.to_string_lossy().into_owned(),
+                    Ok(full) => paths::plain(&full).to_string_lossy().into_owned(),
                     Err(e) => return fail(&format!("Couldn't read {source}: {e}")),
                 }
             } else {
@@ -46,7 +47,7 @@ pub fn run(args: &[String]) -> i32 {
             ("install", json!({ "source": source }))
         }
         ["link", folder] => match Path::new(folder).canonicalize() {
-            Ok(full) => ("link", json!({ "folder": full.to_string_lossy() })),
+            Ok(full) => ("link", json!({ "folder": paths::plain(&full).to_string_lossy() })),
             Err(e) => return fail(&format!("Couldn't read {folder}: {e}")),
         },
         [op @ ("update" | "enable" | "disable" | "remove"), id] => (*op, json!({ "plugin": id })),

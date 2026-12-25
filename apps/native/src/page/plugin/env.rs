@@ -866,6 +866,13 @@ impl Access {
         self.builtin && self.provides_sessions()
     }
 
+    /// Whether the disk may be asked about a path the plugin names. On Windows not one on another computer, which would get
+    /// the user's sign-in, unless it is in a project you have open (`wings_plugins::paths::may_open`).
+    pub(super) fn may_look_at(&self, path: &str) -> bool {
+        let projects = self.env.projects();
+        wings_plugins::paths::may_open(path, projects.iter().filter_map(|project| project.to_str()))
+    }
+
     /// The folder for `CLAUDE_CONFIG_DIR` in a program the plugin runs in `cwd` with `account`, `None` to leave it as it
     /// is: with no `account` asked, or for the default account. Picking an account by name needs `claudeAccounts`.
     pub(super) fn claude_config_dir(

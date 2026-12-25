@@ -64,7 +64,7 @@ pub fn is_edit(tool: &str) -> bool {
 pub fn path_of(input: &Value) -> Option<&str> {
     // A path with a line break, a control or an invisible character could write lines of its own into the patch the
     // diff viewer reads, or show a name other than the file's: such a call keeps the escaped −/+ card.
-    input["file_path"].as_str().filter(|path| path.starts_with('/') && crate::session::shown(path, true) == *path)
+    input["file_path"].as_str().filter(|path| wings_plugin::paths::is_absolute(path) && crate::session::shown(path, true) == *path)
 }
 
 /// The call `tool` with `input` against the file's text, None where the file isn't there. None when the call doesn't fit

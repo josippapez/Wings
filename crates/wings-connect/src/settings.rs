@@ -1,12 +1,57 @@
 //! Puts `wings statusline` in Claude Code's `statusLine` setting without taking it over: the status line you
 //! already had runs after Wings, on the same input, so it still shows. It also adds `wings hook` to the
 //! `SessionStart`, `PreToolUse`, `UserPromptSubmit` and `Stop` hooks, after the hooks you have. Removing Wings puts yours back as it was.
+//! On Windows a hook starts `wings.exe` with `args` and no shell; the status line has no such form, so it is written for
+//! the shell Claude Code runs it in there (`Style`).
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
 const PASS: &str = " statusline --pass | {\n";
+/// `PASS` in PowerShell, whose script block gets the piped input as `$input`.
+const PS_PASS: &str = " statusline --pass | & {\n$input | ";
+
+/// Before a PowerShell pipe: Windows PowerShell 5.1 reads a program in the console's code page and writes to one in
+/// ASCII, which garbles everything else. Without a byte order mark, which your status line would read as input: where the
+/// console reads UTF-8 already, `InputEncoding` is what adds one.
+const PS_UTF8: &str = "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n";
+
+/// The shell Claude Code runs the status line in: `sh`, or on Windows Git Bash, else PowerShell.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Style {
+    Sh,
+    GitBash,
+    PowerShell,
+}
+
+fn style() -> Style {
+    if !cfg!(windows) {
+        Style::Sh
+    } else if git_bash() {
+        Style::GitBash
+    } else {
+        Style::PowerShell
+    }
+}
+
+/// Where Claude Code looks for Git Bash: `CLAUDE_CODE_GIT_BASH_PATH`, beside the `git` on PATH, or Git's own folder.
+fn git_bash() -> bool {
+    let named = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from);
+    let beside_git = wings_plugins::exec::find_program("git").and_then(|git| Some(git.parent()?.parent()?.join("bin").join("bash.exe")));
+    let installed = std::env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join(r"Git\bin\bash.exe"));
+    [named, beside_git, installed].into_iter().flatten().any(|bash| bash.is_file())
+}
+
+/// Whether the status line names Wings without quotes, as one on a Windows drive (`C:/…`) can be.
+fn is_bare(path: &str) -> bool {
+    wings_plugins::paths::on_a_drive(path) && is_one_word(path)
+}
+
+/// Whether a path with `/` reads as one word in Git Bash and in PowerShell, unquoted.
+pub(crate) fn is_one_word(path: &str) -> bool {
+    !path.is_empty() && path.chars().all(|c| c.is_alphanumeric() || ":/._-+~".contains(c))
+}
 
 /// The settings file of an account, `None` being the default one.
 pub fn settings_path(account: Option<&str>) -> PathBuf {
@@ -24,26 +69,43 @@ fn unquote(s: &str) -> Option<String> {
 /// Whether `exe` is a Wings program: `wings`, or a copy Cargo keeps in `target/*/deps` as `wings-<hash>`. Such a copy
 /// once wrote itself in, and read as someone else's command it stayed there, wrapped, after `cargo clean` removed it.
 fn is_wings(exe: &str) -> bool {
-    let Some(stem) = Path::new(exe).file_stem().and_then(|s| s.to_str()) else { return false };
+    // Split by hand: a Windows path is read the same on every system.
+    let name = exe.rsplit(['/', '\\']).next().unwrap_or_default();
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     stem == "wings" || stem.strip_prefix("wings-").is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// The command Wings writes. Yours goes in a `{ }` group so it runs in Claude Code's own shell, unchanged.
-fn wrap(exe: &Path, yours: Option<&str>) -> String {
-    let wings = quote(&exe.to_string_lossy());
+/// The command Wings writes. Yours goes in a group so it runs in Claude Code's own shell, unchanged.
+fn wrap(exe: &Path, yours: Option<&str>, style: Style) -> String {
+    let exe = exe.to_string_lossy();
+    // Git Bash eats unquoted backslashes; `/` works in both of Windows' shells.
+    let exe = if style == Style::Sh { exe.into_owned() } else { exe.replace('\\', "/") };
+    if yours.is_none() && style != Style::Sh && is_bare(&exe) {
+        return format!("{exe} statusline");
+    }
+    let (wings, pass, end) = match style {
+        Style::PowerShell => (format!("& '{}'", exe.replace('\'', "''")), PS_PASS, "\n}"),
+        Style::Sh | Style::GitBash => (quote(&exe), PASS, "\n}"),
+    };
+    let utf8 = if style == Style::PowerShell { PS_UTF8 } else { "" };
     match yours {
-        Some(yours) => format!("{wings}{PASS}{yours}\n}}"),
+        Some(yours) => format!("{utf8}{wings}{pass}{yours}{end}"),
         None => format!("{wings} statusline"),
     }
 }
 
 /// The Wings program in a command Wings wrote, and the status line it runs after itself.
 fn unwrap(command: &str) -> Option<(String, Option<String>)> {
-    let (wings, yours) = match command.split_once(PASS) {
+    let command = command.strip_prefix(PS_UTF8).unwrap_or(command);
+    let (wings, yours) = match command.split_once(PS_PASS).or_else(|| command.split_once(PASS)) {
         Some((wings, rest)) => (wings, Some(rest.strip_suffix("\n}")?.to_string())),
         None => (command.strip_suffix(" statusline")?, None),
     };
-    let exe = unquote(wings)?;
+    let exe = match wings.strip_prefix("& '") {
+        Some(rest) => rest.strip_suffix('\'')?.replace("''", "'"),
+        None if is_bare(wings) => wings.to_string(),
+        None => unquote(wings)?,
+    };
     is_wings(&exe).then_some((exe, yours))
 }
 
@@ -90,9 +152,13 @@ const HOOKS: [(&str, Option<&str>, bool); 4] =
 /// Claude Code's own cap is 600 s; Wings answers within 2 s or says nothing.
 const HOOK_TIMEOUT: u64 = 5;
 
-/// The Wings program in a hook command Wings wrote.
-fn hook_exe(command: &str) -> Option<String> {
-    let exe = unquote(command.strip_suffix(" hook")?)?;
+/// The Wings program in a hook Wings wrote: `command` and `args` on Windows, else one `sh` command.
+fn hook_exe(hook: &Value) -> Option<String> {
+    let command = hook.get("command")?.as_str()?;
+    let exe = match hook.get("args") {
+        Some(args) => (*args == json!(["hook"])).then(|| command.to_string())?,
+        None => unquote(command.strip_suffix(" hook")?)?,
+    };
     is_wings(&exe).then_some(exe)
 }
 
@@ -103,7 +169,7 @@ fn hook_commands<'a>(settings: &'a mut Map<String, Value>, event: &str) -> Vec<&
         .iter_mut()
         .filter_map(|entry| entry.get_mut("hooks")?.as_array_mut())
         .flatten()
-        .filter(|hook| hook.get("command").and_then(Value::as_str).and_then(hook_exe).is_some())
+        .filter(|hook| hook_exe(hook).is_some())
         .collect()
 }
 
@@ -114,16 +180,19 @@ pub fn connected(path: &Path) -> bool {
     })
 }
 
-fn add_statusline(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, String> {
+fn add_statusline(settings: &mut Map<String, Value>, exe: &Path, style: Style) -> Result<bool, String> {
     let next = match settings.get("statusLine") {
-        None => wrap(exe, None),
+        None => wrap(exe, None, style),
         Some(_) => {
             let current = command(settings).ok_or("Claude Code's statusLine isn't a command, so Wings left it alone")?;
-            match unwrap(current) {
-                Some((was, yours)) if Path::new(&was) == exe && yours_only(yours.clone()) == yours => return Ok(false),
-                Some((_, yours)) => wrap(exe, yours_only(yours).as_deref()),
-                None => wrap(exe, Some(current)),
+            let next = match unwrap(current) {
+                Some((_, yours)) => wrap(exe, yours_only(yours).as_deref(), style),
+                None => wrap(exe, Some(current), style),
+            };
+            if next == current {
+                return Ok(false);
             }
+            next
         }
     };
     let line = settings.entry("statusLine").or_insert_with(|| json!({ "type": "command" }));
@@ -132,8 +201,11 @@ fn add_statusline(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool,
 }
 
 /// Adds `wings hook` after the hooks you have for each event, or repoints it when Wings moved.
-fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, String> {
-    let ours = format!("{} hook", quote(&exe.to_string_lossy()));
+fn add_hooks(settings: &mut Map<String, Value>, exe: &Path, style: Style) -> Result<bool, String> {
+    let (ours, args) = match style {
+        Style::Sh => (format!("{} hook", quote(&exe.to_string_lossy())), None),
+        Style::GitBash | Style::PowerShell => (exe.to_string_lossy().into_owned(), Some(json!(["hook"]))),
+    };
     let mut changed = false;
     for (event, matcher, background) in HOOKS {
         changed |= set_matcher(settings, event, matcher);
@@ -142,8 +214,13 @@ fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, Stri
             // The first stays, repointed; any other Wings hook would run Wings twice, or a program that is gone.
             let extra = found.len() > 1;
             if let Some(first) = found.into_iter().next() {
-                if first["command"] != ours.as_str() {
+                if first["command"] != ours.as_str() || first.get("args") != args.as_ref() {
                     first["command"] = Value::String(ours.clone());
+                    match (&args, first.as_object_mut()) {
+                        (Some(args), _) => first["args"] = args.clone(),
+                        (None, Some(hook)) => _ = hook.shift_remove("args"),
+                        (None, None) => {}
+                    }
                     changed = true;
                 }
                 if background && first.get("async") != Some(&Value::Bool(true)) {
@@ -169,7 +246,11 @@ fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, Stri
         if let Some(matcher) = matcher {
             entry.insert("matcher".into(), json!(matcher));
         }
-        let mut hook = json!({ "type": "command", "command": ours, "timeout": HOOK_TIMEOUT });
+        let mut hook = json!({ "type": "command", "command": ours });
+        if let Some(args) = &args {
+            hook["args"] = args.clone();
+        }
+        hook["timeout"] = json!(HOOK_TIMEOUT);
         if background {
             hook["async"] = Value::Bool(true);
         }
@@ -187,7 +268,7 @@ fn set_matcher(settings: &mut Map<String, Value>, event: &str, matcher: Option<&
     let mut changed = false;
     for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
         let ours = entry.get("hooks").and_then(Value::as_array).is_some_and(|hooks| {
-            !hooks.is_empty() && hooks.iter().all(|hook| hook.get("command").and_then(Value::as_str).and_then(hook_exe).is_some())
+            !hooks.is_empty() && hooks.iter().all(|hook| hook_exe(hook).is_some())
         });
         if !ours || entry.get("matcher").and_then(Value::as_str) == matcher {
             continue;
@@ -208,7 +289,7 @@ fn drop_extra_hooks(settings: &mut Map<String, Value>, event: &str) {
     for entry in entries.iter_mut() {
         if let Some(list) = entry.get_mut("hooks").and_then(Value::as_array_mut) {
             list.retain(|hook| {
-                let ours = hook.get("command").and_then(Value::as_str).and_then(hook_exe).is_some();
+                let ours = hook_exe(hook).is_some();
                 let keep = !ours || !seen;
                 seen |= ours;
                 keep
@@ -223,7 +304,7 @@ fn remove_hooks(settings: &mut Map<String, Value>) -> bool {
     let mut changed = false;
     for (event, _, _) in HOOKS {
         let Some(Value::Array(entries)) = settings.get_mut("hooks").and_then(|h| h.get_mut(event)) else { continue };
-        let is_ours = |hook: &Value| hook.get("command").and_then(Value::as_str).and_then(hook_exe).is_some();
+        let is_ours = |hook: &Value| hook_exe(hook).is_some();
         for entry in entries.iter_mut() {
             if let Some(list) = entry.get_mut("hooks").and_then(Value::as_array_mut) {
                 let had = list.len();
@@ -247,9 +328,13 @@ fn remove_hooks(settings: &mut Map<String, Value>) -> bool {
 /// Puts Wings in front of your status line and after your hooks, or repoints both when Wings moved. Returns
 /// whether the file changed.
 pub fn add(path: &Path, exe: &Path) -> Result<bool, String> {
+    add_for(path, exe, style())
+}
+
+fn add_for(path: &Path, exe: &Path, style: Style) -> Result<bool, String> {
     let mut settings = read(path)?;
-    let line = add_statusline(&mut settings, exe)?;
-    let hooks = add_hooks(&mut settings, exe)?;
+    let line = add_statusline(&mut settings, exe, style)?;
+    let hooks = add_hooks(&mut settings, exe, style)?;
     if !(line || hooks) {
         return Ok(false);
     }
@@ -283,6 +368,11 @@ mod tests {
     use super::*;
 
     const HUD: &str = r#"/opt/homebrew/bin/bun --env-file /dev/null "$HOME/.claude/plugins/claude-hud/statusline.mjs""#;
+
+    /// The tests say what the Mac gets, wherever they run.
+    fn add(path: &Path, exe: &Path) -> Result<bool, String> {
+        add_for(path, exe, Style::Sh)
+    }
 
     fn file(name: &str, text: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wings-claude-settings-{name}-{}", std::process::id()));
@@ -481,6 +571,80 @@ mod tests {
     }
 
     #[test]
+    fn on_windows_a_hook_needs_no_shell_and_the_status_line_reads_in_it() {
+        let exe = Path::new(r"C:\Programs\Wings\wings.exe");
+        let spaced = Path::new(r"C:\Jane O'Neil\Wings\wings.exe");
+        for (style, exe, alone, with_yours) in [
+            (Style::GitBash, exe, "C:/Programs/Wings/wings.exe statusline", format!("'C:/Programs/Wings/wings.exe'{PASS}mine\n}}")),
+            (Style::PowerShell, exe, "C:/Programs/Wings/wings.exe statusline", format!("{PS_UTF8}& 'C:/Programs/Wings/wings.exe'{PS_PASS}mine\n}}")),
+            (Style::GitBash, spaced, r"'C:/Jane O'\''Neil/Wings/wings.exe' statusline", format!(r"'C:/Jane O'\''Neil/Wings/wings.exe'{PASS}mine{}", "\n}")),
+            (Style::PowerShell, spaced, "& 'C:/Jane O''Neil/Wings/wings.exe' statusline", format!("{PS_UTF8}& 'C:/Jane O''Neil/Wings/wings.exe'{PS_PASS}mine\n}}")),
+        ] {
+            let forward = exe.to_string_lossy().replace('\\', "/");
+            assert_eq!(wrap(exe, None, style), alone);
+            assert_eq!(unwrap(alone), Some((forward.clone(), None)), "{alone}");
+            assert_eq!(wrap(exe, Some("mine"), style), with_yours);
+            assert_eq!(unwrap(&with_yours), Some((forward, Some("mine".into()))), "{with_yours}");
+
+            let path = file(&format!("windows-{style:?}-{}", alone.len()), "{\n  \"model\": \"opus\"\n}\n");
+            assert!(add_for(&path, exe, style).unwrap());
+            let hook = read(&path).unwrap()["hooks"]["SessionStart"][0]["hooks"][0].clone();
+            assert_eq!(hook, json!({ "type": "command", "command": exe, "args": ["hook"], "timeout": 5 }));
+            assert!(connected(&path));
+            assert!(!add_for(&path, exe, style).unwrap(), "a second start changes nothing");
+            // Moved: repointed, not duplicated.
+            let moved = Path::new(r"C:\Else\wings.exe");
+            assert!(add_for(&path, moved, style).unwrap());
+            let settings = read(&path).unwrap();
+            assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+            assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], r"C:\Else\wings.exe");
+            assert!(remove(&path).unwrap());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"model\": \"opus\"\n}\n");
+        }
+        // One on a share is quoted, so it is known again as Wings' and not wrapped once more on each start.
+        let share = Path::new(r"\\nas\tools\wings.exe");
+        for style in [Style::GitBash, Style::PowerShell] {
+            assert_eq!(unwrap(&wrap(share, None, style)), Some(("//nas/tools/wings.exe".into(), None)));
+        }
+        // Someone else's unquoted command isn't Wings'.
+        assert_eq!(unwrap("/usr/local/bin/wings statusline"), None);
+    }
+
+    /// What only Windows can show: the written line starts the program in the shell, and yours gets the input.
+    #[cfg(windows)]
+    #[test]
+    fn your_status_line_still_gets_the_input_in_windows_shells() {
+        use std::{io::Write, process::Stdio};
+        let folder = std::env::temp_dir().join(format!("wings pass {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // Stands in for `wings statusline --pass`, which hands its input on.
+        let wings = folder.join("wings.cmd");
+        std::fs::write(&wings, "@findstr \"^\"\r\n").unwrap();
+        let run = |mut command: std::process::Command| {
+            let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all("{\"model\":\"š€\"}\n".as_bytes()).unwrap();
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || send.send(child.wait_with_output()));
+            let out = receive.recv_timeout(std::time::Duration::from_secs(60)).expect("the shell ended").unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let mut powershell = std::process::Command::new("powershell");
+        powershell.args(["-NoProfile", "-NonInteractive", "-Command"]).arg(wrap(&wings, Some("findstr model"), Style::PowerShell));
+        assert_eq!(run(powershell), r#"{"model":"š€"}"#);
+        if let Some(git) = wings_plugins::exec::find_program("git") {
+            let bash = git.parent().and_then(Path::parent).map(|dir| dir.join("bin").join("bash.exe")).filter(|bash| bash.is_file());
+            if let Some(bash) = bash {
+                let script = folder.join("line.sh");
+                std::fs::write(&script, wrap(&wings, Some("cat"), Style::GitBash)).unwrap();
+                let mut bash = std::process::Command::new(bash);
+                bash.arg(script.to_string_lossy().replace('\\', "/"));
+                assert_eq!(run(bash), r#"{"model":"š€"}"#);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn leaves_a_file_it_cant_read_alone() {
         let path = file("broken", "{ not json");
         assert!(add(&path, Path::new("/a/wings")).is_err());
@@ -495,7 +659,7 @@ mod tests {
         // Stands in for `wings statusline --pass`, which hands its input on.
         std::fs::write(&wings, "#!/bin/sh\ncat\n").unwrap();
         std::process::Command::new("chmod").arg("+x").arg(&wings).status().unwrap();
-        let line = wrap(&wings, Some(r#"read input; echo "yours: $input""#));
+        let line = wrap(&wings, Some(r#"read input; echo "yours: $input""#), Style::Sh);
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(&line)

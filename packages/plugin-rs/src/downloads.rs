@@ -119,7 +119,7 @@ pub fn download_row(event: &WebDownload, act: impl Fn(&'static str) -> Box<dyn F
     };
     let buttons: Vec<Node> = match event.state.as_str() {
         "progress" => vec![icon_button("Stop downloading", &icons::CLOSE, act("cancel"))],
-        "done" => vec![button("Open", "ghost", false, act("open")).size("sm").tooltip("Open it in its app"), icon_button("Show in Finder", &icons::FOLDER_OPEN, act("reveal"))],
+        "done" => vec![button("Open", "ghost", false, act("open")).size("sm").tooltip("Open it in its app"), icon_button(&format!("Show in {}", crate::paths::file_manager(&event.path)), &icons::FOLDER_OPEN, act("reveal"))],
         _ => Vec::new(),
     };
     row().prop("gap", "m").prop("align", "center").key(format!("download-{id}")).child(words).maybe(progress).children(buttons)

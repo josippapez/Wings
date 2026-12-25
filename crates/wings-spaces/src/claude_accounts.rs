@@ -351,9 +351,39 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, at)
 }
 
-#[cfg(not(unix))]
-fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Sharing the default account's setup isn't available on Windows yet"))
+/// A folder is linked with a junction, which needs no rights. A file has no such link: a symlink needs Developer Mode,
+/// and a hard link or a copy would fall behind the default's file as soon as an editor saves it by renaming.
+#[cfg(windows)]
+fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    if !target.is_dir() {
+        return std::os::windows::fs::symlink_file(target, at).map_err(|e| match e.raw_os_error() {
+            // ERROR_PRIVILEGE_NOT_HELD
+            Some(1314) => std::io::Error::other("not shared: Windows links a single file only with Developer Mode on"),
+            _ => e,
+        });
+    }
+    let (at, target) = (at.display(), target.display());
+    let out = wings_plugins::exec::quiet("cmd").raw_arg(format!("/d /c mklink /J \"{at}\" \"{target}\"")).output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+    }
+}
+
+/// Whether the link at `at` leads to `target`. Windows may give a junction's target another spelling.
+fn links_to(at: &Path, target: &Path) -> bool {
+    std::fs::read_link(at).is_ok_and(|now| crate::paths::plain(&now) == crate::paths::plain(target))
+}
+
+/// Takes away a link and nothing it leads to. Windows removes a junction as the folder it looks like.
+fn unlink(at: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if at.is_dir() {
+        return std::fs::remove_dir(at);
+    }
+    std::fs::remove_file(at)
 }
 
 /// Moves `account/name` into the account's backup folder (`BACKUPS`), under a numbered name when that one is taken, and
@@ -378,17 +408,23 @@ fn backup_place(account: &Path, name: &str) -> std::io::Result<PathBuf> {
 /// (`set_aside`). A link that is already right stays.
 fn link_item(default_dir: &Path, account: &Path, name: &str) -> std::io::Result<()> {
     let (target, at) = (default_dir.join(name), account.join(name));
+    let mut aside = None;
     match at.symlink_metadata() {
         Ok(meta) => {
-            if meta.is_symlink() && std::fs::read_link(&at).is_ok_and(|now| now == target) {
+            if meta.is_symlink() && links_to(&at, &target) {
                 return Ok(());
             }
-            set_aside(account, name)?;
+            aside = Some(set_aside(account, name)?);
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    link(&target, &at)
+    link(&target, &at).inspect_err(|_| {
+        // What the account had comes back when no link took its place.
+        if let Some(kept) = aside {
+            let _ = std::fs::rename(kept, &at);
+        }
+    })
 }
 
 /// A backed up item's name in the account, and which of its backups it is (1 is the first). `settings.json.2` is the second
@@ -412,10 +448,10 @@ fn unshare_from(default_dir: &Path, account: &Path) -> Result<(), String> {
     let entries: Vec<_> = std::fs::read_dir(account).map_err(|e| e.to_string())?.flatten().collect();
     for entry in entries {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        let link = shared_name(&name) && std::fs::read_link(entry.path()).is_ok_and(|target| target == default_dir.join(&name));
+        let link = shared_name(&name) && links_to(&entry.path(), &default_dir.join(&name));
         let copy = name == SETTINGS && synced.exists() && entry.path().symlink_metadata().is_ok_and(|meta| meta.is_file());
         if link || copy {
-            if let Err(e) = std::fs::remove_file(entry.path()) {
+            if let Err(e) = unlink(&entry.path()) {
                 errors.push(format!("{name}: {e}"));
             }
         }
@@ -779,6 +815,27 @@ pub fn sync_shared_settings_with(default_dir: &Path, account: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What only Windows can show: a folder is shared through a junction, and unsharing takes the junction alone.
+    #[cfg(windows)]
+    #[test]
+    fn folders_are_shared_through_junctions_on_windows() {
+        let root = std::env::temp_dir().join(format!("wings junction {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (default, account) = (root.join("default"), root.join("work"));
+        std::fs::create_dir_all(default.join("rules")).unwrap();
+        std::fs::write(default.join("rules").join("a.md"), "rule").unwrap();
+        std::fs::create_dir_all(account.join("rules")).unwrap();
+        std::fs::write(account.join("rules").join("own.md"), "mine").unwrap();
+        for _ in 0..2 {
+            link_item(&default, &account, "rules").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(account.join("rules").join("a.md")).unwrap(), "rule");
+        unshare_from(&default, &account).unwrap();
+        assert_eq!(std::fs::read_to_string(account.join("rules").join("own.md")).unwrap(), "mine", "what it had comes back");
+        assert_eq!(std::fs::read_to_string(default.join("rules").join("a.md")).unwrap(), "rule", "the default's stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn space(id: &str, account: Option<&str>) -> Space {
         Space {

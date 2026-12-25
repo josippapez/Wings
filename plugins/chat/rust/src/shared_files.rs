@@ -30,9 +30,9 @@ pub fn is_picture(path: &str) -> bool {
 
 /// A file's name, and the folder it is in.
 pub fn split(path: &str) -> (&str, &str) {
-    match path.rsplit_once('/') {
-        Some((folder, name)) if !name.is_empty() => (name, if folder.is_empty() { "/" } else { folder }),
-        _ => (path, ""),
+    match wings_plugin::paths::parent(path) {
+        Some(folder) => (wings_plugin::paths::name(path), folder),
+        None => (path, ""),
     }
 }
 

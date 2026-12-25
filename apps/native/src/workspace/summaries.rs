@@ -139,7 +139,7 @@ impl Workspace {
         let mut rows = vec![ui::setting_row(
             "Session names and summaries",
             "Names untitled sessions and sums up each agent's last turn, from your prompt and its reply, with a \
-             model on this Mac.",
+             model on this computer.",
             note.map(SharedString::from),
             self.select("ai-engine", "Session names and summaries", engines, cx),
         )];

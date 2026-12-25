@@ -6,6 +6,7 @@
 //! These repos aren't your projects, so they may be someone else's, and a repo's own settings and hooks can make some
 //! git commands run programs (see `git.rs`). Nothing here runs more than `worktree list`.
 
+use wings_plugin::paths;
 use crate::{
     git::Repo,
     worktrees::{has_worktrees, parse_worktrees},
@@ -47,10 +48,7 @@ pub fn save(saved: &Saved) -> Result<(), String> {
 
 /// The folder a `.git` is in: a repo's own, or a linked worktree's.
 pub fn folder_of(git_path: &str) -> &str {
-    match git_path.rfind('/') {
-        Some(0) | None => "/",
-        Some(at) => &git_path[..at],
-    }
+    paths::parent(git_path).unwrap_or("/")
 }
 
 /// What a scan doesn't open. Packages are never a project of yours, and the Trash holds what you threw away.

@@ -386,7 +386,7 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
         "Write" => (Kind::Write, short(&tool.summary)),
         "WebFetch" => (Kind::Fetch, tool.summary.clone()),
         "WebSearch" => (Kind::Web, tool.summary.clone()),
-        "Bash" => {
+        "Bash" | "PowerShell" => {
             let command = match &tool.detail {
                 Detail::Command(command) => command.as_str(),
                 _ => tool.summary.as_str(),

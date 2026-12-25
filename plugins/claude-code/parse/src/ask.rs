@@ -2,13 +2,13 @@
 
 use serde_json::Value;
 
-use crate::{REASON_KEPT, cut};
+use crate::{REASON_KEPT, cut, is_shell};
 
 /// The input field of a tool's ask that a card lets you edit before allowing: a command, a file's new content, the text
 /// an edit puts in.
 pub fn edit_key(tool: &str) -> Option<&'static str> {
     match tool {
-        "Bash" => Some("command"),
+        tool if is_shell(tool) => Some("command"),
         "Write" => Some("content"),
         "Edit" => Some("new_string"),
         _ => None,
@@ -42,7 +42,7 @@ pub fn ask_text(tool: &str, input: &Value, whole: bool) -> String {
     };
     let (said, keys): (String, &[&str]) = match tool {
         // A command's description is Claude's words about it, which don't run.
-        "Bash" => (shown(input["command"].as_str().unwrap_or_default().trim(), false), &["command", "description"]),
+        tool if is_shell(tool) => (shown(input["command"].as_str().unwrap_or_default().trim(), false), &["command", "description"]),
         "Edit" if !whole => (field("file_path"), &["file_path", "old_string", "new_string", "replace_all"]),
         "MultiEdit" if !whole => (field("file_path"), &["file_path", "edits"]),
         "Write" if !whole => (field("file_path"), &["file_path", "content"]),

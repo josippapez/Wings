@@ -448,7 +448,7 @@ pub fn waiting(c: &Chat) -> usize {
 /// What block `at`'s card is made of: the call, the lines under it and the buttons that dismiss it, save a rule for it or
 /// allow it and retry.
 fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
-    let said = blocked.summary.strip_prefix("Bash ").unwrap_or(&blocked.summary);
+    let said = blocked.summary.strip_prefix("Bash ").or_else(|| blocked.summary.strip_prefix("PowerShell ")).unwrap_or(&blocked.summary);
     let call = text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone());
     let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
     let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));

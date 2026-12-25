@@ -459,11 +459,25 @@ fn list(spaces: &[Space]) -> Vec<ProjectEntry> {
 
 /// What to type into the first pane of a worktree so its project's setup line runs before what was asked for, as the
 /// desktop's `withSetup` does. `sh -c` keeps the line whole whatever the user's shell is, and `&&` starts the command only
-/// when setup succeeded. A command typed without its Enter is left alone.
+/// when setup succeeded. A command typed without its Enter is left alone. On Windows the terminal runs PowerShell,
+/// which types the line as it is and asks `$?` whether it succeeded: Windows PowerShell has no `&&`.
 pub fn with_setup(setup: Option<&str>, input: Option<String>) -> Option<String> {
+    with_setup_in(setup, input, cfg!(windows))
+}
+
+fn with_setup_in(setup: Option<&str>, input: Option<String>, windows: bool) -> Option<String> {
     let Some(line) = setup.map(str::trim).filter(|line| !line.is_empty()) else {
         return input;
     };
+    if windows {
+        return match input {
+            None => Some(format!("{line}\r")),
+            Some(input) => Some(match input.strip_suffix('\r') {
+                Some(command) => format!("{line}; if ($?) {{ {command} }}\r"),
+                None => input,
+            }),
+        };
+    }
     let run = format!("sh -c {}", shell_quote(line));
     match input {
         None => Some(run + "\r"),
@@ -836,33 +850,43 @@ mod tests {
 
     #[test]
     fn a_new_worktrees_first_pane_runs_the_setup_line_before_what_was_asked_for() {
+        let mac = |setup, input| with_setup_in(setup, input, false);
         assert_eq!(
-            with_setup(None, Some("claude\r".into())).as_deref(),
+            mac(None, Some("claude\r".into())).as_deref(),
             Some("claude\r")
         );
-        assert_eq!(with_setup(Some("  "), None), None);
+        assert_eq!(mac(Some("  "), None), None);
         assert_eq!(
-            with_setup(Some("pnpm install"), None).as_deref(),
+            mac(Some("pnpm install"), None).as_deref(),
             Some("sh -c 'pnpm install'\r")
         );
         assert_eq!(
-            with_setup(Some("pnpm install"), Some("claude\r".into())).as_deref(),
+            mac(Some("pnpm install"), Some("claude\r".into())).as_deref(),
             Some("sh -c 'pnpm install' && claude\r")
         );
         // The line stays whole whatever it holds.
         assert_eq!(
-            with_setup(Some("echo 'a' || true"), None).as_deref(),
+            mac(Some("echo 'a' || true"), None).as_deref(),
             Some("sh -c 'echo '\\''a'\\'' || true'\r")
         );
         assert_eq!(
-            with_setup(Some("make"), None).as_deref(),
+            mac(Some("make"), None).as_deref(),
             Some("sh -c make\r")
         );
         // A command without its Enter is left alone.
         assert_eq!(
-            with_setup(Some("make"), Some("claude".into())).as_deref(),
+            mac(Some("make"), Some("claude".into())).as_deref(),
             Some("claude")
         );
+    }
+
+    #[test]
+    fn in_powershell_the_setup_line_is_typed_as_it_is_and_the_command_waits_for_it() {
+        let windows = |setup, input: Option<&str>| with_setup_in(setup, input.map(String::from), true);
+        assert_eq!(windows(Some("pnpm install"), None).as_deref(), Some("pnpm install\r"));
+        assert_eq!(windows(Some("pnpm install"), Some("claude\r")).as_deref(), Some("pnpm install; if ($?) { claude }\r"));
+        assert_eq!(windows(Some("make"), Some("claude")).as_deref(), Some("claude"));
+        assert_eq!(windows(None, Some("claude\r")).as_deref(), Some("claude\r"));
     }
 
     #[test]

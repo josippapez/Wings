@@ -54,7 +54,7 @@ impl Writing {
 
     /// What the line under the conversation says: "Writing app.rs", "Editing a file", "Writing a command".
     pub fn label(&self) -> String {
-        let file = self.path.as_deref().map(|path| path.rsplit('/').next().unwrap_or(path));
+        let file = self.path.as_deref().map(wings_plugin::paths::name);
         let of = |verb: &str| match file {
             Some(file) => format!("{verb} {file}"),
             None => format!("{verb} a file"),
@@ -63,7 +63,7 @@ impl Writing {
             "Write" => of("Writing"),
             "Edit" | "MultiEdit" | "NotebookEdit" => of("Editing"),
             "Read" => of("Reading"),
-            "Bash" => "Writing a command".into(),
+            tool if is_shell(tool) => "Writing a command".into(),
             "Grep" | "Glob" => "Writing a search".into(),
             tool if is_subagent_tool(tool) => "Writing a task for a subagent".into(),
             tool => doing(tool, ""),
@@ -71,7 +71,7 @@ impl Writing {
     }
 }
 
-pub use claude_code_parse::{is_subagent_tool, summarized, summary};
+pub use claude_code_parse::{is_shell, is_subagent_tool, summarized, summary};
 
 /// A tool call's input whole, as `Input` keeps it, each part cut at the most a tool's output keeps.
 pub(super) fn input_of(tool: &str, input: &Value) -> Input {
@@ -85,9 +85,9 @@ pub(super) fn input_of(tool: &str, input: &Value) -> Input {
 
 /// A running tool call in a few words, as Claude Code's own status line puts it: "Running pnpm test", "Calling wings".
 pub(crate) fn doing(tool: &str, summary: &str) -> String {
-    let file = summary.rsplit('/').next().unwrap_or(summary);
+    let file = wings_plugin::paths::name(summary);
     match tool {
-        "Bash" => format!("Running {}", cut(summary, 60)),
+        tool if is_shell(tool) => format!("Running {}", cut(summary, 60)),
         "Read" => format!("Reading {file}"),
         "Edit" | "MultiEdit" | "NotebookEdit" => format!("Editing {file}"),
         "Write" => format!("Writing {file}"),
@@ -136,7 +136,7 @@ pub(super) fn detail(tool: &str, input: &Value) -> Detail {
             let content = input["content"].as_str().unwrap_or_default();
             Detail::Write { lines: content.lines().count(), head: content.lines().take(WRITE_KEPT).map(|line| cut(line, SUMMARY_KEPT)).collect() }
         }
-        "Bash" => Detail::Command(cut(input["command"].as_str().unwrap_or_default(), OUTPUT_KEPT)),
+        tool if is_shell(tool) => Detail::Command(cut(input["command"].as_str().unwrap_or_default(), OUTPUT_KEPT)),
         "Read" => {
             let (offset, limit) = (input["offset"].as_u64(), input["limit"].as_u64());
             Detail::Read(match (offset, limit) {

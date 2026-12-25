@@ -23,6 +23,7 @@ pub mod markdown;
 pub mod messages;
 pub mod pace;
 pub mod pages;
+pub mod paths;
 pub mod poll;
 pub mod remote;
 pub mod sessions;

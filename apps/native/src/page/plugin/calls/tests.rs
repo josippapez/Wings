@@ -889,6 +889,13 @@ fn a_page_shows_a_file_of_a_project_in_wings_only_right_after_a_click() {
 }
 
 #[test]
+fn any_plugin_may_ask_which_system_it_runs_on() {
+    let rig = Rig::new(json!({}), panes());
+    let system = if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" };
+    assert_eq!(Caller::start(&rig.host).call("platform", json!({})), Ok(json!(system)));
+}
+
+#[test]
 fn a_page_lists_the_editors_and_opens_a_folder_of_a_project_in_one_only_right_after_a_click() {
     const REFUSED: &str = "A page can open an editor only right after you click or type in it";
     let rig = Rig::new(json!({}), panes());

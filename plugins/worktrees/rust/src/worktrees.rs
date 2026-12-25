@@ -1,6 +1,7 @@
 //! The logic of the Worktrees page that needs no git: reading `git worktree list --porcelain`, deciding what each
 //! worktree is, and which ones may be removed.
 
+use wings_plugin::paths;
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,14 +101,9 @@ pub struct Row {
     pub bulk: bool,
 }
 
-fn trim(path: &str) -> &str {
-    if path.len() > 1 { path.trim_end_matches('/') } else { path }
-}
-
 /// Whether `path` is `root` or inside it.
 pub fn contains(root: &str, path: &str) -> bool {
-    let (root, path) = (trim(root), trim(path));
-    path == root || if root == "/" { path.starts_with('/') } else { path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/')) }
+    paths::within(root, path)
 }
 
 /// Decides what each worktree is. A pane belongs to the deepest worktree that holds its folder. `skipped` is for a
@@ -119,7 +115,7 @@ pub fn describe(list: &[Worktree], facts: &Facts, probes: &HashMap<String, Probe
     for cwd in pane_cwds {
         let mut best: Option<&Worktree> = None;
         for wt in list {
-            if contains(&wt.path, cwd) && best.is_none_or(|best| trim(&wt.path).len() > trim(&best.path).len()) {
+            if contains(&wt.path, cwd) && best.is_none_or(|best| paths::trim(&wt.path).len() > paths::trim(&best.path).len()) {
                 best = Some(wt);
             }
         }
@@ -182,26 +178,14 @@ pub fn describe(list: &[Worktree], facts: &Facts, probes: &HashMap<String, Probe
 
 /// `/Users/me/dev/app` as `~/dev/app`.
 pub fn shorten_path(path: &str) -> String {
-    for home in ["/Users/", "/home/"] {
-        if let Some(rest) = path.strip_prefix(home)
-            && !rest.is_empty()
-            && !rest.starts_with('/')
-        {
-            return format!("~{}", rest.find('/').map_or("", |at| &rest[at..]));
-        }
-    }
-    match path.strip_prefix("/root") {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
-        _ => path.to_owned(),
-    }
+    paths::tilde(path)
 }
 
 /// `path` as it reads next to its repo: relative to the folder the repo is in (`acme-web-search` for a sibling of
 /// `/Users/me/dev/acme-web`), else `~`-relative as `shorten_path`.
 pub fn relative_path(root: &str, path: &str) -> String {
-    let parent = trim(root).rfind('/').map_or("", |at| &trim(root)[..at]);
-    match trim(path).strip_prefix(parent).and_then(|rest| rest.strip_prefix('/')) {
-        Some(rest) if !parent.is_empty() && !rest.is_empty() => rest.to_owned(),
+    match paths::parent(root).and_then(|parent| paths::rest(parent, path)) {
+        Some(rest) if !rest.is_empty() && paths::parent(root) != Some("/") => rest.to_owned(),
         _ => shorten_path(path),
     }
 }
@@ -371,6 +355,16 @@ locked
         assert!(has_worktrees(&parse_worktrees("worktree /r\nHEAD 1\n\nworktree /r-x\nHEAD 2\n")));
         assert!(has_worktrees(&parse_worktrees("worktree /r\nHEAD 1\nprunable gitdir file points to non-existent location\n")));
         assert!(!has_worktrees(&[]));
+    }
+
+    #[test]
+    fn a_pane_in_a_windows_worktree_is_found_and_paths_read_in_their_own_form() {
+        // git writes `/`, the app `\`.
+        let list = parse_worktrees("worktree C:/Users/me/code/shop\nHEAD 1\n\nworktree C:/Users/me/code/shop-fix\nHEAD 2\nbranch refs/heads/fix\n");
+        let rows = describe(&list, &facts('1'), &HashMap::new(), &[r"C:\Users\me\code\shop-fix\src".into()], false);
+        assert_eq!(rows.iter().map(|row| row.in_pane).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(relative_path("C:/Users/me/code/shop", "C:/Users/me/code/shop-fix"), "shop-fix");
+        assert_eq!(shorten_path(r"C:\Users\me\other"), r"~\other");
     }
 
     #[test]

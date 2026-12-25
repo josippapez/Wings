@@ -37,6 +37,16 @@ pub fn project_folder_name(cwd: &str) -> String {
     cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+/// Whether the session in Claude Code's folder `folder`, started in `cwd`, is in `project`. Windows reads names and
+/// drive letters in either case.
+fn in_project(folder: &str, cwd: Option<&str>, project: &str, windows: bool) -> bool {
+    let fold = |path: &str| if windows { path.replace('/', "\\").to_lowercase() } else { path.to_string() };
+    let (project_name, project) = (fold(&project_folder_name(project)), fold(project));
+    let separator = if windows { '\\' } else { '/' };
+    fold(folder) == project_name
+        || cwd.map(fold).is_some_and(|cwd| cwd == project || cwd.strip_prefix(&project).is_some_and(|rest| rest.starts_with(separator)))
+}
+
 /// Tools whose input names a file the session changed.
 const EDIT_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 /// Sessions the semantic index adds to a search at most.
@@ -409,8 +419,7 @@ impl Session {
 
     /// Sessions in `project` or a folder inside it, like a worktree.
     fn in_project(&self, project: &str) -> bool {
-        self.folder == project_folder_name(project)
-            || self.cwd.as_deref().is_some_and(|cwd| cwd == project || cwd.strip_prefix(project).is_some_and(|rest| rest.starts_with('/')))
+        in_project(&self.folder, self.cwd.as_deref(), project, cfg!(windows))
     }
 
     fn matches(&self, terms: &[String]) -> bool {

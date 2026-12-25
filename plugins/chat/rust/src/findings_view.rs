@@ -2,6 +2,7 @@
 //! and the buttons that show the list beside the chat and ask Claude to fix the open ones. The list is the dock's Code review
 //! item (`Pane::Review`): the open findings by file, each a row that opens to how it fails, and the settled ones under them.
 
+use wings_plugin::paths;
 use serde_json::Value;
 use wings_plugin::{
     format::plural,
@@ -160,7 +161,7 @@ fn finding_row(call: &str, at: usize, finding: &Finding, c: &Chat) -> Node {
         .prop("mono", true)
         .prop("size", "small")
         .prop("tone", "muted")
-        .prop("title", "Open the file. ⌘-click opens it in your editor.")
+        .prop("title", format!("Open the file. {}-click opens it in your editor.", if paths::is_windows(&c.cwd) { "Ctrl" } else { "⌘" }))
         .on("onClick", move |clicked| crate::edits_view::open_reference(&reference, clicked))
         .text(relative(&c.cwd, &finding.place()).to_owned());
     let mut body = stack().prop("gap", "xs").maybe(finding.verdict.as_deref().map(|verdict| row().child(badge(verdict.to_lowercase(), None)))).child(place);
@@ -182,7 +183,7 @@ fn finding_row(call: &str, at: usize, finding: &Finding, c: &Chat) -> Node {
 
 /// The file the finding names, by its full path.
 fn reference(cwd: &str, finding: &Finding) -> Reference {
-    let path = if finding.file.starts_with('/') { finding.file.clone() } else { format!("{}/{}", cwd.trim_end_matches('/'), finding.file) };
+    let path = if paths::is_absolute(&finding.file) { finding.file.clone() } else { paths::join(cwd, &finding.file) };
     Reference { path, line: finding.line }
 }
 

@@ -1,6 +1,7 @@
 //! The "When something is assigned to me" entries: where a project's tickets come from, what to ask that forge, which
 //! tickets are new, and what Start does with one. No `wings`, no I/O, so unit tests drive it.
 
+use wings_plugin::paths;
 use crate::schedule::{Agent, Run, RunIn, clean_prompt, int, text};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -612,7 +613,7 @@ impl Disk {
 
 /// The disk a folder is on: the one mounted at the longest prefix of its path.
 pub fn pick_disk<'a>(disks: &'a [Disk], path: &str) -> Option<&'a Disk> {
-    let on = |d: &&Disk| path == d.mount || path.starts_with(&if d.mount.ends_with('/') { d.mount.clone() } else { format!("{}/", d.mount) });
+    let on = |d: &&Disk| paths::within(&d.mount, path);
     disks.iter().filter(on).max_by_key(|d| d.mount.len())
 }
 
@@ -698,10 +699,7 @@ impl Project {
 /// The project a name or path names, or why none does. Several projects can share a name, so a path always works.
 pub fn resolve_project<'a>(projects: &'a [Project], reference: &str) -> Result<&'a Project, String> {
     let want = reference.trim();
-    fn bare(p: &str) -> &str {
-        if p.len() > 1 { p.trim_end_matches('/') } else { p }
-    }
-    if let Some(found) = projects.iter().find(|p| bare(&p.path) == bare(want)) {
+    if let Some(found) = projects.iter().find(|p| paths::same(&p.path, want)) {
         return Ok(found);
     }
     let named: Vec<&Project> = projects.iter().filter(|p| p.name.to_lowercase() == want.to_lowercase() || p.id == want).collect();
@@ -998,6 +996,14 @@ mod tests {
         let full = disk_problem(&disks, "/Users/me/app", 10).unwrap();
         assert!(full.starts_with("Only 5.0 GB is free on Macintosh HD") && full.contains("at least 10 GB"), "{full}");
         assert!(disk_problem(&[], "/Users/me/app", 10).unwrap().starts_with("Couldn't tell"));
+    }
+
+    #[test]
+    fn a_windows_folder_is_on_its_drive_and_is_its_project_however_it_is_written() {
+        let disks = [Disk { name: "C:".into(), mount: r"C:\".into(), free: 50.0 * GB_INT }];
+        assert_eq!(disk_problem(&disks, r"C:\Users\me\shop", 10), None);
+        let projects = Project::list(&json!([{ "id": "p", "name": "shop", "path": r"C:\Users\me\shop" }]));
+        assert_eq!(resolve_project(&projects, "c:/users/me/shop/").unwrap().id, "p");
     }
 
     #[test]

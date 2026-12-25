@@ -172,6 +172,9 @@ impl Workspace {
             .into_iter()
             .filter_map(|(id, info)| Some((by_pane(&id)?, info)))
             .collect();
+        // PowerShell stays in the folder it started in as a process: where it is comes from what it reports.
+        #[cfg(windows)]
+        let info = self.with_reported_folders(info, cx);
         if agents != self.agents || info != self.pane_info {
             // An agent changing state counts as work in its project, for the sidebar's "Older" group.
             for (pane, agent) in &agents {
@@ -200,6 +203,19 @@ impl Workspace {
             self.plan_sleep(cx);
             cx.notify_workspace();
         }
+    }
+
+    #[cfg(windows)]
+    fn with_reported_folders(&self, panes: HashMap<usize, crate::agents::PaneInfo>, cx: &App) -> HashMap<usize, crate::agents::PaneInfo> {
+        panes
+            .into_iter()
+            .map(|(pane, mut info)| {
+                if let Some(folder) = self.terminal(pane).and_then(|view| view.read(cx).cwd()) {
+                    info.cwd = Some(folder.to_string_lossy().into_owned());
+                }
+                (pane, info)
+            })
+            .collect()
     }
 
     /// Keeps each pane's agent session for the next restore, as the desktop's `syncPaneSession`: the session of the agent

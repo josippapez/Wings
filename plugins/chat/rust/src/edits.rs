@@ -288,7 +288,7 @@ impl Session {
 
 /// The path as it is under `cwd`, else as it is.
 pub fn relative<'a>(cwd: &str, path: &'a str) -> &'a str {
-    path.strip_prefix(cwd.trim_end_matches('/')).and_then(|inside| inside.strip_prefix('/')).unwrap_or(path)
+    wings_plugin::paths::rest(cwd, path).filter(|inside| !inside.is_empty()).unwrap_or(path)
 }
 
 /// One call's result as the file it changed: an Edit or a Write (`filePath` with `structuredPatch`, and for a new file
@@ -473,7 +473,9 @@ fn render(edits: &[&Edited], cwd: &str, gone: &HashSet<String>) -> String {
     }
     let mut out = String::new();
     for path in paths {
-        let shown = relative(cwd, path).trim_start_matches('/');
+        // A patch names its files with `/`, as git writes one.
+        let shown = wings_plugin::paths::slashed(relative(cwd, path));
+        let shown = shown.trim_start_matches('/');
         let calls: Vec<&&Edited> = edits.iter().filter(|edit| edit.path == path).collect();
         // Each call's hunks are against the file as that call found it: put one after another they ran out of order or
         // over each other, which the diff viewer refused. Together they are one change from the file before the first.

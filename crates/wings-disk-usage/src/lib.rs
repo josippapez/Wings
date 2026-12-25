@@ -410,7 +410,8 @@ fn expand(path: &str) -> Result<PathBuf, String> {
     let home = || dirs::home_dir().ok_or_else(|| "Couldn't find your home folder".to_string());
     let full = match path.strip_prefix('~') {
         Some("") => home()?,
-        Some(rest) if rest.starts_with('/') => home()?.join(rest.trim_start_matches('/')),
+        // Joined to a folder on Windows, `\\server\share` would replace it.
+        Some(rest) if rest.starts_with('/') => home()?.join(rest.trim_start_matches(|c| c == '/' || cfg!(windows) && c == '\\')),
         _ => PathBuf::from(path),
     };
     if !full.is_absolute() {
@@ -434,8 +435,8 @@ fn resolve(path: &str) -> Result<(PathBuf, Metadata), String> {
     };
     // The real path, with `..` and every link on the way resolved, and a link given as the root, like `/tmp`, followed:
     // a plugin acts on the paths a scan names, so they have to name what the system would act on. Links inside are
-    // never followed.
-    let root = fs::canonicalize(&asked).map_err(|e| unreadable(&asked, e))?;
+    // never followed. Without Windows' `\\?\`, which the plugin's programs and the shell can't read.
+    let root = dunce::canonicalize(&asked).map_err(|e| unreadable(&asked, e))?;
     let meta = fs::symlink_metadata(&root).map_err(|e| unreadable(&root, e))?;
     Ok((root, meta))
 }
@@ -915,7 +916,7 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             // A scan names its root by its real path, and macOS's temp folder is under `/var`, a link to `/private/var`.
-            Self(fs::canonicalize(&dir).unwrap())
+            Self(dunce::canonicalize(&dir).unwrap())
         }
 
         /// A file of `kib` KiB at `path` under the tree, with the folders above it.
@@ -1070,7 +1071,7 @@ mod tests {
         std::os::unix::fs::symlink(tree.0.join("real"), &link).unwrap();
         let scan = scan(link.to_str().unwrap(), keep_all(), &AtomicBool::new(false), |_| {}).unwrap();
         assert_eq!(scan.root.kind, Kind::Dir);
-        assert_eq!(scan.root.name, fs::canonicalize(tree.0.join("real")).unwrap().to_str().unwrap());
+        assert_eq!(scan.root.name, dunce::canonicalize(tree.0.join("real")).unwrap().to_str().unwrap());
         assert_eq!(scan.root.children.len(), 1);
     }
 
@@ -1084,10 +1085,20 @@ mod tests {
         std::os::unix::fs::symlink(tree.0.join("real/inner"), tree.0.join("link")).unwrap();
         let path = format!("{}/link/..", tree.0.display());
         let scan = scan(&path, keep_all(), &AtomicBool::new(false), |_| {}).unwrap();
-        assert_eq!(scan.root.name, fs::canonicalize(tree.0.join("real")).unwrap().to_str().unwrap());
+        assert_eq!(scan.root.name, dunce::canonicalize(tree.0.join("real")).unwrap().to_str().unwrap());
         let mut names: Vec<_> = scan.root.children.iter().map(|c| c.name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["b.bin", "inner"]);
+    }
+
+    #[test]
+    fn a_path_under_the_home_folder_stays_there_with_more_slashes() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(expand("~//a/b").unwrap(), home.join("a").join("b"));
+        #[cfg(windows)]
+        for share in [r"~/\\server\share", r"~//\server/share", r"~/\server\share"] {
+            assert_eq!(expand(share).unwrap(), home.join("server").join("share"), "{share}");
+        }
     }
 
     #[test]
@@ -1118,7 +1129,7 @@ mod tests {
         tree.file("c/.Trash/old/.git/HEAD", 0);
         #[cfg(unix)]
         std::os::unix::fs::symlink(tree.0.join("c"), tree.0.join("b/to-c")).unwrap();
-        let at = |rest: &str| tree.0.join(rest).to_str().unwrap().to_string();
+        let at = |rest: &str| rest.split('/').fold(tree.0.clone(), |path, part| path.join(part)).to_str().unwrap().to_string();
 
         let found = find_in(&tree, &[".git"], &["node_modules", ".Trash"], MAX_FOUND);
         assert_eq!(found.paths, [at("a/.git"), at("b/linked/.git"), at("c/deep/er/.git")], "not the .git inside a .git, a skipped name or a link");

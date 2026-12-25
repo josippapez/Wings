@@ -739,10 +739,8 @@ impl Workspace {
 fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "Reveal in Finder"
-    } else if cfg!(windows) {
-        "Show in File Explorer"
     } else {
-        "Show in file manager"
+        crate::page::plugin::SHOW_IN_FILE_MANAGER
     }
 }
 

@@ -788,7 +788,7 @@ impl Session {
                 self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);
             }
             tool.images = shots;
-            self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash") || is_subagent_tool(&tool.name);
+            self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "PowerShell") || is_subagent_tool(&tool.name);
         }
         if let Some(refusal) = refusal {
             crate::refused::keep(self, refusal);

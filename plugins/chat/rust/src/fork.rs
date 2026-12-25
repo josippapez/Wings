@@ -5,6 +5,7 @@
 //! Each restart answers one click or key, and nothing is written to the Claude Code that is stopped: what the new one is
 //! asked goes with its start. What the buttons do is in `fork_view.rs`.
 
+use wings_plugin::paths;
 use crate::session::{Command, Prompt, encode};
 
 /// How Claude Code is started in the tab, beyond the session it resumes.
@@ -59,28 +60,14 @@ pub fn unquoted(path: &str) -> &str {
 
 /// The folder as Claude Code is given it: a full path as it is, anything else from the chat's folder.
 pub fn resolve(cwd: &str, path: &str) -> String {
-    let full = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
-    let joined = if full { path.to_owned() } else { format!("{}/{path}", cwd.trim_end_matches('/')) };
-    match joined.trim_end_matches('/') {
-        "" => "/".to_owned(),
-        trimmed => trimmed.to_owned(),
-    }
+    let joined = if paths::is_absolute(path) { path.to_owned() } else { paths::join(cwd, path) };
+    paths::trim(&joined).to_owned()
 }
 
 /// `path` with its `.` and `..` parts worked out, for a folder the chat moves to: Claude Code takes it as its working
 /// directory, and the tab keeps it. A `..` past the root stays at the root.
 pub fn normalized(path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            part => parts.push(part),
-        }
-    }
-    format!("/{}", parts.join("/"))
+    paths::normalized(path)
 }
 
 /// Adds a folder. False when the chat has it already.
@@ -192,5 +179,12 @@ mod tests {
         assert!(add(&mut dirs, "/work/docs".into()));
         assert!(!add(&mut dirs, "/work/docs".into()));
         assert_eq!(dirs, ["/work/docs"]);
+    }
+
+    #[test]
+    fn a_windows_folder_is_resolved_and_worked_out_in_its_own_form() {
+        assert_eq!(resolve(r"C:\shop", "lib/x"), r"C:\shop\lib\x");
+        assert_eq!(resolve(r"C:\shop", r"D:\other\"), r"D:\other");
+        assert_eq!(normalized(&resolve(r"C:\code\shop", r"..\api")), r"C:\code\api");
     }
 }

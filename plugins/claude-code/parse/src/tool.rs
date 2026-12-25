@@ -4,11 +4,17 @@ use serde_json::Value;
 
 use crate::{SUMMARY_KEPT, cut};
 
+/// Whether `name` is a tool that runs a shell command: Bash, and on Windows the PowerShell tool, which takes the same
+/// input (`command`, `description`, `timeout`, `run_in_background`).
+pub fn is_shell(name: &str) -> bool {
+    matches!(name, "Bash" | "PowerShell")
+}
+
 /// The field a tool's summary is made from, as (name, text): the command it runs, the file or the pattern, or else its
 /// first text input.
 pub fn summarized<'a>(tool: &str, input: &'a Value) -> Option<(&'a str, &'a str)> {
     let key = match tool {
-        "Bash" => "command",
+        tool if is_shell(tool) => "command",
         "Read" | "Edit" | "Write" | "NotebookEdit" => "file_path",
         "Grep" | "Glob" => "pattern",
         "WebFetch" => "url",
@@ -81,5 +87,20 @@ pub mod scheduled {
                 minutes => format!("{} h {minutes} min", seconds / 3600),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_powershell_tool_reads_as_bash_does() {
+        let input = json!({ "command": "Get-ChildItem -Recurse", "description": "List files" });
+        assert_eq!(super::summary("PowerShell", &input), "Get-ChildItem -Recurse");
+        assert_eq!(crate::frames::ask_title("PowerShell", &input), "Claude wants to run a command");
+        assert_eq!(crate::ask::ask_detail("PowerShell", &input), crate::ask::ask_detail("Bash", &input));
+        assert_eq!(crate::ask::edit_key("PowerShell"), Some("command"));
+        assert_eq!(crate::frames::action("PowerShell"), wings_plugin::session_provider::ToolAction::Run);
     }
 }
