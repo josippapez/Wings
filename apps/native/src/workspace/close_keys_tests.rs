@@ -119,15 +119,15 @@ fn the_close_key_from_a_browser_docked_beside_the_chat_is_the_browsers_and_leave
     let page = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id == browser).unwrap().page.entity_id());
     crate::web::key_from(page);
     window.simulate_keystroke(CLOSE);
-    until(&app, &mut window, "the browser never heard the key", |w| {
-        w.shown.plugin_tabs.iter().find(|tab| tab.id == browser).is_some_and(|_| true)
-    });
-    for _ in 0..5 {
+    // Its page answers on a thread of its own.
+    let text = |window: &TestAppWindow<Workspace>| window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == browser).unwrap().page.read(cx).text());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !text(&window).contains("Closed 1.") {
+        assert!(std::time::Instant::now() < deadline, "the browser's page didn't hear the key: {:?}", text(&window));
         app.run_until_parked();
         window.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let text = window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == browser).unwrap().page.read(cx).text());
-    assert!(text.contains("Closed 1."), "the browser's page didn't hear the key: {text:?}");
     assert!(open_tabs(&window).contains(&chat), "the chat closed");
     assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat));
 }
