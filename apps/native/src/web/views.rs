@@ -1085,6 +1085,7 @@ mod tests {
         let (told, _) = async_channel::unbounded();
         update(page, &base, &[spec("a", "personal", true), spec("b", "passing", false), spec("c", "", true)], &told, false, &mut || false);
         assert_eq!(crate::web::partitions(&base), vec!["personal".to_owned()]);
+        assert_eq!(crate::web::every(&base), [base.clone(), base.with_partition("personal")], "what clearing everything clears");
         forget_page(page);
     }
 

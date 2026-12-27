@@ -247,7 +247,10 @@ fn start(bundle: &std::path::Path) -> Result<(), String> {
     // The Browser shows claude.ai for the chat, which signed in there in web views of its own before.
     if global.plugin == "browser" {
         let chat = wings_plugins::store::renamed_from("chat").unwrap_or("chat");
-        super::homes::move_accounts(&root, chat, &dir_name(&global.with_partition("")));
+        for account in super::homes::move_accounts(&root, chat, &dir_name(&global.with_partition(""))) {
+            // Its folder is what lists it (`web::partitions`), so clearing everything clears it before a page opens in it.
+            let _ = std::fs::create_dir_all(global.with_partition(&account).dir);
+        }
     }
     let profile = wings_chromium::engine::Profile { root: root.clone(), path: root.join("Default") };
     let mut settings = engine.settings(&profile);

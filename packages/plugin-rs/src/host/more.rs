@@ -304,6 +304,11 @@ pub fn web_data_clear_in(partition: &str) -> Answer {
     call("webData", json!({ "action": "clear", "partition": partition }))
 }
 
+/// `web_data_clear` for the plugin's own store and every `partition` it kept, also one it no longer shows. Needs Wings 0.2.253.
+pub fn web_data_clear_all() -> Answer {
+    call("webData", json!({ "action": "clearAll" }))
+}
+
 /// `wings.webData` `clearSite`: clears the cookies and site data (local storage, IndexedDB, service workers, caches) of
 /// the one site `url` is a page of, in both engines, only right after a click. Other sites and the extensions keep
 /// theirs. Fails for an address that isn't a web page. Needs `permissions.webView`. Wings 0.2.124.
@@ -533,6 +538,7 @@ mod tests {
         drop(web_data_clear_site("https://x"));
         drop(web_data_clear_in("work"));
         drop(web_data_clear_site_in("work", "https://x"));
+        drop(web_data_clear_all());
         drop(web_engine_status());
         drop(web_engine_download());
         drop(web_engine_verify());
@@ -578,6 +584,7 @@ mod tests {
                 ("webData", json!({ "action": "clearSite", "url": "https://x" })),
                 ("webData", json!({ "action": "clear", "partition": "work" })),
                 ("webData", json!({ "action": "clearSite", "url": "https://x", "partition": "work" })),
+                ("webData", json!({ "action": "clearAll" })),
                 ("webEngine", json!({ "action": "status" })),
                 ("webEngine", json!({ "action": "download" })),
                 ("webEngine", json!({ "action": "verify" })),

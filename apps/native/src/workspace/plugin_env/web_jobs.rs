@@ -63,19 +63,21 @@ pub(super) fn run_web(job: crate::web::Job, answer: std::sync::mpsc::Sender<Resu
             crate::web::chromium::page::tell_all(&profile);
             let _ = answer.send(Ok("null".into()));
         }
-        Job::Clear(profile) => {
-            // Chromium's data of the profile goes too, whichever engine it uses now. Chromium and both of WebKit's
-            // stores answer; the third is when it is all gone.
-            let left = std::cell::Cell::new(3);
+        Job::Clear(profiles) => {
+            // Chromium's data of a profile goes too, whichever engine it uses now. Chromium and both of WebKit's stores
+            // answer for each; the last is when it is all gone.
+            let left = std::cell::Cell::new(3 * profiles.len());
             let one_gone = std::rc::Rc::new(move || {
                 left.set(left.get() - 1);
                 if left.get() == 0 {
                     let _ = answer.send(Ok("null".into()));
                 }
             });
-            let chromium = one_gone.clone();
-            crate::web::chromium::page::clear_data(&profile, move || chromium());
-            mac::clear_data(&profile, move || one_gone());
+            for profile in &profiles {
+                let (chromium, webkit) = (one_gone.clone(), one_gone.clone());
+                crate::web::chromium::page::clear_data(profile, move || chromium());
+                mac::clear_data(profile, move || webkit());
+            }
         }
         // Under Chromium it answers with whether Chromium loaded it; WebKit loads it too, for a switch back.
         Job::Load { profile, extension } if crate::web::engine::choice(&profile) == crate::web::engine::Kind::Chromium => {

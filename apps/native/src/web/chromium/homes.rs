@@ -59,9 +59,10 @@ const MERGE: &str = "INSERT OR REPLACE INTO main.cookies SELECT * FROM old.cooki
 /// (`browser.<scope>`), which shows those accounts' pages now: Claude chat signed in to claude.ai in web views of its own until
 /// the Browser took them over. A profile `to` hasn't for the account is the old folder renamed, with all it kept; into one it
 /// has go claude.ai's cookies. What can't be moved stays where it is, and the account signs in once more. Runs before Chromium
-/// starts, which holds the files open.
-pub fn move_accounts(root: &Path, from: &str, to: &str) {
-    let Ok(folders) = std::fs::read_dir(root) else { return };
+/// starts, which holds the files open. Answers the accounts it moved.
+pub fn move_accounts(root: &Path, from: &str, to: &str) -> Vec<String> {
+    let Ok(folders) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut accounts = Vec::new();
     let names: Vec<String> = folders.flatten().filter_map(|folder| folder.file_name().into_string().ok()).collect();
     for name in names.iter().filter(|name| name.strip_prefix(from).is_some_and(|rest| rest.starts_with('.'))) {
         let Some((_, account)) = name.split_once('~') else { continue };
@@ -73,10 +74,12 @@ pub fn move_accounts(root: &Path, from: &str, to: &str) {
             let _ = std::fs::remove_dir(&new);
             std::fs::rename(&old, &new).map_err(|error| error.to_string())
         };
-        if let Err(why) = moved {
-            eprintln!("[chromium] {from}'s sign-ins of {account} stay where they were: {why}");
+        match moved {
+            Ok(()) => accounts.push(account.to_owned()),
+            Err(why) => eprintln!("[chromium] {from}'s sign-ins of {account} stay where they were: {why}"),
         }
     }
+    accounts
 }
 
 fn merge(old: &Path, new: &Path) -> Result<(), String> {
@@ -149,7 +152,9 @@ mod tests {
         store("browser.b~home", 24, &[(".claude.ai", "sessionKey", "browsers")]);
         store("claude-chat.c~late", 23, &old);
         store("browser.b~late", 24, &[]);
-        move_accounts(root, "claude-chat", "browser.b");
+        let mut moved = move_accounts(root, "claude-chat", "browser.b");
+        moved.sort();
+        assert_eq!(moved, ["default", "home", "work"]);
         let read = |folder: &str| cookies(&root.join(folder), "SELECT host_key || ' ' || name || ' ' || value FROM cookies ORDER BY 1;");
         assert_eq!(read("browser.b~default"), ".claude.ai cf chats\n.claude.ai sessionKey chats\n.example.com sid chats\n");
         assert_eq!(read("browser.b~work"), ".claude.ai cf chats\n.claude.ai sessionKey chats\n.example.com sid browsers\n");

@@ -71,8 +71,8 @@ pub enum Job {
     PickFolder,
     /// The profile's pages hear again whether agents may use the sites they are on (`sites`).
     Sites(Profile),
-    /// Every cookie and all site data the profile's web views kept go.
-    Clear(Profile),
+    /// Every cookie and all site data the profiles' web views kept go.
+    Clear(Vec<Profile>),
     /// An extension that passed `extensions::verify` loads into the profile's web views, or one unloads.
     Load { profile: Profile, extension: extensions::Verified },
     Unload { profile: Profile, id: String },
@@ -487,6 +487,11 @@ pub const PARTITIONS: &str = "partitions";
 pub fn partitions(profile: &Profile) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(profile.base_dir().join(PARTITIONS)) else { return Vec::new() };
     read.flatten().filter(|entry| entry.path().is_dir()).filter_map(|entry| entry.file_name().into_string().ok()).collect()
+}
+
+/// `profile`'s plugin's own profile and each of its partitions, also one no page asks for any more (a removed account's).
+pub fn every(profile: &Profile) -> Vec<Profile> {
+    std::iter::once(String::new()).chain(partitions(profile)).map(|partition| profile.with_partition(&partition)).collect()
 }
 
 /// What a plugin's web pages are kept under: its id and install scope, so one removed and added again starts with no

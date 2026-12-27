@@ -14,6 +14,9 @@ pub struct Artifact {
     pub chat: Option<String>,
     pub url: String,
     pub title: String,
+    /// The tab shows the artifact itself. From any other page a claude.ai chat is only that: it would put its own words in the
+    /// message box.
+    shown: bool,
     asked: Option<String>,
 }
 
@@ -81,11 +84,15 @@ pub fn went_to_chat(id: &str, state: &WebState) -> bool {
         let Some(artifact) = &mut tab.artifact else { return false };
         if !is_chat(&state.url) {
             artifact.asked = None;
-            if path(&state.url).is_some_and(is_artifact) {
+            artifact.shown = path(&state.url).is_some_and(is_artifact);
+            if artifact.shown {
                 let kept = if state.url == artifact.url { std::mem::take(&mut artifact.title) } else { String::new() };
                 artifact.title = if state.title.is_empty() || state.title == "Claude" { kept } else { state.title.clone() };
                 artifact.url.clone_from(&state.url);
             }
+            return false;
+        }
+        if !artifact.shown {
             return false;
         }
         if artifact.asked.as_ref() != Some(&state.url) {
@@ -102,7 +109,7 @@ pub fn went_to_chat(id: &str, state: &WebState) -> bool {
 pub fn opened_chat(id: &str, url: &str) -> bool {
     with(|page| {
         let Some(tab) = page.tabs.get(id).filter(|_| is_chat(url)) else { return false };
-        tab.artifact.as_ref().inspect(|artifact| ask(tab, artifact, url)).is_some()
+        tab.artifact.as_ref().filter(|artifact| artifact.shown).inspect(|artifact| ask(tab, artifact, url)).is_some()
     })
 }
 
@@ -142,6 +149,10 @@ mod tests {
         assert_eq!(*told.borrow(), [asked]);
         assert_eq!(with(|page| page.tabs.get(&id).unwrap().commands.last().unwrap()["action"].clone()), "back");
         assert!(opened_chat(&id, "https://claude.ai/chat/9") && !opened_chat(&id, "https://claude.ai/login") && !opened_chat(&id, "https://example.com/new"));
+        // From another site the artifact's tab went on to, a claude.ai chat is a page like any other.
+        assert!(!went_to_chat(&id, &at("https://example.com/", "Example")));
+        assert!(!went_to_chat(&id, &at("https://claude.ai/new?q=planted", "Claude")) && !opened_chat(&id, "https://claude.ai/new?q=planted"));
+        assert!(!went_to_chat(&id, &at(deck, "Q3 deck")) && went_to_chat(&id, &at("https://claude.ai/new", "Claude")), "back on the artifact");
         // A tab of the person's own goes to its chats.
         let own = with(|page| page.tabs.open(None, Some("https://claude.ai/")));
         assert!(!went_to_chat(&own, &at("https://claude.ai/new", "Claude")) && !opened_chat(&own, "https://claude.ai/new"));

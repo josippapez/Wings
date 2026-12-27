@@ -50,7 +50,8 @@ impl Shared {
         };
         let done = move |reply: Reply| -> Box<dyn FnOnce(Result<String, String>) + Send> { Box::new(move |result| reply.done(result)) };
         match (method, action.as_str()) {
-            ("webData", "clear") => access.env.web(Job::Clear(profile), done(reply)),
+            ("webData", "clear") => access.env.web(Job::Clear(vec![profile]), done(reply)),
+            ("webData", "clearAll") => access.env.web(Job::Clear(crate::web::every(&profile)), done(reply)),
             ("webData", "clearSite") => match text("url").and_then(|url| engine::site::Site::of(&url)) {
                 Some(site) => access.env.clear_site(profile, site, done(reply)),
                 None => reply.err("clearSite needs the address of a web page".into()),
@@ -458,7 +459,7 @@ pub(in crate::page::plugin) fn needs_click(method: &str, params: &Value) -> bool
         ("webExtensions", Some("stage" | "add" | "installed" | "setEnabled" | "remove" | "checkAgain"))
             | ("webFolders", Some("add"))
             | ("webSites", Some("allow"))
-            | ("webData", Some("clear" | "clearSite"))
+            | ("webData", Some("clear" | "clearAll" | "clearSite"))
             | ("webEngine", Some("download" | "use" | "remove"))
             | ("browserCookies", Some("import"))
     )
@@ -706,6 +707,7 @@ mod tests {
             page.call("webExtensions", json!({ "action": "remove", "id": "abc" })),
             Err("A page can remove an extension only right after you click or type in it".into())
         );
+        assert_eq!(page.call("webData", json!({ "action": "clearAll" })), Err("A page can clear site data only right after you click or type in it".into()));
         assert_eq!(page.call("webData", json!({ "action": "clear" })), Err("A page can clear site data only right after you click or type in it".into()));
         assert_eq!(
             page.call("webExtensions", json!({ "action": "checkAgain" })),

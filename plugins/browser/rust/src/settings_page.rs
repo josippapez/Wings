@@ -295,21 +295,19 @@ fn import(source: Source) {
 
 /// Clears `what`. The host only does it right after a click, so every call goes out in the click's turn, before the first answer.
 fn clear(what: Clear) {
-    let profiles = with(|page| {
+    with(|page| {
         page.confirm_clear = None;
         page.clearing = true;
         page.cleared = None;
-        match &what {
-            Clear::Everything => std::iter::once(None).chain(page.accounts.iter().map(|account| Some(Profile::of_account(account.name.as_deref())))).collect(),
-            Clear::Profile(profile) => vec![profile.clone()],
-        }
     });
-    let calls: Vec<_> = profiles.iter().map(|profile| profile.as_ref().map_or_else(host::web_data_clear, |profile| host::web_data_clear_in(&profile.partition))).collect();
+    let gone = match &what {
+        Clear::Everything => host::web_data_clear_all(),
+        Clear::Profile(None) => host::web_data_clear(),
+        Clear::Profile(Some(profile)) => host::web_data_clear_in(&profile.partition),
+    };
     spawn(async move {
-        let mut result = if what == Clear::Everything { history::clear() } else { Ok(()) };
-        for call in calls {
-            result = result.and(call.await.map(drop));
-        }
+        let history = if what == Clear::Everything { history::clear() } else { Ok(()) };
+        let result = history.and(gone.await.map(drop));
         with(|page| {
             page.clearing = false;
             page.cleared = Some(result.map(|()| what.done()));
@@ -646,24 +644,24 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_profile_clears_only_it_and_clearing_everything_clears_each() {
+    fn clearing_a_profile_clears_only_it_and_clearing_everything_clears_every_one_wings_kept() {
         let sent = std::rc::Rc::new(RefCell::new(Vec::new()));
         let seen = sent.clone();
         wings_plugin::host::testing::answer(move |method, params| {
             if method == "webData" {
-                seen.borrow_mut().push(params["partition"].as_str().unwrap_or("main").to_owned());
+                seen.borrow_mut().push((params["action"].clone(), params["partition"].clone()));
             }
             Ok(Value::Null)
         });
         let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false };
         with(|page| page.accounts = vec![account(None), account(Some("Work"))]);
         clear(Clear::Profile(Some(Profile::of_account(Some("Work")))));
-        assert_eq!(*sent.borrow(), ["work"], "sent in the click's turn");
+        assert_eq!(*sent.borrow(), [(json!("clear"), json!("work"))], "sent in the click's turn");
         wings_plugin::host::testing::settle();
         assert!(drawn().contains("Cleared the cookies and site data of the Work profile."), "{}", drawn());
         sent.borrow_mut().clear();
         clear(Clear::Everything);
-        assert_eq!(*sent.borrow(), ["main", "default", "work"]);
+        assert_eq!(*sent.borrow(), [(json!("clearAll"), Value::Null)], "not only the accounts of now");
         wings_plugin::host::testing::settle();
     }
 

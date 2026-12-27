@@ -6,7 +6,7 @@ What changed in each Wings release, newest first.
 
 - **One Browser for everything, beside the chat**: signing in with `/login`, artifacts, links in a chat and the pages Claude opens are all tabs of the one Browser docked beside the chat, with the extensions you added, like your password manager. Expand gives it a tab of its own. Close puts it away and keeps its tabs, and the Browser button at the top of the chat brings it back. With the Browser off, pages open in your system browser.
 - **A profile for each Claude account**: Main is your own browsing, and each Claude account keeps its own sign-ins, shared by the claude.ai pages its chats open and Claude's tabs. The menu by the address opens a page in another profile. The claude.ai sign-ins you had in the chat move there.
-- **Browser settings**: pick whether links open in Wings or in your system browser, and clear one profile alone. On a claude.ai page in WebKit, where its sign-in doesn't work, a button switches to Chromium.
+- **Browser settings**: pick whether links open in Wings or in your system browser, and clear one profile alone or all of them, a removed account's too. On a claude.ai page in WebKit, where its sign-in doesn't work, a button switches to Chromium.
 - **For plugins**: the `browserExtensions` permission is gone. A plugin of Wings' own opens pages in the Browser instead.
 - **Chat 0.120.0** and **Browser 0.16.0** bring the above and need this Wings. Both ask for your approval again: Chat opens pages in the Browser, and Browser reads your Claude accounts' names and emails.
 
