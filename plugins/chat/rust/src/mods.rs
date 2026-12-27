@@ -27,8 +27,8 @@ pub const HINT: &str = "prompt-hint";
 pub const MODES: &str = "session-mode";
 /// A mod's look, as Claude Code names its instance: its colours and what the conversation lies on.
 pub const THEME: &str = "theme";
-/// What the chat asks for once attached, beside the panes.
-const SITES: [&str; 4] = [BAND, HINT, MODES, THEME];
+/// What the chat asks for once attached, beside the panes that are open.
+const SITES: [&str; 5] = [BAND, HINT, MODES, THEME, crate::direct::PANE];
 /// The right-click menu's instance: its rows are asked for when it opens.
 pub const MENU: &str = "context-menu";
 /// The keys of a tool call's row and of its result among the trees: the call's id after these.
@@ -54,7 +54,7 @@ pub const KEPT: usize = 4_000;
 pub const ATTACH: &str = "ui-attach";
 const RENDER: &str = "ui-render-";
 const PRESS: &str = "ui-press-";
-const INPUT: &str = "ui-input-";
+pub const INPUT: &str = "ui-input-";
 const SELECT: &str = "ui-select-";
 const CLOSE: &str = "ui-close-";
 const PANE: &str = "ui-pane-";
@@ -132,6 +132,8 @@ pub struct Mods {
     /// Each plugin's status line, by plugin.
     pub status: BTreeMap<String, String>,
     pub toasts: Vec<Toast>,
+    /// Your messages to subagents (`direct.rs`).
+    pub direct: crate::direct::Direct,
     /// The panes open, in Claude Code's order.
     pub panes: Vec<Pane>,
     /// What each pane, by its id, and the band were last drawn as: a tree of elements.
@@ -220,7 +222,7 @@ pub fn render(instance: &str, n: u32) -> String {
 /// The request that submits what you typed in a mod's field, numbered `n`, from its `press` and its key.
 pub fn input(instance: &str, press: &Value, key: &str, value: &str, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    Some(ui(&format!("{INPUT}{instance}-{n}"), Ui::Submit { plugin: plugin.to_owned(), handle, value: value.to_owned(), key: key.to_owned() }))
+    Some(ui(&format!("{INPUT}{instance}-{n}"), Ui::Submit { plugin: plugin.to_owned(), handle, value: value.to_owned(), key: key.to_owned(), again: None }))
 }
 
 /// The request that tells a mod what is in its field as you type (`kind` `change`), numbered `n`. Claude Code runs the
@@ -469,6 +471,9 @@ impl Mods {
             return true;
         }
         if let Some(instance) = [PRESS, INPUT, SELECT].iter().find_map(|prefix| Some(id.strip_prefix(prefix)?.rsplit_once('-')?.0)) {
+            if instance == crate::direct::PANE {
+                self.told(id, response);
+            }
             // What the press changed shows once it is drawn again.
             self.stale.insert(instance.to_owned());
             return true;
@@ -560,7 +565,7 @@ mod tests {
         // Nothing is asked of a Claude Code that hasn't taken the attach.
         assert!(mods.take_stale().is_empty());
         assert!(mods.answered(ATTACH, &json!({ "subtype": "success", "request_id": ATTACH, "response": { "surfaces": ["desktop"] } })));
-        assert_eq!(mods.take_stale(), [BAND, "probe", HINT, MODES, THEME]);
+        assert_eq!(mods.take_stale(), [BAND, "probe", HINT, MODES, THEME, crate::direct::PANE]);
         assert!(mods.take_stale().is_empty());
         let drawn = json!({ "type": "Box", "props": { "flexDirection": "column" }, "children": [{ "type": "Text", "children": ["Probe pane"] }] });
         let id = "ui-render-probe-3";
@@ -574,7 +579,7 @@ mod tests {
         mods.hear(&system("ui_invalidate", json!({ "event": "ui.render", "instances": [{ "surface": "desktop", "component": "Pane", "instance_id": "probe" }] })), 0, &mut logged);
         assert_eq!(mods.take_stale(), ["probe"]);
         mods.hear(&system("ui_invalidate", json!({ "event": "ui.render" })), 0, &mut logged);
-        assert_eq!(mods.take_stale(), [BAND, "probe", HINT, MODES, THEME]);
+        assert_eq!(mods.take_stale(), [BAND, "probe", HINT, MODES, THEME, crate::direct::PANE]);
         // A look's scene changing asks for the look, which carries it.
         mods.hear(&system("ui_invalidate", json!({ "event": "ui.render", "instances": [{ "surface": "desktop", "component": "Theme", "instance_id": "backdrop" }] })), 0, &mut logged);
         assert_eq!(mods.take_stale(), [THEME]);

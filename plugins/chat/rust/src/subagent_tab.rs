@@ -1,7 +1,7 @@
 //! A subagent's page (`subagents.rs`): a tab of the chat view opened with a subagent in its args, or Wings' right sidebar,
 //! which the chat tells which subagent to show (`show`). It shows the subagent's conversation, read from its transcript as
-//! it opens and then from the lines its chat passes on, and its message box has the chat's Claude pass what you send on to
-//! the subagent. What it shows is `subagent_view.rs`.
+//! it opens and then from the lines its chat passes on, and its message box has the chat send what you type to the
+//! subagent. What it shows is `subagent_view.rs`.
 
 use std::cell::RefCell;
 
@@ -191,6 +191,13 @@ fn told(message: &Value) {
         }
         Some("show") => show(message),
         Some("state") => change(|tab| tab.state = message.clone()),
+        Some("refused") => {
+            let sent = with(|tab| tab.sent.iter().position(|sent| message["told"] == sent.told.as_str())).flatten();
+            let why = message["why"].as_str().unwrap_or_default().to_owned();
+            if let Some(at) = sent {
+                take_back(at, why);
+            }
+        }
         Some("reload") => {
             chat::with(|c| c.session = Session::default());
             change(|tab| {
@@ -203,7 +210,7 @@ fn told(message: &Value) {
     }
 }
 
-/// Enter in the message box, or its Send button: the chat's Claude passes what you typed on to the subagent. Your key or
+/// Enter in the message box, or its Send button: the chat sends what you typed to the subagent. Your key or
 /// click goes along to the chat, which may then write once.
 pub fn send() {
     let Some((session, agent, title, open)) = with(|tab| (tab.session.clone(), tab.agent.clone(), tab.title.clone(), tab.closed().is_none())) else {
@@ -226,28 +233,42 @@ pub fn send() {
     let pictures: Vec<String> = images.iter().map(|(_, data)| crate::images::keep(data)).collect();
     crate::images::flush();
     let words = said.clone();
-    let tell = move |paths: &[String]| pages::tell(&subagents::chat_page(&session), &subagents::send_message_with_pictures(&agent, &title, &words, paths), true);
-    let now = saved.is_empty().then(|| tell(&[]));
-    task::spawn(async move {
-        let (paths, told) = match now {
-            Some(told) => (Vec::new(), told),
-            None => {
-                let mut paths = Vec::new();
-                for saving in saved {
-                    match saving.await {
-                        Ok(path) => paths.extend(path.as_str().map(str::to_owned)),
-                        Err(error) => return put_back(said, images, format!("Couldn't save the pictures to pass them on: {error}")),
-                    }
-                }
-                let told = tell(&paths);
-                (paths, told)
+    // On its way before the chat is told: the subagent may have it before the answer to `tell` comes back.
+    let tell = move |paths: &[String], images| {
+        let sent = Sent { told: subagents::with_pictures(&said, paths), said, pictures, images };
+        let told = pages::tell(&subagents::chat_page(&session), &subagents::send_message_with_pictures(&agent, &title, &sent.said, paths), true);
+        let at = sent.told.clone();
+        change(|tab| tab.sent.push(sent));
+        async move {
+            if let Err(error) = told.await
+                && let Some(at) = with(|tab| tab.sent.iter().rposition(|sent| sent.told == at)).flatten()
+            {
+                take_back(at, error);
             }
-        };
-        match told.await {
-            Ok(_) => change(|tab| tab.sent.push(Sent { told: subagents::with_pictures(&said, &paths), said, pictures })),
-            Err(error) => put_back(said, images, error),
         }
+    };
+    if saved.is_empty() {
+        return task::spawn(tell(&[], images));
+    }
+    task::spawn(async move {
+        let mut paths = Vec::new();
+        for saving in saved {
+            match saving.await {
+                Ok(path) => paths.extend(path.as_str().map(str::to_owned)),
+                Err(error) => return put_back(words, images, format!("Couldn't save the pictures to pass them on: {error}")),
+            }
+        }
+        tell(&paths, images).await;
     });
+}
+
+/// The message `at` of the ones on their way back in the box, as the subagent didn't get it.
+fn take_back(at: usize, why: String) {
+    let mut taken = None;
+    change(|tab| taken = Some(tab.sent.remove(at)));
+    if let Some(sent) = taken {
+        put_back(sent.said, sent.images, why);
+    }
 }
 
 /// Back in the box, to send again, when what you typed couldn't be passed on.
@@ -427,6 +448,29 @@ mod tests {
         let (said, pictures) = with(|tab| (tab.sent[0].said.clone(), tab.sent[0].pictures.len())).unwrap();
         assert_eq!((said.as_str(), pictures), ("see this", 1));
         assert_eq!(with(|tab| tab.sent[0].told.clone()).unwrap(), subagents::with_pictures("see this", &paths));
+    }
+
+    #[test]
+    fn a_message_the_subagent_couldnt_be_told_goes_back_in_the_box_with_its_pictures() {
+        host::testing::answer(|method, _| Ok(if method == "saveImage" { json!("/tmp/wings-images/chat/0a0b.png") } else { Value::Null }));
+        start_sidebar();
+        told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
+        change(|tab| {
+            tab.chat_open = Some(true);
+            tab.state = json!({ "kind": "state", "ready": true, "direct": true });
+        });
+        chat::add_image("image/png", "AAAA");
+        chat::with(|c| c.draft = "see this".into());
+        send();
+        wings_plugin::task::block_on(async {});
+        let on_its_way = with(|tab| tab.sent[0].told.clone()).unwrap();
+        told(&subagents::not_reached("another message", "gone"));
+        assert_eq!(with(|tab| tab.sent.len()), Some(1));
+        told(&subagents::not_reached(&on_its_way, "No transcript found"));
+        assert_eq!(with(|tab| tab.sent.len()), Some(0));
+        assert_eq!(chat::with(|c| (c.draft.clone(), c.images.len())), ("see this".to_owned(), 1));
+        assert!(with(|tab| tab.refused.clone()).flatten().unwrap().contains("No transcript found"));
+        chat::with(|c| c.images.clear());
     }
 
     #[test]

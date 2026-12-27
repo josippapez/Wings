@@ -92,8 +92,8 @@ pub enum Ui {
     Attach,
     /// Draws `component` for `instance` with `props`.
     Render { component: String, instance: String, props: Value },
-    /// What you typed in a field of a plugin's tree, submitted.
-    Submit { plugin: String, handle: u64, value: String, key: String },
+    /// What you typed in a field of a plugin's tree, submitted, with the component and instance as in `Change`.
+    Submit { plugin: String, handle: u64, value: String, key: String, again: Option<(String, String)> },
     /// What is in a field as you type, with the component and instance to find the field again by when a redraw retires its
     /// handle.
     Change { plugin: String, handle: u64, value: String, key: String, again: Option<(String, String)> },

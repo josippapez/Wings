@@ -1175,6 +1175,10 @@ esac"##,
         text("The agent audits the discount code in the background."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_400, "num_turns": 2, "result": "", "total_cost_usd": 0.05 }),
     ]);
+    // The same where Claude Code loaded the mod that takes a message straight to it.
+    let mut agent_direct = agent.clone();
+    agent_direct.insert(1, answer("ui-attach", json!({ "surfaces": ["desktop"] })));
+    let direct_pane = answer("REQUEST_ID", json!({ "tree": { "type": "Box", "children": [{ "type": "Input", "props": { "key": "message", "value": "" }, "press": { "plugin": "wings-direct", "handle": 7 } }] }, "props": {}, "rewritten": false, "hooked": true }));
     // A background agent and a command Claude started, then both ended: each leaves a line where it happened, the agent's report
     // folded under its line, and the side panel lists them as done. The turn their notices start has no message of yours before it.
     let (helper_id, suite_id) = ("a4443e71dac390806", "bc91d0e5a");
@@ -2488,7 +2492,8 @@ esac"##,
         ("run-background", running, None, None, "Run in background"),
         ("run-background-agent", running_agent, None, Some("row:Running 1 subagent"), "Run in background"),
         ("tasks-ambient", ambient, None, Some("press:Where this chat works;wait:1500"), "Watch the preview"),
-        ("agent-message", agent, None, Some("press:Where this chat works;wait:1500;press:Message"), "passes your message on"),
+        ("agent-message", agent.clone(), None, Some("press:Where this chat works;wait:1500;press:Message"), "passes your message on"),
+        ("agent-message-direct", agent_direct, None, Some("press:Where this chat works;wait:1500;press:Message"), "Goes straight to this agent"),
         // The agent and the command that ended each leave a line, the agent's report folded under its own.
         ("tasks-finished", finished, None, None, "Command “Run the tests” failed"),
         // A run of ended tasks and approvals is one line; the failed one stays shown. Opened, each is drawn as it was alone.
@@ -2911,6 +2916,9 @@ esac"##,
             }
         }
         // The pane's tree, drawn by the plugin, for whichever request asks for it.
+        if name == "agent-message-direct" {
+            std::fs::write(answers.join("instance-wings-direct"), format!("{direct_pane}\n")).unwrap();
+        }
         if name.starts_with("mods") {
             let tree = json!({ "type": "Box", "props": { "flexDirection": "column", "gap": 1 }, "children": [
                 { "type": "Box", "props": { "gap": 1 }, "children": [
@@ -3737,11 +3745,20 @@ esac"##,
             ("subagent-sidebar", true, true),
             ("subagent-tab-woken", true, false),
             ("subagent-tab-sent", true, false),
+            ("subagent-tab-direct", true, false),
         ];
         for (state, chat_open, sidebar) in scenes {
-            let args = if matches!(state, "subagent-tab-woken" | "subagent-tab-sent") { &woken_args } else { &args };
+            let args = if matches!(state, "subagent-tab-woken" | "subagent-tab-sent" | "subagent-tab-direct") { &woken_args } else { &args };
             if only.as_deref().is_some_and(|only| only != state) {
                 continue;
+            }
+            // Last of them: from here on Claude Code has the mod that takes a message straight to a subagent.
+            if state == "subagent-tab-direct" {
+                let mut lines = chat_lines.clone();
+                lines.insert(1, answer("ui-attach", json!({ "surfaces": ["desktop"] })));
+                std::fs::write(&fixture, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+                std::fs::write(answers.join("instance-wings-direct"), format!("{direct_pane}\n")).unwrap();
+                std::fs::write(answers.join("ui_input"), format!("{}\n", answer("REQUEST_ID", json!({ "handled": true, "element": "message" })))).unwrap();
             }
             let widths: &[f32] = if sidebar { &[420.0] } else { &[1000.0, 640.0] };
             for &width in widths {
@@ -3781,6 +3798,7 @@ esac"##,
                 let shown = match (chat_open, sidebar) {
                     _ if state == "subagent-tab-woken" => ["Nothing else is left", "Also check whether the tests"],
                     _ if state == "subagent-tab-sent" => ["Nothing else is left", "Goes through the chat"],
+                    _ if state == "subagent-tab-direct" => ["Nothing else is left", "Goes straight to the subagent"],
                     (true, true) => ["Found three callers", "Pop out"],
                     (true, false) => ["Found three callers", "Goes through the chat"],
                     (false, _) => ["Found three callers", "is closed"],
@@ -3804,6 +3822,17 @@ esac"##,
                             assert!(Instant::now() < deadline, "the call did not open on {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
                             wait(&mut cx, window, Duration::from_millis(20));
                         }
+                    }
+                }
+                // Sent straight to the subagent, it shows as yours as soon as Claude Code says it has it.
+                if state == "subagent-tab-direct" {
+                    cx.simulate_input(window, "Also count the tests that cover the rounding.");
+                    cx.simulate_keystrokes(window, "enter");
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    let text = |cx: &VisualTestAppContext| handle.read_with(cx, |view, _| view.text()).unwrap();
+                    while !text(&cx).contains("Also count the tests") || text(&cx).contains("On its way") {
+                        assert!(Instant::now() < deadline, "what was sent did not arrive: {}", text(&cx));
+                        wait(&mut cx, window, Duration::from_millis(20));
                     }
                 }
                 // What you send shows at the end as on its way until the chat's Claude passes it on, which this one never does.

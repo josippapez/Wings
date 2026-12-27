@@ -653,6 +653,12 @@ pub async fn platform() -> String {
     call("platform", json!({})).await.ok().and_then(|answer| answer.as_str().map(str::to_owned)).unwrap_or_else(|| "macos".to_owned())
 }
 
+/// `wings.pluginFolder`: the full path of the folder this plugin is installed in, for a program it runs that reads files
+/// the plugin ships (Wings 0.2.252). An update may put the plugin's files there anew.
+pub async fn plugin_folder() -> Result<String, String> {
+    call("pluginFolder", json!({})).await?.as_str().map(str::to_owned).ok_or_else(|| "Wings named no folder".into())
+}
+
 /// `wings.disks`: the disks Finder shows, each with its `name`, `mount`, `total` and `free`.
 pub fn disks() -> Pending<Result<Value, String>> {
     call("disks", json!({}))

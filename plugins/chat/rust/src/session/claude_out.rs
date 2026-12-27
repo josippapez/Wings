@@ -450,6 +450,16 @@ fn asked_of(asked: &Request) -> Value {
     }
 }
 
+/// What is in a mod's field, typed (`change`) or submitted, with the component and instance to find the field again by.
+fn ui_input(kind: &str, plugin: &str, handle: u64, value: &str, key: &str, again: Option<&(String, String)>) -> Value {
+    let mut body = json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": kind, "value": value, "key": key, "surface": crate::mods::SURFACE, "client_id": crate::mods::CLIENT });
+    if let Some((component, instance)) = again {
+        body["component"] = json!(component);
+        body["instance_id"] = json!(instance);
+    }
+    body
+}
+
 /// The body of the control request that says `ui`, to the surface the chat attached as.
 fn ui_of(ui: &Ui) -> Value {
     use crate::mods::{CLIENT, SURFACE};
@@ -460,15 +470,8 @@ fn ui_of(ui: &Ui) -> Value {
             "answers": ["ui_prompt_read", "ui_prompt_fill"], "draws": ["Progress"],
         }),
         Ui::Render { component, instance, props } => json!({ "subtype": "ui_render", "surface": SURFACE, "client_id": CLIENT, "component": component, "instance_id": instance, "props": props }),
-        Ui::Submit { plugin, handle, value, key } => json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "submit", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT }),
-        Ui::Change { plugin, handle, value, key, again } => {
-            let mut body = json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "change", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT });
-            if let Some((component, instance)) = again {
-                body["component"] = json!(component);
-                body["instance_id"] = json!(instance);
-            }
-            body
-        }
+        Ui::Submit { plugin, handle, value, key, again } => ui_input("submit", plugin, *handle, value, key, again.as_ref()),
+        Ui::Change { plugin, handle, value, key, again } => ui_input("change", plugin, *handle, value, key, again.as_ref()),
         Ui::Select { plugin, handle, value, key } => json!({ "subtype": "ui_select", "plugin": plugin, "handle": handle, "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT }),
         Ui::Press { plugin, handle, key, href, n } => {
             let press_id = format!("p{n}");

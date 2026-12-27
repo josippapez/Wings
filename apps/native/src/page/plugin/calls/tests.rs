@@ -896,6 +896,12 @@ fn any_plugin_may_ask_which_system_it_runs_on() {
 }
 
 #[test]
+fn a_plugin_may_ask_which_folder_it_is_installed_in() {
+    let rig = Rig::new(json!({}), panes());
+    assert_eq!(Caller::start(&rig.host).call("pluginFolder", json!({})), Ok(json!("/tmp")));
+}
+
+#[test]
 fn a_page_lists_the_editors_and_opens_a_folder_of_a_project_in_one_only_right_after_a_click() {
     const REFUSED: &str = "A page can open an editor only right after you click or type in it";
     let rig = Rig::new(json!({}), panes());

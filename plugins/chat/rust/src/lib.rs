@@ -72,6 +72,7 @@ mod shared_files_view;
 #[cfg(feature = "chat")]
 mod findings_view;
 mod dialogs;
+mod direct;
 #[cfg(feature = "chat")]
 mod dialogs_view;
 mod refusal;

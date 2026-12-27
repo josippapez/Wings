@@ -1473,6 +1473,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
     for key in with(|c| if c.run == run { c.session.mods.take_stale() } else { Vec::new() }) {
         write(move |c, n| crate::mods_view::request_for(c, &key, n));
     }
+    crate::subagent_relay::settle();
     // A pane Claude Code asked to show, as `/feedback` opens its pane, opens in Wings' sidebar.
     if let Some(pane) = with(|c| if c.run == run { c.session.mods.to_open.take() } else { None }) {
         crate::mod_pane::open(&pane);

@@ -542,6 +542,8 @@ impl Shared {
             "projects" => reply.done(to_json(&*self.projects.lock().unwrap())),
             // The system Wings runs on, for words that name a thing of one system. Any plugin may ask.
             "platform" => reply.done(to_json(&if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" })),
+            // Where the plugin is installed, for a program it runs that reads files the plugin ships. Any plugin may ask.
+            "pluginFolder" => reply.done(to_json(&access.plugin.dir)),
             "disks" | "diskFind" | "diskUsage" | "diskUsageCancel" => {
                 self.disk_call(method, params, reply, access)
             }

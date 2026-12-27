@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.252 · 2026-12-27
+
+- **Your message to a subagent goes straight to it**: with Chat 0.119.0 and Claude Code 0.2.9, what you type in a subagent's sidebar or tab, or send with its Message button, reaches it at once, also while Claude works, and wakes it if it has finished. Claude no longer spends a turn passing it on, and is only told that you wrote to it. If the subagent can't be reached, your text goes back in the box with the reason. With an older Claude Code that can't do this, Claude passes it on as before.
+
 ## 0.2.251 · 2026-12-25
 
 - **Settings, Tools installs the tools you're missing**: each command-line tool that isn't on your computer, like Claude Code or the GitHub CLI, has an Install button, and Install all does them in one go. They install in a new tab, where you see what they do and can answer a password prompt, and Wings tells you once they're there. On a Mac, the GitHub, GitLab and Azure tools and Git need Homebrew.

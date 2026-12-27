@@ -2779,3 +2779,12 @@ fn a_reopened_chat_shows_what_a_slash_command_printed_and_nothing_else_of_the_se
         ]
     );
 }
+
+/// A Claude Code that doesn't know `add_plugins`, or whose organization turned it off, refuses the mod the Claude Code
+/// plugin asks for (`direct.rs`): the chat says nothing of it, and Claude passes your messages on.
+#[test]
+fn a_refused_mod_shows_nothing_in_the_chat() {
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "control_response", "response": { "subtype": "error", "request_id": "wings-direct", "error": "add_plugins is disabled" } }));
+    assert!(session.items.is_empty() && !session.mods.is_direct());
+}

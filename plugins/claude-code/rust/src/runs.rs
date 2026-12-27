@@ -43,6 +43,9 @@ const MAX_LINES: usize = 20_000;
 /// a closed one after an update of the chat to follow it again.
 const RELEASE_GRACE_MS: u32 = 60_000;
 
+/// The id of the request that has Claude Code load the mod this plugin ships (`with_mod`).
+const MOD: &str = "wings-direct";
+
 struct Run {
     input: ProcessInput,
     claude_session: Option<String>,
@@ -135,7 +138,10 @@ async fn call(method: &str, params: &Value) -> Result<Value, String> {
     }
     match method {
         "describe" => Ok(describe()),
-        "start" => start_run(params),
+        "start" => {
+            let folder = host::plugin_folder().await?;
+            start_run(params, &format!("{folder}/mod"))
+        }
         "ext" => ext(params).await,
         "release" => Ok(release(params["session"].as_str().unwrap_or_default())),
         other => Err(format!("claude-code/claude has no {other}")),
@@ -156,7 +162,19 @@ fn describe() -> Value {
     })
 }
 
-fn start_run(params: &Value) -> Result<Value, String> {
+/// `input`, what Claude Code reads as it starts, with a request after its `initialize` line to load the mod in the folder
+/// `shipped`, which takes a chat's message straight to a subagent. A request and not `--plugin-dir` or
+/// `CLAUDE_CODE_PLUGIN_DIRS`: under a managed `disableSideloadFlags` Claude Code doesn't start with either, and only refuses
+/// the request. The chat then has its Claude pass the message on.
+fn with_mod(input: &str, shipped: &str) -> String {
+    let Some((initialize, rest)) = input.split_once('\n').filter(|(line, _)| serde_json::from_str::<Value>(line).is_ok_and(|line| line["request"]["subtype"] == "initialize")) else {
+        return input.to_owned();
+    };
+    let load = json!({ "type": "control_request", "request_id": MOD, "request": { "subtype": "reload_plugins", "add_plugins": [{ "type": "local", "path": shipped }] } });
+    format!("{initialize}\n{load}\n{rest}")
+}
+
+fn start_run(params: &Value, shipped: &str) -> Result<Value, String> {
     let folder = params["folder"].as_str().filter(|folder| !folder.is_empty()).ok_or("start needs a folder")?;
     let program = params["program"].as_str().unwrap_or("claude");
     if !PROGRAMS.contains(&program) {
@@ -196,7 +214,8 @@ fn start_run(params: &Value) -> Result<Value, String> {
     let key = format!("claude-{}-{}", host::now() as u64, MINTED.with(|minted| minted.replace(minted.get() + 1) + 1));
     let args: Vec<&str> = BASE_ARGS.iter().copied().chain(flags).collect();
     let heard_key = key.clone();
-    let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, params["input"].as_str().unwrap_or(""), move |line| heard(&heard_key, line));
+    let input = with_mod(params["input"].as_str().unwrap_or(""), shipped);
+    let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, &input, move |line| heard(&heard_key, line));
     let mut run = Run::new(process.input(), program.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), folder.to_owned(), 0);
     // It holds the session from its start, not once its init line names it: a second start in that second ran it too. A
     // fork goes on in a session of its own.
@@ -449,7 +468,11 @@ mod tests {
         let kept = calls.clone();
         testing::answer(move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
-            Ok(if method == "processes" { left.clone() } else { Value::Null })
+            Ok(match method {
+                "processes" => left.clone(),
+                "pluginFolder" => json!("/plugins/claude-code"),
+                _ => Value::Null,
+            })
         });
         calls
     }
@@ -472,6 +495,17 @@ mod tests {
     fn started(input: &str) -> String {
         let params = json!({ "folder": "/repo", "flags": ["--resume=s1"], "input": input, "account": { "session": "s1", "name": null, "pick": false, "bring": false } });
         call_ok("start", params)["session"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn claude_code_loads_the_mod_right_after_initialize_and_before_the_first_message() {
+        let calls = record(json!([]));
+        let first = json!({ "type": "control_request", "request_id": "initialize", "request": { "subtype": "initialize" } });
+        started(&format!("{first}\n{{\"type\":\"user\"}}\n"));
+        let input = calls.borrow().iter().find(|(name, _)| name == "spawn").unwrap().1["input"].as_str().unwrap().to_owned();
+        let lines: Vec<Value> = input.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!((&lines[0], &lines[2]), (&first, &json!({ "type": "user" })));
+        assert_eq!(lines[1]["request"], json!({ "subtype": "reload_plugins", "add_plugins": [{ "type": "local", "path": "/plugins/claude-code/mod" }] }));
     }
 
     /// The call a process's token names, as the id Wings sends its output under.
@@ -506,8 +540,7 @@ mod tests {
         let calls = record(Value::Null);
         let key = started("{\"hello\":1}\n");
         assert_eq!(key, "claude-0-1");
-        let (method, spawn) = calls.borrow()[0].clone();
-        assert_eq!(method, "spawn");
+        let (_, spawn) = calls.borrow().iter().find(|(method, _)| method == "spawn").unwrap().clone();
         let mut args: Vec<Value> = BASE_ARGS.iter().map(|arg| json!(arg)).collect();
         args.push(json!("--resume=s1"));
         assert_eq!(

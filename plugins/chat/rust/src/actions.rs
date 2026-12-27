@@ -1,7 +1,7 @@
 //! Two things headless Claude Code can do but the chat had no button for: moving a command that runs to the background
-//! (`background_tasks`, which `Ctrl+B` does in a terminal), and passing your message on to a background agent. Claude Code
-//! refuses `send_task_message` here, but the main Claude has a SendMessage tool that reaches a running agent by its id, so
-//! the message goes to Claude as a normal message of yours that asks it to use that tool.
+//! (`background_tasks`, which `Ctrl+B` does in a terminal), and passing your message on to a background agent. It goes
+//! straight to the agent where the session has the mod for that (`direct.rs`). Else the main Claude has a SendMessage tool
+//! that reaches a running agent by its id, so the message goes to Claude as a normal message of yours that asks it to use it.
 //!
 //! It also holds what the session keeps for these and for MCP servers' questions (`elicitation.rs`). What the buttons do is
 //! in `actions_view.rs`.

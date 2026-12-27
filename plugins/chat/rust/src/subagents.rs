@@ -14,8 +14,8 @@
 //! ids. After that the chat passes on each line the subagent prints, which it hears anyway, and what its Claude tells the
 //! subagent with SendMessage, which no line of the subagent's carries: only the chat's Claude Code runs the subagent, so
 //! while the chat is closed there is nothing new to read. The tab's message goes the other way:
-//! headless Claude Code refuses `send_task_message`, so the chat's Claude passes it on with SendMessage, and the chat
-//! writes it with the write your Enter in the tab handed on (`wings_plugin::pages::tell`).
+//! the chat sends it straight to the subagent (`direct.rs`), or has its Claude pass it on with SendMessage where it can't,
+//! with the write your Enter in the tab handed on (`wings_plugin::pages::tell`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -176,7 +176,7 @@ pub fn state_of(session: &Session, agent: &str, chat: Option<&str>, ready: bool)
     let since = sub.map(|sub| sub.started).filter(|started| *started > 0).or(task.map(|task| task.started));
     let took = sub.filter(|sub| !running && sub.started > 0).map(|sub| sub.last.saturating_sub(sub.started));
     let model = sub.and_then(|sub| sub.reported_model.clone());
-    json!({ "kind": "state", "chat": chat, "ready": ready, "running": running, "since": since, "took": took, "model": model })
+    json!({ "kind": "state", "chat": chat, "ready": ready, "direct": session.mods.is_direct(), "running": running, "since": since, "took": took, "model": model })
 }
 
 /// The line `line` of a subagent as its tab takes it: as one of its own, with no call around it, and with what it gave
@@ -268,16 +268,19 @@ pub struct Sent {
     pub told: String,
     /// The ids of the pictures (`images::keep`), shown with it.
     pub pictures: Vec<String>,
+    /// The pictures as the message box held them, to go back there when the subagent couldn't be told.
+    pub images: Vec<(String, String)>,
 }
 
 impl Sent {
     pub fn new(said: &str) -> Self {
-        Sent { said: said.to_owned(), told: said.to_owned(), pictures: Vec::new() }
+        Sent { said: said.to_owned(), told: said.to_owned(), pictures: Vec::new(), images: Vec::new() }
     }
 }
 
-/// The chat's side of a `send` message from a tab: the line that has its Claude pass the text on to the agent with
-/// SendMessage, sent at once or queued while Claude works, and the note the chat shows for it. Only with `write`, the
+/// The chat's side of a `send` message from a tab: the line that sends the text to the agent (`direct.rs`), or, without the
+/// mod for that, the one that has the chat's Claude pass it on with SendMessage, sent at once or queued while Claude works,
+/// and the note the chat shows for it. Only with `write`, the
 /// click or key in the tab that Wings handed on with it; None for anything else.
 pub fn relay_write(session: &mut Session, message: &Value, write: bool, stamp: u64, n: u32) -> Option<String> {
     if !write || message["kind"] != "send" {
@@ -287,7 +290,11 @@ pub fn relay_write(session: &mut Session, message: &Value, write: bool, stamp: u
     let said = message["text"].as_str().map(str::trim).filter(|said| !said.is_empty() && said.len() <= SAID_MOST)?;
     let name = message["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("a subagent");
     let paths = paths_of(message)?;
-    let text = crate::actions::relayed_message(name, agent, &with_pictures(said, &paths));
+    let told = with_pictures(said, &paths);
+    if let Some(line) = session.mods.tell(agent, name, &told, n) {
+        return Some(line);
+    }
+    let text = crate::actions::relayed_message(name, agent, &told);
     Some(encode_all(session.provider().say(Outgoing { text, images: Vec::new(), relayed: false }, WriteId { stamp, n })))
 }
 
@@ -319,12 +326,21 @@ pub fn sent_with(line: &Value) -> Vec<(String, Value)> {
         .filter_map(|call| {
             let agent = call["input"]["to"].as_str().filter(|to| is_agent_id(to))?;
             let said = call["input"]["message"].as_str().map(str::trim).filter(|said| !said.is_empty())?;
-            let entry = json!({ "type": "attachment", "uuid": call["id"], "attachment": { "type": "queued_command", "prompt": said, "origin": { "kind": "coordinator" } } });
-            let message = json!({ "kind": "line", "line": entry });
-            let message = if message.to_string().len() > LINE_MOST { json!({ "kind": "reload" }) } else { message };
-            Some((agent.to_owned(), message))
+            Some((agent.to_owned(), reached(call["id"].as_str().unwrap_or_default(), said)))
         })
         .collect()
+}
+
+/// What tells a subagent's pages that `said` reached it, under the id `uuid`.
+pub fn reached(uuid: &str, said: &str) -> Value {
+    let entry = json!({ "type": "attachment", "uuid": uuid, "attachment": { "type": "queued_command", "prompt": said, "origin": { "kind": "coordinator" } } });
+    let message = json!({ "kind": "line", "line": entry });
+    if message.to_string().len() > LINE_MOST { json!({ "kind": "reload" }) } else { message }
+}
+
+/// What tells a subagent's pages that `told` didn't reach it, and why.
+pub fn not_reached(told: &str, why: &str) -> Value {
+    json!({ "kind": "refused", "told": told, "why": why })
 }
 
 /// What a tab reads of its subagent's transcript: the conversation, and the messages SendMessage passed on while it ran.
@@ -633,7 +649,7 @@ pub(crate) mod tests {
             session.hear(line);
         }
         let running = state_of(&session, "a1b2c3d4e5f60718a", Some("Fix the build"), true);
-        assert_eq!(running, json!({ "kind": "state", "chat": "Fix the build", "ready": true, "running": true, "since": 3_000, "took": null, "model": "claude-haiku-5-5" }));
+        assert_eq!(running, json!({ "kind": "state", "chat": "Fix the build", "ready": true, "direct": false, "running": true, "since": 3_000, "took": null, "model": "claude-haiku-5-5" }));
         session.now = 9_000;
         session.hear(&json!({ "type": "user", "parent_tool_use_id": null, "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "2" }] } }));
         let done = state_of(&session, "a1b2c3d4e5f60718a", None, false);
@@ -641,6 +657,21 @@ pub(crate) mod tests {
         // Woken by SendMessage, it is a background task that runs again.
         session.hear(&json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "a1b2c3d4e5f60718a", "task_type": "local_agent", "description": "count lines" }] }));
         assert_eq!(state_of(&session, "a1b2c3d4e5f60718a", None, true)["running"], true);
+    }
+
+    #[test]
+    fn a_message_from_the_tab_goes_straight_to_the_subagent_where_claude_code_has_the_mod() {
+        let mut session = Session::default();
+        crate::direct::tests::loaded(&mut session);
+        assert_eq!(state_of(&session, "a1b2c3d4e5f60718a", None, true)["direct"], true);
+        let paths = ["/tmp/p/a.png".to_owned()];
+        let message = send_message_with_pictures("a1b2c3d4e5f60718a", "count lines", "look", &paths);
+        assert_eq!(relay_write(&mut session, &message, false, 0, 1), None, "only with the write your Enter handed on");
+        let line: Value = serde_json::from_str(relay_write(&mut session, &message, true, 0, 1).unwrap().trim()).unwrap();
+        assert_eq!(line["request"]["subtype"], "ui_input");
+        assert_eq!(serde_json::from_str::<Value>(line["request"]["value"].as_str().unwrap()).unwrap(), json!({ "to": "a1b2c3d4e5f60718a", "name": "count lines", "text": with_pictures("look", &paths) }));
+        // The main agent was told nothing and is still idle.
+        assert!(session.items.is_empty() && !session.working);
     }
 
     #[test]
@@ -704,7 +735,7 @@ pub(crate) mod tests {
         let mut heard = Heard { loaded: true, ..Heard::default() };
         let mut session = Session::default();
         let told = with_pictures("look", &["/tmp/p/a.png".to_owned()]);
-        let mut sent = vec![Sent { said: "look".into(), told: told.clone(), pictures: vec!["p0123456789abcdef".into()] }];
+        let mut sent = vec![Sent { said: "look".into(), told: told.clone(), pictures: vec!["p0123456789abcdef".into()], images: Vec::new() }];
         let passed = json!({ "type": "attachment", "uuid": "u1", "attachment": { "type": "queued_command", "prompt": told, "origin": { "kind": "coordinator" } } });
         heard.line(passed, &mut session, &mut sent);
         assert!(sent.is_empty());

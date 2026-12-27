@@ -10,6 +10,7 @@ use wings_plugin::{host, pages};
 
 use crate::{
     chat::{self, Chat, State},
+    session::Item,
     subagents,
 };
 
@@ -83,7 +84,10 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
     chat::write(move |c, n| {
         let stamp = host::now() as u64;
         let line = subagents::relay_write(&mut c.session, &message, write, stamp, n)?;
-        c.doing = (c.session.activity(), stamp);
+        // Only a message the chat's Claude passes on has it at work.
+        if !c.session.mods.is_direct() {
+            c.doing = (c.session.activity(), stamp);
+        }
         Some(line)
     });
     chat::report_agent();
@@ -160,6 +164,32 @@ pub fn heard(line: &Value) {
     if let Some((_, message)) = subagents::passed_line(line) {
         for name in shown {
             drop(pages::tell(&name, &message, false));
+        }
+    }
+}
+
+/// The messages Claude Code has sent to subagents or couldn't: the pages that show the subagent hear which, and the chat says
+/// the ones that went, and the others when no page is there to put the text back.
+pub fn settle() {
+    let Some((session, settled)) = chat::with(|c| Some((c.session.id.clone()?, std::mem::take(&mut c.session.mods.direct.settled)))) else {
+        return;
+    };
+    for (told, how) in settled {
+        let shown = RELAY.with(|relay| subagents::pages_of(&relay.borrow().names, &session, &told.agent));
+        let message = match &how {
+            // A chat numbers its requests from 1 again after a restart, so the time tells two messages apart.
+            Ok(()) => subagents::reached(&format!("direct-{}-{}", told.agent, host::now() as u64), &told.text),
+            Err(why) => subagents::not_reached(&told.text, why),
+        };
+        for name in &shown {
+            drop(pages::tell(name, &message, false));
+        }
+        let said = match how {
+            Ok(()) => crate::actions::relayed_note(&crate::actions::relayed_message(&told.name, &told.agent, &told.text)).map(Item::Notice),
+            Err(why) => shown.is_empty().then(|| Item::Error(format!("{} didn't get your message: {why}", told.name))),
+        };
+        if let Some(said) = said {
+            chat::with(|c| c.session.say(said));
         }
     }
 }
@@ -279,6 +309,39 @@ mod tests {
         let before = calls.borrow().len();
         open_in_sidebar("toolu_unknown");
         assert_eq!(calls.borrow().len(), before);
+    }
+
+    /// A message to the first subagent, sent as request `n` and answered by Claude Code with `answer`.
+    fn sent_direct(n: u32, answer: Value) {
+        chat::with(|c| {
+            c.session.mods.tell("a1b2c3d4e5f60718a", "count lines", "also the words", n).unwrap();
+            c.session.mods.answered(&format!("ui-input-wings-direct-{n}"), &answer);
+        });
+        settle();
+    }
+
+    #[test]
+    fn the_subagents_page_and_the_chat_hear_that_a_message_reached_it_or_why_not() {
+        let calls = record();
+        two_subagents();
+        chat::with(|c| crate::direct::tests::loaded(&mut c.session));
+        names_changed(&[subagents::tab_page("s1", "a1b2c3d4e5f60718a"), subagents::tab_page("s1", "b2c3d4e5f60718a9b")]);
+        calls.borrow_mut().clear();
+        let shown = chat::with(|c| c.session.items.len());
+        sent_direct(1, json!({ "subtype": "success", "response": { "handled": true } }));
+        let told = told_pages(&calls);
+        assert_eq!(told.len(), 1, "only the page that shows it: {told:?}");
+        assert_eq!((told[0].0.as_str(), told[0].1["line"]["attachment"]["prompt"].as_str()), ("subagent:s1:a1b2c3d4e5f60718a", Some("also the words")));
+        assert!(chat::with(|c| matches!(c.session.items.last(), Some(Item::Notice(said)) if said.contains("count lines") && said.contains("also the words"))));
+        // Refused: its page puts the text back, so the chat says nothing.
+        calls.borrow_mut().clear();
+        sent_direct(2, json!({ "subtype": "error", "error": "No transcript found" }));
+        assert_eq!(told_pages(&calls), [("subagent:s1:a1b2c3d4e5f60718a".to_owned(), subagents::not_reached("also the words", "No transcript found"))]);
+        assert_eq!(chat::with(|c| c.session.items.len()), shown + 1);
+        // With no page on it, as from the chat's own dialog, the chat says why.
+        names_changed(&[]);
+        sent_direct(3, json!({ "subtype": "error", "error": "No transcript found" }));
+        assert!(chat::with(|c| c.session.items.last() == Some(&Item::Error("count lines didn't get your message: No transcript found".into()))));
     }
 
     #[test]

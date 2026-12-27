@@ -181,7 +181,7 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
     Node::new("Scroll").prop("follow", "end").prop("textScale", c.text_scale as f64).child(column.prop("enter", "rise").children(nodes))
 }
 
-/// The message box at the foot: Enter has the chat's Claude pass what you typed on. Closed while the chat can't, which
+/// The message box at the foot: Enter has the chat send what you typed. Closed while the chat can't, which
 /// it says in place of how a message goes.
 fn composer(c: &Chat, tab: &Tab) -> Node {
     let closed = tab.closed();
@@ -213,6 +213,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         .child(icon(14, 2.0, &[view::SEND]));
     let hint = match closed {
         Some(Some(why)) => text(why).prop("tone", "warn"),
+        _ if tab.state["direct"] == true => muted("Goes straight to the subagent, and wakes it if it has finished."),
         _ => muted("Goes through the chat: Claude passes it on, and wakes the subagent if it has finished."),
     };
     let attach = button("", "ghost", false, subagent_tab::attach)
@@ -287,7 +288,7 @@ mod tests {
     #[test]
     fn what_you_sent_with_a_picture_shows_the_picture_with_it() {
         crate::chat::with(|c| {
-            let sent = crate::subagents::Sent { said: "Look at this.".into(), told: "Look at this.\n\nImage attached: /tmp/a.png".into(), pictures: vec!["p0123456789abcdef".into()] };
+            let sent = crate::subagents::Sent { said: "Look at this.".into(), told: "Look at this.\n\nImage attached: /tmp/a.png".into(), pictures: vec!["p0123456789abcdef".into()], images: Vec::new() };
             let tab = Tab { session: "s".into(), sent: vec![sent], ..Tab::default() };
             let shown = wings_plugin::ui::tree_json(page(c, &tab)).to_string();
             assert!(shown.contains("p0123456789abcdef") && shown.contains("Look at this.") && !shown.contains("/tmp/a.png"), "{shown}");
