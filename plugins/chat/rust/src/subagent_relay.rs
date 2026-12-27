@@ -279,10 +279,10 @@ mod tests {
     #[test]
     fn the_artifacts_ask_claude_adds_its_text_to_the_message_box_after_what_is_typed() {
         chat::with(|c| c.draft = "typed so far".into());
-        told(&json!({ "kind": "draft", "text": "About this artifact: Deck https://claude.ai/artifact/a\n\n" }), Some("artifact"), false);
+        told(&json!({ "kind": "draft", "text": "About this artifact: Deck https://claude.ai/artifact/a\n\n" }), None, false);
         assert_eq!(chat::with(|c| c.draft.clone()), "typed so far\n\nAbout this artifact: Deck https://claude.ai/artifact/a\n\n");
         chat::with(|c| c.draft.clear());
-        told(&json!({ "kind": "draft", "text": "About this artifact: Deck\n\n" }), Some("artifact"), false);
+        told(&json!({ "kind": "draft", "text": "About this artifact: Deck\n\n" }), None, false);
         assert_eq!(chat::with(|c| c.draft.clone()), "About this artifact: Deck\n\n");
     }
 

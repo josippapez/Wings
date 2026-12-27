@@ -265,7 +265,7 @@ impl Env for FixtureEnv {
         let server = |name: &str, port| PanePort { pane_id: "shot-web".into(), pid: 1, name: name.into(), port, started_at: 0 };
         Ok(vec![server("storybook", 6006), server("node", 5173)])
     }
-    fn open_url(&self, _: &str) -> Result<(), String> {
+    fn open_url(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
     fn notify(&self, _: wings_native::page::plugin::Notification) -> Result<(), String> {

@@ -235,7 +235,7 @@ impl PluginHost {
         if !wings_plugins::fetch::may_open_url(&access.plugin, url) {
             return Err(format!("{} may not open {url}", access.plugin.manifest.id));
         }
-        access.env.open_url(url)
+        access.env.open_url(&access.plugin.manifest.id, url)
     }
 }
 

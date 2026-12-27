@@ -21,8 +21,12 @@ use crate::{
 const MAX_TAB: f32 = 200.0;
 /// A tab never narrower than this: past it the strip scrolls.
 const MIN_TAB: f32 = 72.0;
-/// A group's label never narrower than this.
+/// A group's label never narrower than this, nor than its name up to `MIN_WHOLE_LABEL`: "Claude" stays whole.
 const MIN_LABEL: f32 = 48.0;
+const MIN_WHOLE_LABEL: f32 = 58.0;
+/// About a letter of a label, and its padding.
+const LABEL_LETTER: f32 = 6.6;
+const LABEL_ROOM: f32 = 18.0;
 /// The strip's height, and a tab's inside it.
 const STRIP_HEIGHT: f32 = 32.0;
 const TAB_HEIGHT: f32 = 28.0;
@@ -183,6 +187,9 @@ impl PageView {
                         .into_any_element(),
                 )
             })
+            .when(!strip.actions.is_empty(), |row| {
+                row.child(div().ml_auto().pl(px(8.0)).flex_none().flex().items_center().gap(px(4.0)).children(self.nodes(&strip.actions, cx)))
+            })
             .into_any_element()
     }
 
@@ -204,7 +211,7 @@ impl PageView {
             // Shrinks with the tabs when the strip fills, down to a few letters of its name: kept whole, a long name left
             // the tabs around it three letters each.
             .flex_shrink(1.0)
-            .min_w(px(MIN_LABEL))
+            .min_w(px((LABEL_ROOM + label.chars().count() as f32 * LABEL_LETTER).clamp(MIN_LABEL, MIN_WHOLE_LABEL)))
             .max_w(px(160.0))
             .h(px(20.0))
             .px(px(8.0))

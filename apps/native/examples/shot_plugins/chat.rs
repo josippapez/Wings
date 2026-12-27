@@ -2112,22 +2112,18 @@ esac"##,
         // The same, scrolled to the top: the search and the reads above the fold.
         ("tool-rows-top", tool_rows, None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools;scroll:up"), "Searched"),
         // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
-        // tab in the pane, the top row's Browser button, widened (1,280). The web page itself is
-        // blank offscreen, so these check the chrome around it.
+        // tab in the pane, the top row's Browser button. The web page itself is blank offscreen, so these check the chrome around it.
         ("browser-card", browsing.clone(), None, Some("row:Worked for"), "Looked at Cart"),
         ("browser-pane", browsing.clone(), None, Some("row:Worked for;press:Show"), "Showing"),
         // The same, with the Browser plugin's own page drawn in the pane's place, as the workspace draws it (a web view is blank offscreen).
         ("browser-docked", browsing.clone(), None, Some("row:Worked for;press:Show"), "Showing"),
-        // Full screen from the pane's head: the Browser plugin's page in the conversation's place, under the breadcrumb of the
-        // chat's title and the page's, with Beside the chat and Close, as a terminal full screen has. At 640 there is no room
-        // beside the chat, so Show puts it full screen straight away.
-        ("browser-full", browsing.clone(), None, Some("row:Worked for;press:Show;wait:300;press:Full screen;wait:500"), "Beside the chat"),
+        // At 640 there is no room beside the chat: Show puts the Browser plugin's page in the conversation's place, under the breadcrumb
+        // of the chat's title and the page's.
         ("browser-full-narrow", browsing.clone(), None, Some("row:Worked for;press:Show;wait:500"), "Browser"),
         ("browser-button", browsing.clone(), None, Some("press:Browser;wait:800"), "Browser"),
-        ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Browser"),
         // Moved into a tab of its own (Wings lists it `own`): the pane points at it with Go to tab and Bring it back here, the
         // card's Show is Go to tab and the top row's button carries an external-link mark.
-        ("browser-pointer", browsing.clone(), None, Some("row:Worked for;press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "Claude's browser is in its own tab"),
+        ("browser-pointer", browsing.clone(), None, Some("row:Worked for;press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "The Browser is in a tab of its own"),
         // Claude works in the page in its own tab: the newest card says what it does there, with Watch.
         ("browser-working", browsing_working, None, None, "Claude is clicking"),
         // Two tabs, one beside the chat and one in its own tab: the Browser button is a menu of them, open.
@@ -3079,12 +3075,10 @@ esac"##,
             &[1600.0, 1440.0, 1280.0, 1150.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
-        } else if ["browser-narrow", "browser-pane", "browser-docked"].contains(&name) {
+        } else if ["browser-pane", "browser-docked"].contains(&name) {
             // Docked beside the chat, so the card says Showing: 1,000 points has room for both. At 640 Show puts the tab full
             // screen in the chat (`browser-full-narrow`).
-            if name == "browser-narrow" { &[1280.0] } else { &[1280.0, 1000.0] }
-        } else if name == "browser-full" {
-            &[1000.0]
+            &[1280.0, 1000.0]
         } else if name == "browser-full-narrow" {
             &[640.0]
         } else if name == "browser-button" {
@@ -3192,7 +3186,7 @@ esac"##,
                         view.set_tabs(vec![13], listed, cx);
                     })
                     .unwrap();
-                if matches!(name, "browser-docked" | "browser-full" | "browser-full-narrow") {
+                if matches!(name, "browser-docked" | "browser-full-narrow") {
                     // The Browser plugin's page, opened for this chat's Claude under the Work account, drawn where the chat's `OpenedTab` is.
                     let manifest: wings_plugins::manifest::Manifest =
                         serde_json::from_str(include_str!("../../../../plugins/browser/wings-plugin.json")).unwrap();
@@ -3918,58 +3912,6 @@ esac"##,
         save(&mut cx, window, out.join(format!("chat-{scene}-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
         let _ = cx.update_window(chat, |_, window, _| window.remove_window());
-    }
-    // The artifact tab: an artifact of a made-up work account, and a tab opened without an artifact link.
-    if only.as_deref().is_none_or(|only| only == "artifact-view") {
-        let host = host_over("fixture-storage-chat-artifact", &[]);
-        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/artifact.wasm");
-        let page = page.canonicalize().expect("the chat artifact page is built, in plugins/");
-        wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
-        let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
-        // The Browser's password manager lent to the artifact's page, with a count on its button: its icon drawn here,
-        // never taken from an extension on this Mac.
-        let vault = image::RgbaImage::from_fn(32, 32, |x, y| {
-            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-            match (dx.abs() < 13.0 && dy.abs() < 13.0, dx * dx + dy * dy < 25.0) {
-                (true, true) => image::Rgba([255, 255, 255, 255]),
-                (true, false) => image::Rgba([23, 93, 220, 255]),
-                _ => image::Rgba([0, 0, 0, 0]),
-            }
-        });
-        let mut png = Vec::new();
-        vault.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        wings_native::page::images::register_bytes("chat", "ext-shot-vault", png).unwrap();
-        let lent = json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "title": "Q3 review deck", "engine": "chromium", "extensions": [
-            { "id": "18f2a9c0b1", "name": "Bitwarden Password Manager", "label": "Bitwarden", "icon": "ext-shot-vault", "badge": "2", "enabled": true },
-        ] });
-        let work = json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "account": { "name": "work" } });
-        for (state, args, expected) in [
-            ("loaded", work.clone(), "me@work.example.com"),
-            ("extensions", work, "me@work.example.com"),
-            ("error", json!({ "url": "https://example.com/not-an-artifact" }), "isn't a claude.ai artifact"),
-        ] {
-            for width in [1000.0, 640.0] {
-                let handle = cx
-                    .open_offscreen_window(size(px(width), px(500.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&host, &source, Some(&args), cx)))
-                    .unwrap();
-                let window = handle.into();
-                handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-                let deadline = Instant::now() + Duration::from_secs(30);
-                while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
-                    assert!(Instant::now() < deadline, "page did not show {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
-                    wait(&mut cx, window, Duration::from_millis(20));
-                }
-                if state == "extensions" {
-                    while !handle.read_with(&cx, |view, _| view.tell_web_state("artifact", &lent)).unwrap() {
-                        assert!(Instant::now() < deadline, "the artifact page has no web view");
-                        wait(&mut cx, window, Duration::from_millis(20));
-                    }
-                }
-                wait(&mut cx, window, Duration::from_millis(300));
-                save(&mut cx, window, out.join(format!("chat-artifact-{state}-{width}.png")));
-                let _ = cx.update_window(window, |_, window, _| window.remove_window());
-            }
-        }
     }
     // The page in Wings Settings, with a mode, Detailed and Large text picked.
     if only.as_deref().is_none_or(|only| only == "settings") {

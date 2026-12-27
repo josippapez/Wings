@@ -621,7 +621,7 @@ impl Workspace {
             Ok(served) => served,
             Err(error) => return self.show_notice("Couldn't open it in Wings Browser".into(), error, cx),
         };
-        if !self.open_plugin_view("browser", "browser", Some(serde_json::json!({ "url": served.url })), window, cx) {
+        if self.open_web_page(serde_json::json!({ "url": served.url }), window, cx).is_none() {
             self.show_notice("Couldn't open it in Wings Browser".into(), "The Browser plugin isn't installed or isn't running.".into(), cx);
         }
     }

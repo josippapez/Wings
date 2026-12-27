@@ -348,7 +348,7 @@ fn remote_control() -> Node {
         )
 }
 
-/// Each account's claude.ai: Sign in until the `artifact` view has seen it signed in, then Signed in with a button that opens
+/// Each account's claude.ai: Sign in until the Browser has seen it signed in, then Signed in with a button that opens
 /// claude.ai, so its artifacts open signed in without waiting for a link to one.
 fn claude_ai() -> Node {
     let accounts = ACCOUNTS.with(|accounts| accounts.borrow().clone());
@@ -358,7 +358,7 @@ fn claude_ai() -> Node {
 fn claude_ai_of(accounts: Vec<AccountChoice>, signed_in: &prefs::SignedIn) -> Node {
     let about_row = about(
         "Artifacts",
-        "Artifact links in a chat open in a tab beside it, signed in to claude.ai as the chat's account. Each account signs in once, and they stay signed in side by side.",
+        "Artifact links in a chat open in the Browser beside it, in the profile of the chat's account. Each account signs in to claude.ai once, and they stay signed in side by side.",
     );
     let rows = accounts.into_iter().map(|account| {
         let key = format!("claude-ai-{}", account.name.as_deref().unwrap_or("default"));
@@ -366,12 +366,12 @@ fn claude_ai_of(accounts: Vec<AccountChoice>, signed_in: &prefs::SignedIn) -> No
         let name = account.name.clone();
         let on = signed_in.get(&crate::artifact::account_key(account.name.as_deref())) == Some(&true);
         let trailing = if on {
-            let button = wings_plugin::ui::button("Open claude.ai", "outline", false, move || crate::artifact::open_home(name.clone()))
+            let button = wings_plugin::ui::button("Open claude.ai", "outline", false, move || crate::artifact::open_home(name.as_deref()))
                 .size("sm")
                 .aria_label(&format!("Open claude.ai as {label}"));
             row().prop("gap", "s").prop("align", "center").child(muted("Signed in")).child(button)
         } else {
-            let button = wings_plugin::ui::button("Sign in", "outline", false, move || crate::artifact::sign_in(name.clone()))
+            let button = wings_plugin::ui::button("Sign in", "outline", false, move || crate::artifact::sign_in(name.as_deref()))
                 .size("sm")
                 .aria_label(&format!("Sign in to claude.ai as {label}"));
             row().child(button)
@@ -519,7 +519,7 @@ mod tests {
         ACCOUNTS.with(|kept| kept.borrow_mut().clear());
     }
 
-    /// An account the `artifact` view saw signed in has a Signed in label and Open claude.ai instead of Sign in.
+    /// An account the Browser saw signed in has a Signed in label and Open claude.ai instead of Sign in.
     #[test]
     fn a_signed_in_account_opens_claude_ai_instead_of_signing_in() {
         let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false };

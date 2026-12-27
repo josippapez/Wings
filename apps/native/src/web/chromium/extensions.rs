@@ -1465,46 +1465,9 @@ mod tests {
         assert!(sent().is_empty());
     }
 
-    /// A page of a plugin that may use the Browser's extensions shows the buttons of those loaded in its own profile, and
-    /// its kept contexts take them as they're ready; a plugin without the permission gets neither, even with one loaded
-    /// in its profile, and no partition shows another's.
-    #[test]
-    fn a_plugins_pages_get_the_browsers_extensions_only_with_the_permission() {
-        let storage = std::path::Path::new("/data/plugin-storage");
-        // The same lender as `web::extensions`' own test, which may run alongside.
-        crate::web::extensions::set_lender(Profile::of("browser", "lend-b", storage));
-        let work = Profile::of("borrowing-chat", "c", storage).with_partition("work");
-        let personal = work.with_partition("personal");
-        let vault = Loaded {
-            id: "vault".into(),
-            chrome: "abcdefghijklmnopabcdefghijklmnop".into(),
-            name: "Bitwarden".into(),
-            popup: Some("popup/index.html".into()),
-            button: true,
-            icon: Some("ext-btn-vault".into()),
-            hosts: vec!["https://*/*".into()],
-            into: work.clone(),
-        };
-        LOADED.with_borrow_mut(|loaded| loaded.push(vault));
-        let url = "https://claude.ai/artifact/abc";
-        assert!(buttons(&work, false, url).is_empty(), "a plugin without the permission");
-        context_ready(&work);
-        assert!(BORROWING.with_borrow(Vec::is_empty), "nothing loads in its contexts");
-
-        crate::web::extensions::lend_to("borrowing-chat", "c", true);
-        let shown = buttons(&work, false, url);
-        assert_eq!(shown.iter().map(|button| (button.id.as_str(), button.name.as_str(), button.icon.as_deref())).collect::<Vec<_>>(), [("vault", "Bitwarden", Some("ext-btn-vault"))]);
-        assert!(buttons(&personal, false, url).is_empty(), "loaded in another partition's profile only");
-        context_ready(&work);
-        assert_eq!(BORROWING.with_borrow(Vec::clone), [work.clone()], "the Browser's load in its context, and those it adds later");
-
-        crate::web::extensions::lend_to("borrowing-chat", "c", false);
-        assert!(buttons(&work, false, url).is_empty(), "started again without the permission");
-    }
-
     /// An agent's tab in the Browser keeps its cookies in its Claude account's partition, a profile of its own in
     /// Chromium: the extensions the person added in the Browser load and show there too, so they can sign in with their
-    /// password manager when the agent hands the sign-in over. The Browser asks for no permission to use its own.
+    /// password manager when the agent hands the sign-in over.
     #[test]
     fn the_browsers_partitions_get_its_extensions() {
         let storage = std::path::Path::new("/data/plugin-storage");
@@ -1518,16 +1481,19 @@ mod tests {
             name: "Bitwarden".into(),
             popup: Some("popup/index.html".into()),
             button: true,
-            icon: None,
+            icon: Some("ext-btn-vault".into()),
             hosts: vec!["https://*/*".into()],
             into: work.clone(),
         };
         LOADED.with_borrow_mut(|loaded| loaded.push(vault));
         let url = "http://localhost:4300/sign-in";
-        assert_eq!(buttons(&work, false, url).iter().map(|button| button.id.as_str()).collect::<Vec<_>>(), ["vault"]);
+        assert_eq!(buttons(&work, false, url).iter().map(|button| (button.id.as_str(), button.name.as_str(), button.icon.as_deref())).collect::<Vec<_>>(), [("vault", "Bitwarden", Some("ext-btn-vault"))]);
         assert!(buttons(&browser.with_partition("personal"), false, url).is_empty(), "loaded in another partition's profile only");
         context_ready(&work);
         assert_eq!(BORROWING.with_borrow(Vec::clone), [work.clone()], "the Browser's load in its context, and those it adds later");
+        let other = Profile::of("lend-notes", "c", storage).with_partition("work");
+        context_ready(&other);
+        assert_eq!(BORROWING.with_borrow(Vec::clone), [work], "never in another plugin's");
     }
 
     /// Whichever page started Chromium, the Browser's own profile loads its extensions: with a plugin's page first, its

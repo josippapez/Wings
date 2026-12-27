@@ -14,8 +14,6 @@
 pub const SESSION_SAVED: &str = "session-saved";
 
 mod artifact;
-#[cfg(feature = "artifact")]
-mod artifact_page;
 mod actions;
 #[cfg(feature = "chat")]
 mod auto_continue;

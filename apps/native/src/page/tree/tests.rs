@@ -1411,6 +1411,15 @@ fn a_list_row_with_a_click_is_a_list_button_and_one_without_sits_in_its_inset() 
     }
 }
 
+#[test]
+fn a_stack_keeps_the_least_width_it_asks_for_within_a_cap() {
+    let least = |width: serde_json::Value| {
+        let Node::Stack(stack) = parse_one(json!({ "id": 1, "type": "Stack", "props": { "grow": true, "minWidth": width }, "children": [] })) else { panic!("a stack") };
+        stack.min_width
+    };
+    assert_eq!([least(json!(250)), least(json!(-4)), least(json!(99_999)), least(json!("wide"))], [Some(250.0), None, Some(2_000.0), None]);
+}
+
 /// Rows that are one `Card` have an edge of their own, so the heading and description line up with it.
 #[test]
 fn a_section_of_one_card_lines_its_heading_up_with_the_card() {
@@ -1519,7 +1528,8 @@ fn a_tab_strip_reads_its_tabs_and_groups_in_order_with_its_handlers() {
         {"id":3,"type":"Tab","props":{"id":"t1","title":"Sign in","url":"https://a.b","active":true,"loading":true,"group":"g"}},
         {"id":4,"type":"Tab","props":{"title":"no id"}},
         {"id":5,"type":"Text","props":{}},
-        {"id":6,"type":"TabGroup","props":{"id":"h","name":"Other","tone":"pink"}}]});
+        {"id":6,"type":"TabGroup","props":{"id":"h","name":"Other","tone":"pink"}},
+        {"id":7,"type":"Slot","props":{"name":"actions"},"children":[{"id":8,"type":"Button","props":{"label":"Close"}}]}]});
     let Node::TabStrip(strip) = parse_one(strip) else { panic!("a strip") };
     assert_eq!((strip.label.as_str(), strip.on_select.as_deref(), strip.on_new.as_deref()), ("Tabs", Some("1:onSelect"), Some("1:onNew")));
     assert_eq!(strip.on_group, None, "a handler that isn't an id the page made is none");
@@ -1532,6 +1542,7 @@ fn a_tab_strip_reads_its_tabs_and_groups_in_order_with_its_handlers() {
         ]
     );
     assert_eq!(strip.shown().count(), 2, "the collapsed group's tab is not shown");
+    assert!(matches!(strip.actions.as_slice(), [Node::Button(_)]), "its buttons are nodes of its own: {:?}", strip.actions);
     assert!(tree(json!([{"id":9,"type":"Tab","props":{"id":"t"}}])).unwrap().children.is_empty());
 }
 

@@ -560,8 +560,10 @@ async fn ask(id: &str, op: Value, ms: u32) -> Result<Value, String> {
 
 /// The page of the project that had the focus last and is still there, from its own answer. A page that doesn't answer is dropped.
 async fn live_page(project: &str, caller: &Caller) -> Option<Info> {
-    // A page opened for an agent is that agent's, drawn in its chat: no other caller's page is the one a tool falls back to.
-    for page in candidates(project).into_iter().filter(|page| page.opened_for.is_empty() || page.opened_for == caller.pane) {
+    // A page opened for a chat is drawn beside it: it is never the one another caller's tool falls back to.
+    let (own, any): (Vec<Info>, Vec<Info>) = candidates(project).into_iter().filter(|page| page.opened_for.is_empty() || page.opened_for == caller.pane).partition(|page| !page.opened_for.is_empty());
+    // The Browser beside the caller's own chat first: the one the person has open there takes the agent's tab too.
+    for page in own.into_iter().chain(any) {
         match ask(&page.id, json!({ "op": "status" }), PING_MS).await {
             Ok(status) => {
                 hear(&status);

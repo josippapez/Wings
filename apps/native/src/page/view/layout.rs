@@ -87,6 +87,7 @@ impl PageView {
             // holds lines up with what scrolls under it.
             .when(stack.float_top, |el| el.absolute().top_0().left_0().right_0().px(px(14.0)))
             .when_some(stack.min_share, |el, share| el.min_w(relative(share)))
+            .when_some(stack.min_width, |el, width| el.min_w(px(width)))
             // A quote's bar: a 3pt border in the muted tone, with the text set in from it.
             .when(stack.quote, |el| {
                 el.border_l(px(3.0)).border_color(rgba(theme::palette().muted_foreground << 8 | 0x66)).pl(px(10.0))

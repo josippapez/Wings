@@ -294,9 +294,14 @@ pub fn resize_window(width: f64, height: f64) -> Answer {
 }
 
 /// `wings.webData`: clears the cookies and site data the plugin's web views kept, only right after a click. Needs
-/// `permissions.webView`.
+/// `permissions.webView`. The views with a `partition` keep theirs: `web_data_clear_in` clears those.
 pub fn web_data_clear() -> Answer {
     call("webData", json!({ "action": "clear" }))
+}
+
+/// `web_data_clear` for the views whose `partition` this is, and no other. Needs Wings 0.2.253.
+pub fn web_data_clear_in(partition: &str) -> Answer {
+    call("webData", json!({ "action": "clear", "partition": partition }))
 }
 
 /// `wings.webData` `clearSite`: clears the cookies and site data (local storage, IndexedDB, service workers, caches) of
@@ -304,6 +309,11 @@ pub fn web_data_clear() -> Answer {
 /// theirs. Fails for an address that isn't a web page. Needs `permissions.webView`. Wings 0.2.124.
 pub fn web_data_clear_site(url: &str) -> Answer {
     call("webData", json!({ "action": "clearSite", "url": url }))
+}
+
+/// `web_data_clear_site` in the views whose `partition` this is, and no other. Needs Wings 0.2.253.
+pub fn web_data_clear_site_in(partition: &str, url: &str) -> Answer {
+    call("webData", json!({ "action": "clearSite", "url": url, "partition": partition }))
 }
 
 /// `wings.webEngine` `status`: `{ engine: "webkit" | "chromium", installed, outdated, version, downloadBytes, diskBytes,
@@ -521,6 +531,8 @@ mod tests {
         drop(set_claude_mcp_blocked(&Account::of_session(Some("s")), "/r", "teams", true));
         drop(web_data_clear());
         drop(web_data_clear_site("https://x"));
+        drop(web_data_clear_in("work"));
+        drop(web_data_clear_site_in("work", "https://x"));
         drop(web_engine_status());
         drop(web_engine_download());
         drop(web_engine_verify());
@@ -564,6 +576,8 @@ mod tests {
                 ("setClaudeMcpBlocked", json!({ "account": { "session": "s" }, "cwd": "/r", "server": "teams", "blocked": true })),
                 ("webData", json!({ "action": "clear" })),
                 ("webData", json!({ "action": "clearSite", "url": "https://x" })),
+                ("webData", json!({ "action": "clear", "partition": "work" })),
+                ("webData", json!({ "action": "clearSite", "url": "https://x", "partition": "work" })),
                 ("webEngine", json!({ "action": "status" })),
                 ("webEngine", json!({ "action": "download" })),
                 ("webEngine", json!({ "action": "verify" })),

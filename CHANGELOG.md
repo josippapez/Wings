@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.253 · 2026-12-27
+
+- **One Browser for everything, beside the chat**: signing in with `/login`, artifacts, links in a chat and the pages Claude opens are all tabs of the one Browser docked beside the chat, with the extensions you added, like your password manager. Expand gives it a tab of its own. Close puts it away and keeps its tabs, and the Browser button at the top of the chat brings it back. With the Browser off, pages open in your system browser.
+- **A profile for each Claude account**: Main is your own browsing, and each Claude account keeps its own sign-ins, shared by the claude.ai pages its chats open and Claude's tabs. The menu by the address opens a page in another profile. The claude.ai sign-ins you had in the chat move there.
+- **Browser settings**: pick whether links open in Wings or in your system browser, and clear one profile alone. On a claude.ai page in WebKit, where its sign-in doesn't work, a button switches to Chromium.
+- **For plugins**: the `browserExtensions` permission is gone. A plugin of Wings' own opens pages in the Browser instead.
+- **Chat 0.120.0** and **Browser 0.16.0** bring the above and need this Wings. Both ask for your approval again: Chat opens pages in the Browser, and Browser reads your Claude accounts' names and emails.
+
 ## 0.2.252 · 2026-12-27
 
 - **Your message to a subagent goes straight to it**: with Chat 0.119.0 and Claude Code 0.2.9, what you type in a subagent's sidebar or tab, or send with its Message button, reaches it at once, also while Claude works, and wakes it if it has finished. Claude no longer spends a turn passing it on, and is only told that you wrote to it. If the subagent can't be reached, your text goes back in the box with the reason. With an older Claude Code that can't do this, Claude passes it on as before.

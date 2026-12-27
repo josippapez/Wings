@@ -136,8 +136,8 @@ pub fn set_own_share(account: Option<&str>, limit: Limit, share: Option<String>)
     drop(account_at().set(shares));
 }
 
-/// Whether each account is signed in to claude.ai, by its web view's key (`artifact::account_key`), as the `artifact` view
-/// last saw it: Settings shows Sign in or Open claude.ai from it. An account the view never loaded a page of isn't in it.
+/// Whether each account is signed in to claude.ai, by its profile in the Browser (`artifact::account_key`), as the Browser last
+/// said (`artifact::heard`): Settings shows Sign in or Open claude.ai from it. An account it never loaded a page of isn't in it.
 pub const CLAUDE_AI_SIGNED_IN: &str = "claude-ai-signed-in";
 
 pub type SignedIn = std::collections::BTreeMap<String, bool>;
@@ -151,7 +151,7 @@ pub fn claude_ai_signed_in() -> Setting<SignedIn> {
     )
 }
 
-/// Keeps what the `artifact` view saw of the account `key`, writing only when it differs from what is kept.
+/// Keeps what the Browser said of the account `key`, writing only when it differs from what is kept.
 pub fn note_claude_ai(key: &str, signed_in: bool) {
     let mut kept = claude_ai_signed_in().get();
     if kept.insert(key.to_owned(), signed_in) != Some(signed_in) {

@@ -1,16 +1,17 @@
-//! The Browser page in Wings Settings: the engine (WebKit or Chromium), the search engine, what the web views keep, clearing it, signing in with the
+//! The Browser page in Wings Settings: the engine (WebKit or Chromium), the search engine, where plugins' links open, the profiles
+//! and what they keep, clearing it, signing in with the
 //! cookies of another browser on this Mac, and extensions.
 
 use crate::{
     address::Engine,
     agent_settings, engine_settings, site_settings,
     extension::{Staged, dialog_for},
-    history, protocol::{CLOSE_ALL, CLOSED}, settings,
+    history, profile::{MAIN, Profile}, protocol::{CLOSE_ALL, CLOSED}, settings,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap};
 use wings_plugin::{
-    host::{self, Stage},
+    host::{self, AccountChoice, Stage},
     messages,
     task::spawn,
     ui::{self, Entry, Node, actions, button, column_page, confirm, dialog, entry, error_state, icon_button, icons, image, muted, notice, rows_card, section, select, setting, setting_field, setting_toggle, spinner, stack, text, toast, toolbar},
@@ -85,13 +86,47 @@ struct Page {
     adding: bool,
     problem: Option<String>,
     removing: Option<String>,
-    confirm_clear: bool,
+    /// The Claude accounts, each with a profile of its own.
+    accounts: Vec<AccountChoice>,
+    /// What the person pressed Clear for, until they say yes or no.
+    confirm_clear: Option<Clear>,
     clearing: bool,
-    cleared: Option<Result<(), String>>,
+    /// What was cleared, or why it wasn't.
+    cleared: Option<Result<String, String>>,
     /// How many tabs said they closed since the person last pressed Close all: none until they do.
     closed: Option<u64>,
     /// The pages are being asked to close.
     closing: bool,
+}
+
+/// What a Clear button removes.
+#[derive(Clone, Debug, PartialEq)]
+enum Clear {
+    /// The history, and what every profile keeps.
+    Everything,
+    /// What one profile keeps, `None` being Main.
+    Profile(Option<Profile>),
+}
+
+impl Clear {
+    /// The dialog's question and what it says under it.
+    fn asks(&self) -> (String, &'static str) {
+        match self {
+            Clear::Everything => ("Clear browsing data?".into(), "This signs you out of every site in every profile and empties your history."),
+            Clear::Profile(profile) => (format!("Clear the {} profile?", profile_name(profile.as_ref())), "This signs you, the chat and Claude's tabs out of every site in it. The other profiles keep theirs."),
+        }
+    }
+
+    fn done(&self) -> String {
+        match self {
+            Clear::Everything => "Cleared your history, and the cookies and site data of every profile.".into(),
+            Clear::Profile(profile) => format!("Cleared the cookies and site data of the {} profile.", profile_name(profile.as_ref())),
+        }
+    }
+}
+
+fn profile_name(profile: Option<&Profile>) -> String {
+    profile.map_or_else(|| MAIN.to_owned(), Profile::label)
 }
 
 const PICK: &str = "pick";
@@ -258,20 +293,43 @@ fn import(source: Source) {
     });
 }
 
-fn clear() {
-    with(|page| {
-        page.confirm_clear = false;
+/// Clears `what`. The host only does it right after a click, so every call goes out in the click's turn, before the first answer.
+fn clear(what: Clear) {
+    let profiles = with(|page| {
+        page.confirm_clear = None;
         page.clearing = true;
         page.cleared = None;
+        match &what {
+            Clear::Everything => std::iter::once(None).chain(page.accounts.iter().map(|account| Some(Profile::of_account(account.name.as_deref())))).collect(),
+            Clear::Profile(profile) => vec![profile.clone()],
+        }
     });
-    spawn(async {
-        let web = host::web_data_clear().await.map(drop);
-        let kept = history::clear();
+    let calls: Vec<_> = profiles.iter().map(|profile| profile.as_ref().map_or_else(host::web_data_clear, |profile| host::web_data_clear_in(&profile.partition))).collect();
+    spawn(async move {
+        let mut result = if what == Clear::Everything { history::clear() } else { Ok(()) };
+        for call in calls {
+            result = result.and(call.await.map(drop));
+        }
         with(|page| {
             page.clearing = false;
-            page.cleared = Some(web.and(kept));
+            page.cleared = Some(result.map(|()| what.done()));
         });
     });
+}
+
+/// The profiles, each with a button that clears what it keeps.
+fn profiles(page: &Page) -> Node {
+    let accounts = page.accounts.iter().map(|account| {
+        let said = account.email.as_ref().map_or_else(|| "Claude account".to_owned(), |email| format!("Claude account {email}"));
+        (Some(Profile::of_account(account.name.as_deref())), said)
+    });
+    let rows = std::iter::once((None, "Your own browsing.".to_owned())).chain(accounts).map(|(profile, said)| {
+        let name = profile_name(profile.as_ref());
+        let key = profile.as_ref().map_or_else(|| "main".to_owned(), |profile| profile.partition.clone());
+        let clear = button("Clear", "outline", page.clearing, move || with(|page| page.confirm_clear = Some(Clear::Profile(profile.clone())))).size("sm");
+        setting(&name, &said, clear.aria_label(&format!("Clear the {name} profile"))).key(key)
+    });
+    section("Profiles", Some("Each Claude account has a profile of its own, with the sign-ins you, the chat and Claude's tabs share on it. Your extensions are on in all of them."), [rows_card(rows)])
 }
 
 /// Starts staging. The host only opens a picker right after a click, so this runs in the click's turn.
@@ -482,7 +540,7 @@ fn extensions(page: &Page) -> Vec<Node> {
     if !loaded.supported {
         return vec![section("Extensions", None, []), notice("warn", "Extensions need macOS 15.4 or newer")];
     }
-    let mut out = vec![section("Extensions", Some("Chrome and Firefox extensions, which run on the pages you open in the browser."), [rows_card(extension_rows(loaded, page))])];
+    let mut out = vec![section("Extensions", Some("Chrome and Firefox extensions. They're on in every profile, and you sign in to each once per profile."), [rows_card(extension_rows(loaded, page))])];
     // None loads until Wings can check them, and it asks the Keychain only when the person says so.
     if loaded.keychain {
         out.push(error_state(
@@ -514,6 +572,17 @@ fn view() -> Vec<Node> {
                 }),
             )])],
         );
+        let places = [("wings".to_owned(), "Wings".to_owned()), ("system".to_owned(), "System browser".to_owned())];
+        let place = if settings::links_in_system().get() { "system" } else { "wings" };
+        let links = section(
+            "Links",
+            None,
+            [rows_card([setting_field(
+                "Open links from the chat and plugins in",
+                "Hold Option as you click to open one in the other.",
+                select("Open links from the chat and plugins in", &places, place, |id| drop(settings::links_in_system().set(id == "system"))),
+            )])],
+        );
         let privacy = section(
             "Privacy",
             None,
@@ -525,20 +594,21 @@ fn view() -> Vec<Node> {
                 } else {
                     setting_toggle("Keep cookies and site data", "Stay signed in to sites after Wings quits. Off keeps them only while Wings runs.", keep, |on| drop(settings::keep_data().set(on)))
                 },
-                setting("Clear browsing data", "Removes your history, cookies and site data.", button("Clear", "outline", page.clearing, || with(|page| page.confirm_clear = true)).size("sm")),
+                setting("Clear browsing data", "Removes your history, and the cookies and site data of every profile.", button("Clear", "outline", page.clearing, || with(|page| page.confirm_clear = Some(Clear::Everything))).size("sm")),
             ])],
         );
-        let ask = page.confirm_clear.then(|| {
-            let buttons = actions(Some(button("Cancel", "ghost", false, || with(|page| page.confirm_clear = false))), [button("Clear", "destructive", false, clear)]);
-            confirm("Clear browsing data?", [muted("This signs you out of the sites you are signed in to and empties your history.")], [buttons])
+        let ask = page.confirm_clear.as_ref().map(|what| {
+            let ((question, detail), what) = (what.asks(), what.clone());
+            let buttons = actions(Some(button("Cancel", "ghost", false, || with(|page| page.confirm_clear = None))), [button("Clear", "destructive", false, move || clear(what.clone()))]);
+            confirm(&question, [muted(detail)], [buttons])
         });
         let cleared = page.cleared.as_ref().map(|result| match result {
-            Ok(()) => notice("success", "Cleared your history, cookies and site data."),
+            Ok(done) => notice("success", done.as_str()),
             Err(error) => notice("danger", error.as_str()),
         });
         // A toast floats over the page's foot wherever it is scrolled to: below a long list of extensions a notice went unseen.
         let problem = (page.staged.is_none()).then(|| page.problem.as_deref().map(|problem| toast("danger", problem, dismiss).key("problem"))).flatten();
-        let column = stack().prop("gap", "l").children(engine_settings::view()).children([tabs, search, privacy]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view()).maybe(site_settings::view());
+        let column = stack().prop("gap", "l").children(engine_settings::view()).children([tabs, search, links, privacy, profiles(&page)]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view()).maybe(site_settings::view());
         let dialog = page.staged.as_ref().map(|staged| dialog_for(staged, page.adding, page.problem.as_deref(), cancel, add));
         vec![column_page(toolbar("Browser", None), std::iter::once(column).chain(dialog).chain(remove_dialog(&page))).toasts(problem.into_iter().chain(agent_settings::problem()).chain(site_settings::problem()))]
     })
@@ -551,6 +621,10 @@ pub fn start() {
     site_settings::load();
     load_sources();
     load_extensions();
+    spawn(async {
+        let accounts = host::accounts().await.unwrap_or_default();
+        with(|page| page.accounts = accounts);
+    });
     messages::on(CLOSED, heard_closed);
     wings_plugin::run(view);
 }
@@ -569,6 +643,28 @@ mod tests {
     fn a_source_is_named_by_its_browser_and_profile() {
         assert_eq!(source("c", "Chrome", "Josip").label(), "Chrome, Josip");
         assert_eq!(source("s", "Safari", "").label(), "Safari");
+    }
+
+    #[test]
+    fn clearing_a_profile_clears_only_it_and_clearing_everything_clears_each() {
+        let sent = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        wings_plugin::host::testing::answer(move |method, params| {
+            if method == "webData" {
+                seen.borrow_mut().push(params["partition"].as_str().unwrap_or("main").to_owned());
+            }
+            Ok(Value::Null)
+        });
+        let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false };
+        with(|page| page.accounts = vec![account(None), account(Some("Work"))]);
+        clear(Clear::Profile(Some(Profile::of_account(Some("Work")))));
+        assert_eq!(*sent.borrow(), ["work"], "sent in the click's turn");
+        wings_plugin::host::testing::settle();
+        assert!(drawn().contains("Cleared the cookies and site data of the Work profile."), "{}", drawn());
+        sent.borrow_mut().clear();
+        clear(Clear::Everything);
+        assert_eq!(*sent.borrow(), ["main", "default", "work"]);
+        wings_plugin::host::testing::settle();
     }
 
     #[test]

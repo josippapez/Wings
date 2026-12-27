@@ -913,6 +913,11 @@ impl PluginHost {
         Self::build(config, Some(access))
     }
 
+    /// What the plugin keeps in its storage under `key`, for a setting of its own the app follows.
+    pub fn stored(&self, key: &str) -> Option<serde_json::Value> {
+        self.shared.storage.get(&self.shared.config.id, &self.shared.config.scope, key).ok().flatten()
+    }
+
     fn build(config: PluginConfig, access: Option<Access>) -> Self {
         let storage = Storage::new(config.root.clone());
         Self {

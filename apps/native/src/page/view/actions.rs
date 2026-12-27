@@ -73,6 +73,13 @@ impl PageView {
         *self.placed_told.borrow_mut() = Some((placed, told));
     }
 
+    /// The page, open already, was opened again with `args` (`viewArgs`). It hears each one, the same args twice too.
+    pub fn hear_view_args(&self, args: &serde_json::Value) {
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(Message::ViewArgs, 0, args.to_string());
+        }
+    }
+
     /// The tabs of `set_tabs` whose `OpenedTab` node the page draws now: each is on screen in this page, so it is the page's to
     /// draw and nothing else's.
     pub fn docked_tabs(&self) -> Vec<usize> {

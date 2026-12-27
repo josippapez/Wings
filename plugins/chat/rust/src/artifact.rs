@@ -1,9 +1,11 @@
-//! Claude's artifacts in a tab of their own. A link to `claude.ai/artifact/...` in a chat opens the `artifact` view beside
-//! it (`artifact_page.rs`), in a web view whose cookies belong to the chat's Claude account, so two accounts stay signed
-//! in to claude.ai side by side. This is what both frames know: which link it is, and the key of an account's cookies.
+//! Claude's artifacts, and the other pages of claude.ai the chat opens: signing in, its start page, and the page that signs
+//! Claude Code in. They open in the Browser beside the chat, in the profile of the chat's Claude account, so two accounts stay
+//! signed in to claude.ai side by side. What the Browser hears there comes back as its event `claude-ai` (`heard`).
 
 use serde_json::{Value, json};
 use wings_plugin::{host, pages, task};
+
+use crate::prefs;
 
 /// The address of the artifact `href` links to, as `https://claude.ai/artifact/<id>` or `https://claude.ai/code/artifact/<id>`
 /// (an id can lead with the title's slug, a query and a fragment stay), or None for any other address, any other page of
@@ -21,8 +23,8 @@ pub fn artifact_link(href: &str) -> Option<String> {
     (id_ok && (tail.is_empty() || tail.starts_with(['?', '#']))).then(|| format!("https://claude.ai{path}"))
 }
 
-/// The `partition` of the web view for the account `name` (None is the default account): its name in lowercase letters,
-/// digits and dashes, at most 32, which Wings keeps its own cookies for.
+/// The Browser's profile for the account `name` (None is the default account): its name in lowercase letters, digits and
+/// dashes, at most 32. The Browser makes the same one (`profile.rs`).
 pub fn account_key(name: Option<&str>) -> String {
     let Some(name) = name else { return "default".into() };
     let mut key = String::new();
@@ -37,21 +39,26 @@ pub fn account_key(name: Option<&str>) -> String {
     if key.is_empty() { "account".into() } else { key.to_owned() }
 }
 
-/// The address claude.ai signs in at, which the `artifact` view also opens: Settings' Sign in for an account.
-pub const SIGN_IN: &str = "https://claude.ai/login";
+/// The address claude.ai signs in at: Settings' Sign in for an account.
+const SIGN_IN: &str = "https://claude.ai/login";
 
 /// claude.ai's start page, which Settings' Open claude.ai shows for an account that is signed in.
-pub const HOME: &str = "https://claude.ai/";
+const HOME: &str = "https://claude.ai/";
 
-/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`), the sign-in page, the
-/// start page, or the page that signs Claude Code in (`authorize_link`).
-pub fn claude_page(href: &str) -> Option<String> {
-    match href.trim() {
-        SIGN_IN | "https://www.claude.ai/login" => return Some(SIGN_IN.to_owned()),
-        HOME | "https://www.claude.ai/" => return Some(HOME.to_owned()),
-        _ => {}
+/// Opens `url` in the Browser, beside this chat when it is in front, in the profile of the account `name`. `more` goes with it
+/// (`browser_page.rs` in the Browser reads it). The system browser has it while the Browser is off.
+fn open_in_browser(url: &str, name: Option<&str>, more: Value) {
+    let mut args = json!({ "url": url, "profile": { "partition": account_key(name), "account": name } });
+    if let (Value::Object(args), Value::Object(more)) = (&mut args, more) {
+        args.extend(more);
     }
-    artifact_link(href).or_else(|| authorize_link(href))
+    // The call is made now, in the click that asked.
+    let (opening, url) = (host::open_plugin_tab("browser", "browser", &args), url.to_owned());
+    task::spawn(async move {
+        if opening.await.is_err() {
+            host::open_url(&url);
+        }
+    });
 }
 
 /// `href` if it is the page `claude auth login` opens to sign Claude Code in: claude.com's or claude.ai's authorize page,
@@ -62,41 +69,24 @@ pub fn authorize_link(href: &str) -> Option<String> {
     query.split('&').any(|pair| pair.starts_with("redirect_uri=http%3A%2F%2Flocalhost%3A")).then(|| href.to_owned())
 }
 
-/// Opens the page `claude auth login` opened (`authorize_link`) in the `artifact` view beside this tab, under `account`
-/// (`{ "name": ... }`): claude.ai is signed in there as that account, so signing Claude Code in takes one click. Any other
-/// link goes to the system browser, as Claude Code would have sent it.
-pub fn open_authorize(href: &str, account: Value) {
+/// Opens the page `claude auth login` opened (`authorize_link`) in the Browser under `account` (`{ "name": ... }`): claude.ai is
+/// signed in there as that account, so signing Claude Code in takes one click. Any other link goes to the system browser, as
+/// Claude Code would have sent it.
+pub fn open_authorize(href: &str, account: &Value) {
     match authorize_link(href) {
-        Some(url) => in_chromium(move || drop(host::open_new_tab_beside("artifact", &json!({ "url": url, "account": account })))),
+        // Its address works once: the Browser doesn't open it again after a restart.
+        Some(url) => open_in_browser(&url, account["name"].as_str(), json!({ "once": true })),
         None => host::open_url(href),
     }
 }
 
-/// Opens `href` in the `artifact` view beside this tab if it is an artifact link, under `account` (`{ "name": ... }` as
-/// `chat::picked_json` gives it), or shows the tab that has it open under that account already. False for any other link,
-/// which the caller opens as before.
-pub fn open_link(href: &str, account: Value, opener: Option<String>) -> bool {
+/// Opens `href` in the Browser if it is an artifact link, under `account` (`{ "name": ... }` as `chat::picked_json` gives it), or
+/// shows the tab that has it open there already. `opener` is the page of the chat that opened it, which "Ask Claude" on the
+/// artifact goes back to. False for any other link, which the caller opens as before.
+pub fn open_link(href: &str, account: &Value, opener: Option<&str>) -> bool {
     let Some(url) = artifact_link(href) else { return false };
-    let mut args = json!({ "url": url, "account": account });
-    // The page of the chat that opened it, which "Ask Claude" on the artifact goes back to.
-    if let Some(opener) = opener {
-        args["opener"] = opener.into();
-    }
-    in_chromium(move || drop(host::open_tab_beside("artifact", &args)));
+    open_in_browser(&url, account["name"].as_str(), json!({ "artifact": { "chat": opener } }));
     true
-}
-
-/// Whether `href` is a claude.ai page the artifact view has no use for and that is a chat: the "Ask Claude" button's. Any
-/// claude.ai page the view doesn't show (`claude_page`) counts, except the pages that sign in or out and claude.ai's own API,
-/// which keep going where they went. The button's exact address isn't known, so this doesn't look for one.
-pub fn chat_link(href: &str) -> bool {
-    let Some(rest) = href.trim().strip_prefix("https://") else { return false };
-    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-    if !matches!(host, "claude.ai" | "www.claude.ai") || claude_page(href).is_some() {
-        return false;
-    }
-    let first = path.trim_start_matches('/').split(['/', '?', '#']).next().unwrap_or_default();
-    !matches!(first, "login" | "logout" | "oauth" | "api" | "magic-link")
 }
 
 /// `text` with its `%XX` escapes and `+` read as the bytes and spaces they stand for.
@@ -116,7 +106,7 @@ fn unescaped(text: &str) -> String {
 
 /// What the composer of the chat "Ask Claude" opens starts with: the artifact (its title when known, and its address), then
 /// the prompt the button's address carries in its `q` or `prompt`, if it does.
-pub fn ask_draft(artifact: &str, title: &str, href: &str) -> String {
+fn ask_draft(artifact: &str, title: &str, href: &str) -> String {
     let title = title.trim();
     let named = if title.is_empty() || title == "Claude" { artifact.to_owned() } else { format!("{title} {artifact}") };
     let query = href.split('#').next().unwrap_or_default().split_once('?').map_or("", |(_, query)| query);
@@ -129,10 +119,9 @@ pub fn ask_draft(artifact: &str, title: &str, href: &str) -> String {
 
 /// "Ask Claude" on an artifact page, which claude.ai would answer in its web chat: the chat that opened the artifact (`opener`,
 /// its page's name) comes to the front with the artifact added to its message box, after what is typed there. Without one, or
-/// when it has been closed since, a chat of Claude Code opens in a tab beside this one (the same project), under `account`
-/// (`{ "name": ... }`), with the artifact in the message box for you to ask about.
-pub fn ask_here(artifact: &str, title: &str, href: &str, account: Value, opener: Option<String>) {
-    let draft = ask_draft(artifact, title, href);
+/// when it has been closed since, a new chat opens under `account` (`{ "name": ... }`), with the artifact in the message box for
+/// you to ask about.
+fn ask_here(draft: String, account: Value, opener: Option<String>) {
     task::spawn(async move {
         if let Some(opener) = opener
             && pages::tell(&opener, &json!({ "kind": "draft", "text": draft }), false).await.is_ok()
@@ -140,49 +129,36 @@ pub fn ask_here(artifact: &str, title: &str, href: &str, account: Value, opener:
             drop(pages::show(&opener).await);
             return;
         }
-        drop(host::open_new_tab_beside("chat", &json!({ "account": account, "draft": draft })));
+        drop(host::open_view_with("chat", "tab", &json!({ "account": account, "draft": draft })));
     });
 }
 
-/// Opens claude.ai's sign-in in the `artifact` view under the account `name` (None is the default one), or shows the tab
-/// that has it open already. Signed in there, that account's artifacts open signed in.
-pub fn sign_in(name: Option<String>) {
-    in_chromium(move || drop(host::open_view_with("artifact", "tab", &json!({ "url": SIGN_IN, "account": { "name": name } }))));
-}
-
-/// Opens claude.ai's start page in the `artifact` view under the account `name` (None is the default one).
-pub fn open_home(name: Option<String>) {
-    in_chromium(move || drop(host::open_view_with("artifact", "tab", &json!({ "url": HOME, "account": { "name": name } }))));
-}
-
-/// Whether a page the `artifact` view finished loading says its account is signed in to claude.ai: false on the sign-in
-/// page and on a page that asks you to sign in (a signed-out artifact keeps its address and is titled "Sign in – Claude"),
-/// true on any other claude.ai page once it has a title, None for a page elsewhere (a sign-in provider's, say).
-pub fn signed_in_by(url: &str, title: &str) -> Option<bool> {
-    let rest = url.strip_prefix("https://")?;
-    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-    if !matches!(host, "claude.ai" | "www.claude.ai") {
-        return None;
+/// What the plugin `from` said of claude.ai, when it is the Browser: that an account is signed in there, which Settings shows,
+/// or that "Ask Claude" was pressed on an artifact.
+pub fn heard(from: &str, name: &str, said: &Value) {
+    if (from, name) != ("browser", "claude-ai") {
+        return;
     }
-    let route = path.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
-    if route == "/login" || title.starts_with("Sign in") {
-        return Some(false);
-    }
-    (!title.trim().is_empty()).then_some(true)
-}
-
-/// Runs `open` once this plugin's web views use Chromium, where claude.ai's bot check passes, when this Wings has it.
-/// Only a page that was just clicked may switch, so this runs in the click that opens the tab, not in the tab.
-fn in_chromium(open: impl FnOnce() + 'static) {
-    task::spawn(async move {
-        if let Ok(status) = host::web_engine_status().await
-            && status["installed"] == true
-            && status["engine"] == "webkit"
-        {
-            drop(host::web_engine_use("chromium").await);
+    match (said["kind"].as_str(), said["partition"].as_str(), said["on"].as_bool()) {
+        (Some("signedIn"), Some(profile), Some(on)) => prefs::note_claude_ai(profile, on),
+        (Some("ask"), ..) => {
+            let Some(artifact) = said["artifact"].as_str().and_then(artifact_link) else { return };
+            let draft = ask_draft(&artifact, said["title"].as_str().unwrap_or_default(), said["href"].as_str().unwrap_or_default());
+            ask_here(draft, said["account"].clone(), said["chat"].as_str().map(str::to_owned));
         }
-        open();
-    });
+        _ => {}
+    }
+}
+
+/// Opens claude.ai's sign-in in the Browser under the account `name` (None is the default one). Signed in there, that account's
+/// artifacts open signed in.
+pub fn sign_in(name: Option<&str>) {
+    open_in_browser(SIGN_IN, name, Value::Null);
+}
+
+/// Opens claude.ai's start page in the Browser under the account `name` (None is the default one).
+pub fn open_home(name: Option<&str>) {
+    open_in_browser(HOME, name, Value::Null);
 }
 
 /// The most artifacts a chat keeps.
@@ -511,55 +487,43 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_artifact_link_shows_the_tab_that_has_it_open_rather_than_a_second_one() {
-        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let kept = opened.clone();
+    fn calls(answers: impl Fn(&str) -> Result<Value, String> + 'static) -> std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>> {
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = calls.clone();
         host::testing::answer(move |method, params| {
-            if method == "openView" {
-                kept.borrow_mut().push(params.clone());
-            }
-            Ok(Value::Null)
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            answers(method)
         });
-        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" }), None));
+        calls
+    }
+
+    #[test]
+    fn artifacts_and_claude_ai_open_in_the_browser_in_the_accounts_profile_and_in_the_system_browser_without_it() {
+        let seen = calls(|_| Ok(Value::Null));
+        assert!(open_link("https://claude.ai/artifact/abc", &json!({ "name": "Work" }), Some("chat:s1")));
+        sign_in(None);
         host::testing::settle();
+        let work = json!({ "partition": "work", "account": "Work" });
+        let open = |args: Value| ("openView".to_owned(), json!({ "plugin": "browser", "id": "browser", "as": "tab", "args": args, "newTab": true }));
         assert_eq!(
-            *opened.borrow(),
-            [json!({ "id": "artifact", "as": "tab", "args": { "url": "https://claude.ai/artifact/abc", "account": { "name": "work" } }, "newTab": false, "after": "self" })]
+            *seen.borrow(),
+            [
+                open(json!({ "url": "https://claude.ai/artifact/abc", "profile": work, "artifact": { "chat": "chat:s1" } })),
+                open(json!({ "url": SIGN_IN, "profile": { "partition": "default", "account": null } })),
+            ]
         );
-    }
-
-    #[test]
-    fn an_artifact_a_chat_opens_remembers_the_chat_for_ask_claude() {
-        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let kept = opened.clone();
-        host::testing::answer(move |method, params| {
-            if method == "openView" {
-                kept.borrow_mut().push(params["args"].clone());
-            }
-            Ok(Value::Null)
-        });
-        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" }), Some("chat:s1".into())));
+        let seen = calls(|method| if method == "openView" { Err("browser isn't on".into()) } else { Ok(Value::Null) });
+        open_home(Some("Work"));
         host::testing::settle();
-        assert_eq!(*opened.borrow(), [json!({ "url": "https://claude.ai/artifact/abc", "account": { "name": "work" }, "opener": "chat:s1" })]);
+        assert_eq!(seen.borrow()[1], ("openUrl".to_owned(), json!({ "url": HOME })));
     }
 
-    #[test]
-    fn the_artifact_tab_shows_artifacts_the_sign_in_page_and_the_start_page_only() {
-        assert_eq!(claude_page("https://claude.ai/login").as_deref(), Some(SIGN_IN));
-        assert_eq!(claude_page("https://claude.ai/").as_deref(), Some(HOME));
-        assert_eq!(claude_page("https://claude.ai/artifact/abc").as_deref(), Some("https://claude.ai/artifact/abc"));
-        for href in ["https://claude.ai", "https://claude.ai/new", "https://claude.ai/?next=https://evil.example", "https://claude.ai/login?next=https://evil.example", "https://example.com/login"] {
-            assert_eq!(claude_page(href), None, "{href}");
-        }
-    }
-
-    /// The page `claude auth login` opens, as Claude Code 2.1.336 opened it, shows in the tab; an authorize page that sends you
+    /// The page `claude auth login` opens, as Claude Code 2.1.336 opened it, opens in the Browser; an authorize page that sends you
     /// anywhere but the sign-in on this Mac doesn't.
     #[test]
-    fn the_artifact_tab_shows_the_page_that_signs_claude_code_in() {
+    fn only_the_page_that_signs_claude_code_in_on_this_mac_is_an_authorize_link() {
         let opened = "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A63714%2Fcallback&scope=user%3Ainference&code_challenge=abc&code_challenge_method=S256&state=xyz";
-        assert_eq!(claude_page(opened).as_deref(), Some(opened));
+        assert_eq!(authorize_link(opened).as_deref(), Some(opened));
         let on_claude_ai = opened.replace("https://claude.com/cai/", "https://claude.ai/");
         assert_eq!(authorize_link(&on_claude_ai), Some(on_claude_ai.clone()));
         for href in [
@@ -568,38 +532,36 @@ mod tests {
             opened.replace("https://claude.com/cai/", "https://evil.example/cai/"),
             "https://claude.com/cai/oauth/authorize".to_owned(),
         ] {
-            assert_eq!(claude_page(&href), None, "{href}");
+            assert_eq!(authorize_link(&href), None, "{href}");
         }
     }
 
     #[test]
-    fn a_chat_link_is_any_claude_page_the_tab_does_not_show_but_the_sign_in_ones() {
-        for href in ["https://claude.ai/new", "https://claude.ai/chat/abc?q=hi", "https://www.claude.ai/new?q=a", "https://claude.ai/projects"] {
-            assert!(chat_link(href), "{href}");
-        }
-        for href in ["https://claude.ai/", "https://claude.ai/login", "https://claude.ai/login?next=%2Fnew", "https://claude.ai/artifact/abc", "https://claude.ai/api/x", "https://claude.com/new", "http://claude.ai/new", "https://example.com/new"] {
-            assert!(!chat_link(href), "{href}");
-        }
+    fn ask_claude_goes_to_the_chat_that_opened_the_artifact_and_to_a_new_one_once_it_is_closed() {
+        let asked = json!({ "kind": "ask", "artifact": "https://claude.ai/artifact/a", "title": "Deck", "href": "https://claude.ai/new?q=Why%3F", "account": { "name": "Work" }, "chat": "chat:s1" });
+        let draft = "About this artifact: Deck https://claude.ai/artifact/a\n\nWhy?";
+        let seen = calls(|_| Ok(Value::Null));
+        heard("other", "claude-ai", &asked);
+        heard("browser", "claude-ai", &asked);
+        host::testing::settle();
+        assert_eq!(
+            *seen.borrow(),
+            [
+                ("tellPage".to_owned(), json!({ "name": "chat:s1", "message": { "kind": "draft", "text": draft }, "write": false })),
+                ("showPage".to_owned(), json!({ "name": "chat:s1" })),
+            ]
+        );
+        let seen = calls(|method| if method == "tellPage" { Err("no page".into()) } else { Ok(Value::Null) });
+        heard("browser", "claude-ai", &asked);
+        host::testing::settle();
+        assert_eq!((seen.borrow()[1].0.as_str(), seen.borrow()[1].1["args"].clone()), ("openView", json!({ "account": { "name": "Work" }, "draft": draft })));
+    }
+
+    #[test]
+    fn the_draft_names_the_artifact_and_carries_the_buttons_prompt() {
         assert_eq!(ask_draft("https://claude.ai/artifact/a", "Deck", "https://claude.ai/new"), "About this artifact: Deck https://claude.ai/artifact/a\n\n");
         assert_eq!(ask_draft("https://claude.ai/artifact/a", "", "https://claude.ai/new?prompt=Why%3F+Now#x"), "About this artifact: https://claude.ai/artifact/a\n\nWhy? Now");
     }
-
-    #[test]
-    fn the_sign_in_page_says_signed_out_and_any_other_claude_page_signed_in() {
-        assert_eq!(signed_in_by("https://claude.ai/login", "Sign in or create an account | Claude.ai"), Some(false));
-        assert_eq!(signed_in_by("https://claude.ai/login?returnTo=%2Fartifact%2Fabc", ""), Some(false));
-        // A signed-out artifact keeps its address and asks you to sign in, as claude.ai served it on 2026-12-03.
-        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", "Sign in – Claude"), Some(false));
-        assert_eq!(signed_in_by("https://claude.ai/", "Claude"), Some(true));
-        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", "Q3 deck"), Some(true));
-        assert_eq!(signed_in_by("https://claude.ai/new", "Claude"), Some(true));
-        // No title yet says nothing.
-        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", ""), None);
-        for url in ["https://accounts.google.com/o/oauth2", "https://claude.ai.example.com/", "about:blank", ""] {
-            assert_eq!(signed_in_by(url, "Sign in"), None, "{url}");
-        }
-    }
-
 
     #[test]
     fn an_account_key_is_a_partition_name() {

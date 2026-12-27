@@ -10,10 +10,7 @@ use wings_plugins::{
     links::{Rule, url_of},
 };
 
-use crate::page::{
-    links::{LinkTarget, PageLinks},
-    plugin::Env,
-};
+use crate::page::links::{LinkTarget, PageLinks};
 
 use super::Workspace;
 
@@ -92,7 +89,7 @@ impl Workspace {
                 self.open_plugin_view(&target.plugin, &view, Some(serde_json::Value::Object(args)), window, cx);
             }
             Some(Opens::Url(Some(url))) => {
-                if let Err(error) = self.plugin_env.open_url(&url) {
+                if let Err(error) = self.open_web_link(&target.plugin, &url, window, cx) {
                     self.show_notice("Couldn't open the link".into(), error, cx);
                 }
             }

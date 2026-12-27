@@ -85,6 +85,7 @@ fn chat_with_browser() -> (Data, TestApp, TestAppWindow<Workspace>, usize, usize
         after: None,
         tab_project: None,
         for_caller: Some("tab".into()),
+        by_other: false,
     };
     let (reply, answer) = Reply::channel();
     window.update(|w, window, cx| w.open_view_for_caller(plan, &format!("tab-{chat}"), reply, window, cx));

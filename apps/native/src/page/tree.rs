@@ -339,6 +339,9 @@ pub struct Stack {
     /// Set only by a `ListRow` with a `trailing` control: its words keep at least this share of the row's width, so a wide
     /// control goes under them instead of squeezing them to a letter a line.
     pub min_share: Option<f32>,
+    /// `minWidth`: never narrower than this many points, so in a row that wraps what stands beside it goes on the next line
+    /// instead of squeezing it.
+    pub min_width: Option<f32>,
     /// `quote: true`: a bar down its left edge and what it holds set in from it, as a Markdown quote is drawn. The bar is
     /// part of the box, so it runs the quote's whole height and a selection never copies it.
     pub quote: bool,
@@ -2095,6 +2098,8 @@ pub fn plain_text(nodes: &[Node]) -> String {
                     TabItem::Tab(tab) => Some(tab.title.as_str()),
                     TabItem::Group(group) => Some(group.name.as_str()),
                 })
+                .map(str::to_owned)
+                .chain(Some(plain_text(&strip.actions)).filter(|text| !text.is_empty()))
                 .collect::<Vec<_>>()
                 .join(" "),
             other => other
@@ -2180,6 +2185,7 @@ impl Node {
             Node::Str { .. } => vec![],
             Node::Slot(n) => vec![&n.children],
             Node::Page(n) => vec![&n.toolbar, &n.body, &n.toasts],
+            Node::TabStrip(n) => vec![&n.actions],
             Node::Toolbar(n) => vec![&n.title, &n.filters, &n.actions],
             Node::Stack(n) => vec![&n.children],
             Node::Row(n) => vec![&n.children],
@@ -2200,7 +2206,6 @@ impl Node {
             Node::Dot(_)
             | Node::Select(_)
             | Node::Chips(_)
-            | Node::TabStrip(_)
             | Node::SearchField(_)
             | Node::Input(_)
             | Node::Icon(_)
@@ -2244,6 +2249,7 @@ impl Node {
             Node::Str { .. } => vec![],
             Node::Slot(n) => vec![&mut n.children],
             Node::Page(n) => vec![&mut n.toolbar, &mut n.body, &mut n.toasts],
+            Node::TabStrip(n) => vec![&mut n.actions],
             Node::Toolbar(n) => vec![&mut n.title, &mut n.filters, &mut n.actions],
             Node::Stack(n) => vec![&mut n.children],
             Node::Row(n) => vec![&mut n.children],
@@ -2264,7 +2270,6 @@ impl Node {
             Node::Dot(_)
             | Node::Select(_)
             | Node::Chips(_)
-            | Node::TabStrip(_)
             | Node::SearchField(_)
             | Node::Input(_)
             | Node::Icon(_)
@@ -2408,7 +2413,7 @@ impl Walk {
         }
         // A strip reads its own tabs and groups; one anywhere else has nothing to be in.
         match kind.as_str() {
-            "TabStrip" => return tab_strip::parse(self, id, &props, children).map(Some),
+            "TabStrip" => return tab_strip::parse(self, id, &props, children, depth).map(Some),
             "Tab" | "TabGroup" => return Ok(None),
             _ => {}
         }
@@ -2471,6 +2476,7 @@ impl Walk {
                 inset: false,
                 measure: None,
                 min_share: None,
+                min_width: number(&props, "minWidth").filter(|width| *width > 0.0).map(|width| width.min(2_000.0) as f32),
                 quote: on("quote"),
                 scroll: on("scroll"),
                 tile: match str_prop(&props, "tile") {

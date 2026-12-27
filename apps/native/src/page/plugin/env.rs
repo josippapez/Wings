@@ -106,6 +106,8 @@ pub struct OpenView {
     /// The pane or tab of the agent a tool call came from, when the tab is for that agent (`openView`'s `for`): it opens right
     /// after that agent's tab, with it as its opener, and its page draws it.
     pub for_caller: Option<String>,
+    /// Another plugin opens it than the one whose view it is.
+    pub by_other: bool,
 }
 
 /// One plugin's call of another's tool, as the app is asked to run it. The caller's permission is checked.
@@ -535,7 +537,7 @@ pub trait Env: Send + Sync + 'static {
         reply.err("Showing tabs isn't available".into());
     }
     /// Moves a tab opened for another (`placeTab`): `tab`, one the tab of the page `frame` of `plugin` opened, or that page's own
-    /// tab when none, goes `to` a tab of its own ("own") or back beside its opener ("beside"), or its opener comes to the front
+    /// tab when none, goes `to` a tab of its own ("own") or back beside its opener ("beside"), or its opener puts it away ("away"), or its opener comes to the front
     /// ("opener").
     fn place_tab(&self, _plugin: &str, _frame: u64, _tab: Option<u64>, _to: &str, reply: crate::page::runtime::Reply) {
         reply.err("Moving tabs isn't available".into());
@@ -731,8 +733,9 @@ pub trait Env: Send + Sync + 'static {
     fn pane_output(&self, _pane: &str) -> Result<Vec<u8>, String> {
         Err("Reading a pane isn't available in this host".into())
     }
-    /// Opens `url` in the browser. The host has checked the plugin may.
-    fn open_url(&self, url: &str) -> Result<(), String>;
+    /// Opens `url`, a link from `plugin`, in Wings' Browser or the system browser, as you chose. The host has checked the
+    /// plugin may.
+    fn open_url(&self, plugin: &str, url: &str) -> Result<(), String>;
     /// Opens `file` in the editor chosen in Settings, at `line` where the editor can. The host has checked the file is in
     /// one of your projects and that you just clicked.
     fn open_file(&self, _file: &std::path::Path, _line: Option<u32>) -> Result<(), String> {

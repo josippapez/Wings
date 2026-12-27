@@ -134,6 +134,7 @@ fn a_plugin_opens_a_tab_in_a_home() {
         after: None,
         tab_project: None,
         for_caller: None,
+        by_other: true,
     };
     let (reply, answer) = Reply::channel();
     window.update(|w, window, cx| w.open_view_for_plugin(plan, reply, window, cx));

@@ -125,6 +125,8 @@ pub enum Message {
     ProjectTabs,
     /// The JSON `{ placed: "pane" | "page" }` of where a page opened for another tab is drawn.
     Placed,
+    /// The JSON of the args a page that is open was opened with again, for `viewArgs` listeners.
+    ViewArgs,
     /// The JSON list of the names the plugin's pages took, for `pages` listeners.
     Pages,
     /// The JSON `{ from, message, write }` another page of the plugin told this one (`tellPage`).
@@ -172,6 +174,7 @@ impl Message {
             Message::Tabs => "tabs",
             Message::ProjectTabs => "projectTabs",
             Message::Placed => "placed",
+            Message::ViewArgs => "viewArgs",
             Message::Pages => "pages",
             Message::PageMessage => "pageMessage",
             Message::AgentMessage => "agentMessage",

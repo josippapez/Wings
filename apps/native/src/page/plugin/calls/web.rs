@@ -40,8 +40,14 @@ impl Shared {
             return reply.err(format!("{id} may not {what}"));
         }
         let action = params.get("action").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let profile = self.web_profile();
         let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
+        let profile = self.web_profile();
+        // The data of one of the plugin's partitions, as a `WebView` names it; without one, of its own store.
+        let profile = match text("partition").filter(|_| method == "webData") {
+            Some(name) if !crate::page::tree::web_partition(&name) => return reply.err("partition is 1 to 32 lowercase letters, digits and dashes".into()),
+            Some(name) => profile.with_partition(&name),
+            None => profile,
+        };
         let done = move |reply: Reply| -> Box<dyn FnOnce(Result<String, String>) + Send> { Box::new(move |result| reply.done(result)) };
         match (method, action.as_str()) {
             ("webData", "clear") => access.env.web(Job::Clear(profile), done(reply)),
@@ -656,6 +662,11 @@ mod tests {
         assert_eq!(page.call_after_click("webData", json!({ "action": "clearSite" })), Err("clearSite needs the address of a web page".into()));
         // A web page goes on to the window, which this host doesn't have.
         assert_eq!(page.call_after_click("webData", params), Err("Web pages aren't available in this host".into()));
+        // A partition is one a view can have: its name is a folder of the profile.
+        let refused = Err("partition is 1 to 32 lowercase letters, digits and dashes".into());
+        assert_eq!(page.call_after_click("webData", json!({ "action": "clear", "partition": "../other" })), refused);
+        assert_eq!(page.call_after_click("webData", json!({ "action": "clear", "partition": "" })), refused);
+        assert_eq!(page.call_after_click("webData", json!({ "action": "clear", "partition": "work" })), Err("Web pages aren't available in this host".into()));
         let without = Rig::new(json!({ "permissions": { "openUrl": ["https://"] } }), vec![]);
         assert_eq!(Caller::start(&without.host).call_after_click("webData", json!({ "action": "clearSite", "url": "https://x.com" })), Err("probe may not show web pages".into()));
     }

@@ -70,7 +70,7 @@ impl Workspace {
                         .find(|installed| installed.id == tab.plugin)
                         .and_then(|installed| installed.plugin.manifest.contributes.views.iter().find(|view| view.id == tab.view))
                         .map_or("", |view| view.icon.as_str());
-                    let mut entry = serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own, "asked": tab.asked, "viewTitle": tab.title });
+                    let mut entry = serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own, "asked": tab.asked, "away": tab.away, "viewTitle": tab.title });
                     if let Some((project, session)) = linked {
                         entry["linked"] = true.into();
                         entry["session"] = session.into();
@@ -212,12 +212,17 @@ impl Workspace {
         if plan.place != "tab" || plan.after.is_some() || plan.for_caller.is_some() || plan.project.is_some() {
             return None;
         }
+        self.chat_for_docking(&plan.plugin)
+    }
+
+    /// The front tab in the Chat view, when its plugin takes tabs and isn't `plugin`: what `plugin` opens docks beside it.
+    pub(super) fn chat_for_docking(&self, plugin: &str) -> Option<usize> {
         if !self.view().paged() || self.welcome || self.loose_page().is_some() {
             return None;
         }
         let Active::Plugin(front) = self.shown.active else { return None };
         let chat = self.shown.plugin_tabs.iter().find(|tab| tab.id == front)?;
-        (chat.plugin != plan.plugin && self.takes_tabs(&chat.plugin)).then_some(front)
+        (chat.plugin != plugin && self.takes_tabs(&chat.plugin)).then_some(front)
     }
 
     /// A plain `openView` as a tab, in the Chat view with `chat` in front: the view opens as a tab opened for that chat, as `for`
@@ -227,26 +232,28 @@ impl Workspace {
         let same = |tab: &&super::plugins::PluginTab| tab.opener == Some(chat) && tab.plugin == plan.plugin && tab.view == plan.id && tab.args == plan.args;
         let id = match self.shown.plugin_tabs.iter().find(same).map(|tab| tab.id) {
             Some(id) => Some(id),
-            None => self.new_plugin_tab(&plan.plugin, &plan.id, plan.args.clone(), cx).inspect(|id| {
-                if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == *id) {
-                    tab.opener = Some(chat);
-                }
-                if let Some(after) = self.shown.plugin_tabs.iter().position(|tab| tab.id == chat) {
-                    self.move_tab_to(Active::Plugin(*id), after + 1, cx);
-                }
-            }),
+            None => self.new_plugin_tab(&plan.plugin, &plan.id, plan.args.clone(), cx),
         };
         let Some(id) = id else {
             return reply.err("The view has no native tab page".into());
         };
-        if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == id) {
-            tab.asked += 1;
+        self.dock_beside_chat(id, chat, cx);
+        reply.ok(serde_json::json!({ "tabId": super::agent_terminals::page_caller(id) }).to_string());
+    }
+
+    /// The tab `id` is `chat`'s to show, right after it when it wasn't already, and the chat hears it was asked for (`asked`).
+    pub(super) fn dock_beside_chat(&mut self, id: usize, chat: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == id) else { return };
+        tab.asked += 1;
+        if tab.opener.replace(chat).is_none()
+            && let Some(after) = self.shown.plugin_tabs.iter().position(|tab| tab.id == chat)
+        {
+            self.move_tab_to(Active::Plugin(id), after + 1, cx);
         }
         self.sync_page_tabs(cx);
         self.sync_plugin_visibility(cx);
         self.sync_plugins(cx);
         cx.notify_workspace();
-        reply.ok(serde_json::json!({ "tabId": super::agent_terminals::page_caller(id) }).to_string());
     }
 
     /// The tab `tab` was opened for, as the page told it is a tab of its own hears it (`placed`'s `opener`): its title and what
@@ -267,7 +274,8 @@ impl Workspace {
 
     /// `placeTab` from the page `frame` of `plugin`: `tab`, one that page's tab opened, or the page's own tab when none (which has
     /// to have been opened for another), goes `to` a tab of its own and comes to the front ("own"), or back into its opener's
-    /// page, which comes to the front ("beside"), or only its opener comes to the front ("opener"). Each comes only from a click.
+    /// page, which comes to the front ("beside"), or only its opener comes to the front ("opener"), or is put away by its opener,
+    /// which hears it (`away`) and stops drawing it ("away"). Each comes only from a click.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn place_opened_tab(
         &mut self,
@@ -298,10 +306,12 @@ impl Workspace {
             (_, Some(opener)) => opener,
             (_, None) => return reply.err("The tab it was opened for is closed".into()),
         };
-        if to != "opener"
-            && let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == moved)
-        {
-            tab.own = to == "own";
+        if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == moved) {
+            match to {
+                "opener" => {}
+                "away" => tab.away += 1,
+                _ => tab.own = to == "own",
+            }
         }
         if self.shown.active != Active::Plugin(show) {
             self.show(Active::Plugin(show), window, cx);

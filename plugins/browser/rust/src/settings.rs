@@ -19,6 +19,11 @@ pub fn keep_signins() -> Setting<bool> {
     Setting::boolean("keepSignIns", false)
 }
 
+/// Whether links from plugins open in the system browser rather than here. Wings reads it under this key too.
+pub fn links_in_system() -> Setting<bool> {
+    Setting::new("openLinks", false, |stored| Some(stored == "system"), |system| json!(if *system { "system" } else { "wings" }))
+}
+
 /// The minutes an agent's tab can sit unused before it is closed (0 is never).
 pub fn idle() -> Setting<u32> {
     Setting::new("idleMinutes", IDLE_MINUTES, |stored| stored.as_u64().and_then(|minutes| u32::try_from(minutes).ok()), |minutes| json!(minutes))

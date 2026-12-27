@@ -4,7 +4,7 @@
 //! A tab is either the person's own (no group) or in the group of the agent that opened it. The group's key is the agent's
 //! session id (or its pane), so each agent finds its tab group again and never touches another's or the person's.
 
-use crate::{extension::Staged, history::Entry};
+use crate::{claude_ai::Artifact, extension::Staged, history::Entry};
 pub use crate::profile::Profile;
 use serde_json::{Value, json};
 use wings_plugin::ui::WebState;
@@ -14,9 +14,12 @@ pub const COMMANDS_KEPT: usize = 16;
 
 pub struct Tab {
     pub id: String,
-    /// The profile its web view keeps its cookies in: none for the person's own tabs and any agent's with no account, which use
-    /// the plugin's store. A window it opens gets the same.
+    /// The profile its web view keeps its cookies in: none for Main, the plugin's own store. A window it opens gets the same.
     pub profile: Option<Profile>,
+    /// The artifact the chat opened it with.
+    pub artifact: Option<Artifact>,
+    /// Its first address works once (a sign-in's), so what is kept of the tab is `ONCE_LEFT` while it is there.
+    pub once: bool,
     /// The person drives this agent's tab: the agent's calls on it are refused (`agent_page::TAKEN_OVER`). Not saved.
     pub taken_over: bool,
     /// The key of the group it is in: none for the person's own.
@@ -74,6 +77,8 @@ impl Tab {
         Self {
             id,
             profile: None,
+            artifact: None,
+            once: false,
             taken_over: false,
             group,
             borrowed: false,
@@ -116,6 +121,11 @@ impl Tab {
     pub fn url(&self) -> &str {
         if self.state.url.is_empty() { &self.start } else { &self.state.url }
     }
+
+    /// `url` as it may be kept: with the tab, in history or for Reopen closed tab.
+    pub fn kept_url(&self) -> &str {
+        if self.once && self.url() == self.start { ONCE_LEFT } else { self.url() }
+    }
 }
 
 pub struct Group {
@@ -138,12 +148,15 @@ pub struct Tabs {
     token: u64,
     /// The address and group the page was last opened with, so a restart doesn't open them again.
     pub args_seen: String,
-    /// The addresses of the person's own tabs closed lately, the last one last, for Reopen closed tab.
-    pub closed: Vec<String>,
+    /// The person's own tabs closed lately, the last one last, for Reopen closed tab: their addresses and profiles.
+    pub closed: Vec<(String, Option<Profile>)>,
     /// The profile of the Claude account of the chat this page was opened for, which the blank tab it is left with keeps its
     /// cookies in, as Claude's tabs do: what the person opens from it signs in where Claude works. None for any other page.
     pub blank_profile: Option<Profile>,
 }
+
+/// What is kept in place of an address that works once.
+const ONCE_LEFT: &str = "https://claude.ai/";
 
 /// How many closed tabs Reopen keeps.
 const CLOSED_KEPT: usize = 10;
@@ -328,7 +341,7 @@ impl Tabs {
         let place = before.iter().position(|other| other == id).unwrap_or(0);
         let gone = self.list.remove(at);
         if (gone.group.is_none() || gone.borrowed) && !gone.blank {
-            self.closed.push(gone.url().to_owned());
+            self.closed.push((gone.kept_url().to_owned(), gone.profile.clone()));
             let extra = self.closed.len().saturating_sub(CLOSED_KEPT);
             self.closed.drain(..extra);
         }
@@ -403,8 +416,8 @@ impl Tabs {
 
     /// Opens the address of the tab the person closed last as a tab of their own: its id, or none when none was closed.
     pub fn reopen(&mut self) -> Option<String> {
-        let url = self.closed.pop()?;
-        Some(self.open(None, Some(&url)))
+        let (url, profile) = self.closed.pop()?;
+        Some(self.open_with(None, Some(&url), profile))
     }
 
     /// Notes that `id` is in use at `now`, which keeps it from the idle check.
@@ -478,7 +491,7 @@ impl Tabs {
 
     /// What is kept with the Wings tab: the tabs' addresses and titles, the groups and the tab shown.
     pub fn snapshot(&self) -> Value {
-        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.url() }, "title": tab.state.title, "group": tab.group, "borrowed": tab.borrowed, "profile": tab.profile.as_ref().map(|profile| json!({ "partition": profile.partition, "account": profile.account })) })).collect();
+        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.kept_url() }, "title": tab.state.title, "group": tab.group, "borrowed": tab.borrowed, "profile": tab.profile.as_ref().map(Profile::to_json) })).collect();
         let groups: Vec<Value> = self.groups.iter().map(|group| json!({ "key": group.key, "name": group.name, "collapsed": group.collapsed, "active": group.active })).collect();
         json!({ "tabs": tabs, "groups": groups, "active": self.active, "own": self.own_active, "next": self.next, "args": self.args_seen })
     }
@@ -497,7 +510,7 @@ impl Tabs {
             tab.state.url = url;
             tab.state.title = text(kept, "title");
             tab.borrowed = kept["borrowed"] == true;
-            tab.profile = kept["profile"]["partition"].as_str().map(|partition| Profile { partition: partition.to_owned(), account: kept["profile"]["account"].as_str().map(str::to_owned) });
+            tab.profile = Profile::from_json(&kept["profile"]);
             list.push(tab);
         }
         if list.is_empty() {

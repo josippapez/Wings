@@ -411,6 +411,7 @@ impl Shared {
                 after,
                 tab_project,
                 for_caller,
+                by_other: other.is_some(),
             },
             reply,
         );
@@ -1233,8 +1234,8 @@ fn show_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> 
 fn place_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
     let frame = tab.ok_or("placeTab works only from a page shown as a tab")?;
     let to = match params.get("to").and_then(Value::as_str) {
-        Some(to @ ("own" | "beside" | "opener")) => to,
-        _ => return Err("placeTab to is \"own\", \"beside\" or \"opener\"".into()),
+        Some(to @ ("own" | "beside" | "opener" | "away")) => to,
+        _ => return Err("placeTab to is \"own\", \"beside\", \"opener\" or \"away\"".into()),
     };
     let moved = match params.get("tab") {
         None | Some(Value::Null) => None,
@@ -1242,8 +1243,8 @@ fn place_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) ->
             if !access.plugin.manifest.contributes.ui.iter().any(|ui| ui == "tabs") {
                 return Err(format!("{} doesn't declare tabs in contributes.ui", access.plugin.manifest.id));
             }
-            if to == "opener" {
-                return Err("placeTab to \"opener\" moves this page's own tab, so it takes no tab".into());
+            if matches!(to, "opener" | "away") {
+                return Err(format!("placeTab to {to:?} is about this page's own tab, so it takes no tab"));
             }
             Some(moved.parse::<u64>().map_err(|_| "placeTab tab is a tab id from tabs".to_owned())?)
         }
@@ -1517,7 +1518,7 @@ fn open_url(access: &Access, params: &Value) -> Result<String, String> {
     if !may_open_url(&access.plugin, &url) {
         return Err(format!("{} may not open {url}", access.plugin.manifest.id));
     }
-    access.env.open_url(&url)?;
+    access.env.open_url(&access.plugin.manifest.id, &url)?;
     Ok("null".into())
 }
 

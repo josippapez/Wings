@@ -199,8 +199,6 @@ pub fn take_over(on: bool) {
     with(|page| page.tabs.active_mut().taken_over = on);
 }
 
-/// Whether this page was opened for an agent and is drawn beside its chat, which brings its own frame: no pop-out, and no
-/// strip of tabs while its agent has the one.
 /// Makes the page one opened for the tab `for_tab`, told it is `placed` there.
 #[cfg(test)]
 pub fn set_opened_for_test(for_tab: &str, placed: &str) {
@@ -213,6 +211,7 @@ pub fn set_opener_for_test(opener: Value) {
     agent(|agent| agent.opener = opener);
 }
 
+/// Whether this page was opened for a chat and is drawn beside it, which brings its own frame: no pop-out.
 pub fn opened_for() -> bool {
     agent(|agent| !agent.opened_for.is_empty())
 }
@@ -623,8 +622,7 @@ fn caller(op: &Value) -> (String, String) {
 
 /// The browser profile a caller (or a page's `group` args) names, if it names one.
 pub fn profile_of(caller: &Value) -> Option<Profile> {
-    let profile = &caller["profile"];
-    Some(Profile { partition: profile["partition"].as_str().filter(|key| !key.is_empty())?.to_owned(), account: profile["account"].as_str().map(str::to_owned) })
+    Profile::from_json(&caller["profile"])
 }
 
 /// What an agent's call on a tab the person has taken over is told.
@@ -772,19 +770,22 @@ fn size_of(op: &Value) -> Option<(f64, f64)> {
 
 /// What the tab reopens with: the address it shows, or none for one that shows nothing yet, and its group.
 fn reopen_args(tab: &str, extra: Value) -> Value {
-    let (url, group) = with(|page| {
+    let (url, profile, group) = with(|page| {
         let tab = page.tabs.get(tab);
         // A borrowed tab is the person's own, so what opens from it is too.
         let group = tab.filter(|tab| !tab.borrowed).and_then(|tab| {
             let mut group = json!({ "key": tab.group.as_deref()?, "name": page.tabs.group_name(tab)? });
             if let Some(profile) = &tab.profile {
-                group["profile"] = json!({ "partition": profile.partition, "account": profile.account });
+                group["profile"] = profile.to_json();
             }
             Some(group)
         });
-        (tab.map(|tab| tab.url().to_owned()).unwrap_or_default(), group)
+        (tab.map(|tab| tab.url().to_owned()).unwrap_or_default(), tab.and_then(|tab| tab.profile.clone()), group)
     });
     let mut args = json!({ "url": url });
+    if let Some(profile) = profile {
+        args["profile"] = profile.to_json();
+    }
     if let Some(group) = group {
         args["group"] = group;
         args["project"] = json!(agent(|agent| agent.project.clone()));

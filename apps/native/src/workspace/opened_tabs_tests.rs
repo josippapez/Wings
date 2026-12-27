@@ -59,7 +59,7 @@ pub(super) fn chat_page() -> String {
 /// It saves where it hears it is placed under `placed`, with how many times it heard.
 fn web_page() -> String {
     fake::script("web", || {
-        let mut heard = 0;
+        let (mut heard, mut opened) = (0, Vec::<Value>::new());
         move |cx: &mut Cx<'_>, hear: Hear<'_>| {
             match hear {
                 Hear::Start => {}
@@ -67,6 +67,10 @@ fn web_page() -> String {
                     heard += 1;
                     let said = said(text);
                     cx.save("placed", &json!({ "n": heard, "placed": said["placed"], "opener": said["opener"] }));
+                }
+                Hear::Deliver("viewArgs", _, text) => {
+                    opened.push(said(text));
+                    cx.save("opened", &json!(opened));
                 }
                 _ => return,
             }
@@ -81,7 +85,8 @@ pub(super) fn install(data: &Data) {
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("chatty", json!({ "contributes": { "ui": ["tabs"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "chatty-scope");
     data.install_script("quiet", json!({ "contributes": { "ui": ["agents"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "quiet-scope");
-    let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "icon": "globe", "opens": ["tab"], "multiple": true }]);
+    let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "icon": "globe", "opens": ["tab"], "multiple": true },
+        { "id": "browser", "title": "Browser", "page": "dist/web.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("browser", json!({ "permissions": { "webView": true }, "contributes": { "views": views } }), &idle("main"), &[("web", &web_page())], "browser-scope");
 }
 
@@ -97,6 +102,7 @@ fn plan() -> OpenView {
         after: None,
         tab_project: None,
         for_caller: Some("tab".into()),
+        by_other: false,
     }
 }
 
@@ -177,7 +183,7 @@ fn a_page_that_takes_tabs_hears_the_tabs_it_opened_once_per_change() {
     let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
     until(&app, &mut window, "the chat never heard of the tab opened for it", |_| heard(&data).is_some_and(|heard| heard["list"].as_array().is_some_and(|list| list.len() == 1)));
     let told = heard(&data).unwrap();
-    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe", "own": false, "asked": 0, "viewTitle": "Web" }));
+    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe", "own": false, "asked": 0, "away": 0, "viewTitle": "Web" }));
     // Whatever else makes the window sync its pages, the chat hears nothing again until the list changes.
     for _ in 0..3 {
         window.update(|w, window, cx| {
@@ -497,4 +503,57 @@ fn a_plain_open_from_the_chats_own_plugin_or_in_the_terminals_view_is_shown_as_b
     answer.wait(std::time::Duration::from_secs(5)).expect("an answer").expect("opened");
     assert!(window.read(|w, _| w.shown.plugin_tabs.iter().all(|tab| tab.opener.is_none())), "a chat's own page isn't taken beside it");
     assert!(matches!(window.read(|w, _| w.shown.active), Active::Plugin(front) if front != chat));
+}
+
+/// The Browser's own page, opened by another plugin with `args`.
+fn open_page(window: &mut TestAppWindow<Workspace>, args: Value) {
+    let (reply, answer) = Reply::channel();
+    let plan = OpenView { id: "browser".into(), for_caller: None, args: Some(args), by_other: true, ..plan() };
+    window.update(|w, window, cx| w.open_view_for_plugin(plan, reply, window, cx));
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer").expect("opened");
+}
+
+fn browsers(window: &TestAppWindow<Workspace>) -> Vec<(usize, Option<usize>)> {
+    window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.view == "browser").map(|tab| (tab.id, tab.opener)).collect())
+}
+
+/// Each link opened a Browser of its own beside the chat.
+#[test]
+fn a_second_web_page_opens_in_the_browser_already_beside_the_chat() {
+    let (data, app, mut window, chat, _) = open_chat(View::Chat);
+    open_page(&mut window, json!({ "url": "https://a.example/" }));
+    let [(browser, Some(opener))] = browsers(&window)[..] else { panic!("{:?}", browsers(&window)) };
+    assert_eq!(opener, chat);
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id == browser).unwrap().args.clone()), Some(json!({ "url": "https://a.example/", "for": format!("tab-{chat}") })));
+    let second = json!({ "url": "https://b.example/", "profile": { "partition": "work" } });
+    open_page(&mut window, second.clone());
+    assert_eq!(browsers(&window), [(browser, Some(chat))], "no second Browser");
+    until(&app, &mut window, "the page never heard what to open", |_| data.saved("browser", "browser-scope", "opened") == Some(json!([second])));
+    let heard = |data: &Data, key: &str| data.saved("chatty", "chatty-scope", "tabs").map(|heard| heard["list"][0][key].clone());
+    until(&app, &mut window, "the chat never heard it was asked again", |_| heard(&data, "asked") == Some(json!(2)));
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "the chat stays in front");
+    // Its Close puts it away: the chat hears, and the tab stays.
+    place(&mut window, browser, "browser", None, "away").expect("put away");
+    until(&app, &mut window, "the chat never heard it was put away", |_| heard(&data, "away") == Some(json!(1)));
+    // Moved into a tab of its own, it takes the next page there and comes to the front.
+    place(&mut window, browser, "browser", None, "own").expect("moved");
+    window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
+    open_page(&mut window, json!({ "url": "https://c.example/" }));
+    assert_eq!((browsers(&window).len(), window.read(|w, _| w.shown.active)), (1, Active::Plugin(browser)));
+}
+
+#[test]
+fn a_link_opens_in_wings_or_the_system_browser_as_chosen() {
+    let link = |window: &mut TestAppWindow<Workspace>, plugin: &str, url: &str| {
+        let (plugin, url) = (plugin.to_owned(), url.to_owned());
+        window.update(move |w, window, cx| w.open_link_in_browser(&plugin, &url, window, cx))
+    };
+    let (_data, _app, mut window, ..) = open_chat(View::Chat);
+    assert!(link(&mut window, "quiet", "https://a.example/"));
+    assert_eq!(browsers(&window).len(), 1);
+    assert!(!link(&mut window, "browser", "https://a.example/"), "Browser's own way out of Wings");
+    assert!(!link(&mut window, "quiet", "mailto:a@example.com"));
+    let (data, _app, mut window, ..) = open_chat(View::Chat);
+    wings_plugin_storage::Storage::new(data.paths().storage).set("browser", "browser-scope", "openLinks", json!("system")).unwrap();
+    assert!(!link(&mut window, "quiet", "https://a.example/"));
 }

@@ -136,9 +136,10 @@ fn place_tab_goes_on_to_the_app_only_after_a_click() {
     assert!(page.call("placeTab", json!({ "to": "own" })).unwrap_err().contains("only right after you click"));
     assert_eq!(page.call_after_click("placeTab", json!({ "to": "own" })), Ok(Value::Null));
     assert_eq!(page.call_after_click("placeTab", json!({ "to": "opener" })), Ok(Value::Null));
-    assert!(page.call_after_click("placeTab", json!({ "to": "away" })).is_err());
+    assert_eq!(page.call_after_click("placeTab", json!({ "to": "away" })), Ok(Value::Null));
+    assert!(page.call_after_click("placeTab", json!({ "to": "elsewhere" })).is_err());
     assert!(page.call_after_click("placeTab", json!({ "tab": "12", "to": "beside" })).unwrap_err().contains("doesn't declare tabs"));
-    assert_eq!(quiet.env.seen(), [Seen::PlaceTab("probe".into(), frame, None, "own".into()), Seen::PlaceTab("probe".into(), frame, None, "opener".into())]);
+    assert_eq!(quiet.env.seen(), [Seen::PlaceTab("probe".into(), frame, None, "own".into()), Seen::PlaceTab("probe".into(), frame, None, "opener".into()), Seen::PlaceTab("probe".into(), frame, None, "away".into())]);
     let taking = Rig::new(json!({ "contributes": { "ui": ["tabs"] } }), vec![]);
     let page = Caller::in_tab(&taking.host, FrameState::new(StatePlace::Tab, None, |_| Ok(())));
     assert!(page.call_after_click("placeTab", json!({ "tab": 12, "to": "beside" })).is_err(), "a tab id is a string");

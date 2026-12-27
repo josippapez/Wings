@@ -96,10 +96,6 @@ pub struct Permissions {
     /// Lets the plugin's pages run scripts in the web pages they show (a `WebView`'s `eval` command), which read and
     /// change what those pages hold, including what you are signed in to.
     pub web_scripts: bool,
-    /// Lets the plugin's web pages use the browser extensions you added in Wings' Browser (a password manager, say), with
-    /// their buttons in its pages' toolbars (Chromium). Those extensions see and change the pages it shows, so the approval
-    /// says so. Needs `webView`.
-    pub browser_extensions: bool,
     /// Lets the plugin act as the Session chat: list the session providers other plugins declare with
     /// `wings.providers`, call them with `wings.callProvider` and hear every frame they stream with
     /// `wings.onProviderFrame`. Those frames are what an agent said and printed (messages, commands, tool output), so

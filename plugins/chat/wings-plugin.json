@@ -1,8 +1,8 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "0.119.0",
-  "minWingsVersion": "0.2.245",
+  "version": "0.120.0",
+  "minWingsVersion": "0.2.253",
   "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
   "main": "dist/native/main.wasm",
@@ -13,12 +13,11 @@
     "localFiles": true,
     "writeFiles": ["CLAUDE.md", "CLAUDE.local.md"],
     "claudeAccounts": true,
-    "webView": true,
-    "browserExtensions": true,
     "worktrees": true,
     "projectTabs": true,
     "callTools": ["changes changed_files", "pr-tracker pull_request", "pr-tracker failing_checks", "pr-tracker review_comments", "tasks get", "tasks list"],
-    "events": ["changes review-comment"],
+    "events": ["changes review-comment", "browser claude-ai"],
+    "openViews": ["browser browser"],
     "exec": [
       "git ls-files [--cached --others --exclude-standard -z --]",
       "git diff [--shortstat --numstat --name-status -z --no-color --no-ext-diff --no-textconv --no-renames --]",
@@ -211,16 +210,6 @@
         "resumes": [
           "claude"
         ]
-      },
-      {
-        "id": "artifact",
-        "title": "Artifact",
-        "icon": "globe",
-        "page": "dist/native/artifact.wasm",
-        "opens": [
-          "tab"
-        ],
-        "multiple": true
       }
     ]
   }

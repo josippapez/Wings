@@ -343,6 +343,13 @@ pub fn on_placed(listener: impl Fn(&str, &Value) + 'static) {
     on("placed", move |_, value| listener(value.get("placed").and_then(Value::as_str).unwrap_or_default(), value.get("opener").unwrap_or(&Value::Null)));
 }
 
+/// The args this page, open already, was opened with again. Only Wings' Browser hears them: another plugin that opens it
+/// (`open_plugin_tab`) gets the one that is open, which opens what the args name. `view_args` stays what the page was first
+/// opened with. Needs Wings 0.2.253.
+pub fn on_view_args(listener: impl Fn(&Value) + 'static) {
+    on("viewArgs", move |_, args| listener(args));
+}
+
 /// `wings.setLinkWords`: the link `id` of the plugin's `contributes.links` finds only `words` from now on, like the issue
 /// keys there are, or with `None` whatever its pattern matches. Needs Wings 0.2.40.
 pub async fn set_link_words(id: &str, words: Option<&[String]>) -> Result<(), String> {
@@ -513,6 +520,13 @@ pub fn move_beside_opener() -> Pending<Result<Value, String>> {
 /// tab closed. Only right after a click or key in the page. Needs Wings 0.2.197.
 pub fn show_opener() -> Pending<Result<Value, String>> {
     call("placeTab", json!({ "to": "opener" }))
+}
+
+/// `wings.placeTab`: this page, opened for another tab and drawn in it, is put away: that tab's page hears it (`away` in
+/// `on_tabs` grows) and stops drawing it, and this page's tab stays. Only right after a click or key in the page. Needs
+/// Wings 0.2.253.
+pub fn put_away() -> Pending<Result<Value, String>> {
+    call("placeTab", json!({ "to": "away" }))
 }
 
 /// The tabs of the project that holds this tab's page, in the tab strip's order, now and on every change, for a page whose

@@ -274,7 +274,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     }
     buttons.extend(crate::threads_pane::chip(c, tight));
     buttons.extend(crate::dock::header_button(c, tight));
-    // Claude's browser: a dot works while Claude does. One tab is a button, which goes to it once it is in a tab of its own
+    // The Browser: a dot works while Claude, who used it lately, does. One tab is a button, which goes to it once it is in a tab of its own
     // (an external-link mark says so); more are a menu listing each with where it is.
     let browsers: Vec<&crate::browsing::Opened> = crate::browsing::tabs(c).collect();
     let agent = crate::link::agent_name(c.provider.as_deref());
@@ -289,26 +289,26 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         } else if first.own {
             face.push(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12).prop("tone", "muted"));
         }
-        if c.session.working {
+        if c.session.working && crate::browsing::used_lately(c) {
             face.push(Node::new("Dot").prop("state", "working"));
         }
         let lit = browsers.iter().any(|tab| c.pane == Some(Pane::Tab(tab.id)));
         let face = row().prop("gap", "s").prop("align", "center").children(face);
         let button = if browsers.len() > 1 {
-            let trigger = button("", if lit { "secondary" } else { "ghost" }, false, || {}).prop("size", "sm").prop("label", "Browser").prop("title", format!("{agent}'s {} browser tabs", browsers.len())).child(face);
+            let trigger = button("", if lit { "secondary" } else { "ghost" }, false, || {}).prop("size", "sm").prop("label", "Browser").prop("title", format!("{} Browsers", browsers.len())).child(face);
             let items = browsers.iter().map(|tab| {
                 let (id, own) = (tab.id, tab.own);
-                let title = if tab.title.is_empty() { format!("{agent}'s tab") } else { tab.title.clone() };
+                let title = if tab.title.is_empty() { "Browser".to_owned() } else { tab.title.clone() };
                 let words = format!("{title} · {}", crate::browsing::place_of(tab));
                 button(words.as_str(), "ghost", false, move || if own { crate::browsing::go_to_tab(id) } else { show(Pane::Tab(id)) }).prop("label", words)
             });
             wings_plugin::ui::menu(trigger, items, true)
         } else if first.own {
             let id = first.id;
-            button("", if lit { "secondary" } else { "ghost" }, false, move || crate::browsing::go_to_tab(id)).prop("size", "sm").prop("label", "Browser").prop("title", format!("Go to {agent}'s browser, in a tab of its own")).child(face)
+            button("", if lit { "secondary" } else { "ghost" }, false, move || crate::browsing::go_to_tab(id)).prop("size", "sm").prop("label", "Browser").prop("title", "Go to the Browser, in a tab of its own").child(face)
         } else {
             let pane = Pane::Tab(first.id);
-            let title = format!("{} the browser pane. {agent}'s browser, live beside the chat", if lit { "Close" } else { "Open" });
+            let title = format!("{} the Browser beside the chat, with your tabs and {agent}'s", if lit { "Hide" } else { "Show" });
             button("", if lit { "secondary" } else { "ghost" }, false, move || toggle(pane)).prop("size", "sm").prop("label", "Browser").prop("title", title).child(face)
         };
         buttons.push(button.key("pane-browser"));
@@ -364,7 +364,10 @@ pub fn panel(c: &Chat) -> Option<Node> {
     } else {
         vec![text(title.clone()).prop("weight", "strong").prop("grow", true).prop("truncate", true).prop("title", title), muted(subtitle).prop("size", "small").prop("truncate", true)]
     };
-    let head = row()
+    // The Browser alone in the pane has no head over it: its strip of tabs has Expand and Close.
+    let browser = crate::dock::is_browser(c, pane);
+    let headless = browser && crate::dock::items(c).len() == 1;
+    let head = (!headless).then(|| row()
         .prop("gap", "s")
         .prop("align", "center")
         .key("pane-head")
@@ -374,13 +377,13 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(widen_button)
         .children(crate::dock::head_buttons(c, pane))
         // A dock item's one close button closes it for good; the header's buttons hide the dock.
-        .child(if crate::dock::items(c).contains(&pane) { crate::dock::close_button(c, pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") });
+        .maybe((!browser).then(|| if crate::dock::items(c).contains(&pane) { crate::dock::close_button(pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") })));
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
     // An inset card, raised off the page, as the board draws it, in the column the dock leaves. The bar fills the column, so a card
     // taller than the window shrinks to it and scrolls: a bar that doesn't never shrinks, and the Changes pane ran past the foot.
     // Claude's browser fills all the room under its head, so its card fills the bar instead of shrinking to what it holds (Wings
     // 0.2.184 or later).
-    let inside = stack().prop("gap", "m").prop("fill", fills).child(head).child(body);
+    let inside = stack().prop("gap", "m").prop("fill", fills).maybe(head).child(body);
     let card = if fills { card().prop("variant", "raised").prop("fill", true) } else { card().prop("variant", "raised").prop("scroll", true) }.child(inside);
     Some(Node::new("Bar").prop("edge", "none").prop("fill", true).key("pane").child(card))
 }
@@ -433,7 +436,7 @@ fn tab_body(c: &Chat, id: u32) -> Parts {
         return ("Browser".to_owned(), "In its own tab".to_owned(), vec![crate::browsing::pointer(c, id)], None);
     }
     let Some(opened) = c.opened.iter().find(|tab| tab.id == id).filter(|tab| !tab.is_browser()) else {
-        return ("Browser".to_owned(), format!("{}'s tab", crate::link::agent_name(c.provider.as_deref())), vec![tab_view(&id.to_string()).prop("fill", true)], None);
+        return ("Browser".to_owned(), String::new(), vec![tab_view(&id.to_string()).prop("fill", true)], None);
     };
     let title = if opened.title.is_empty() { opened.kind.clone() } else { opened.title.clone() };
     (title, opened.kind.clone(), vec![tab_view(&id.to_string()).prop("fill", true)], None)

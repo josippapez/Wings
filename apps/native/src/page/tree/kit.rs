@@ -41,6 +41,7 @@ fn stack(id: u64, gap: Gap, children: Vec<Node>) -> Stack {
         inset: false,
         measure: None,
         min_share: None,
+        min_width: None,
         quote: false,
         scroll: false,
         tile: None,

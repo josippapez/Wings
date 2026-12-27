@@ -146,6 +146,7 @@ pub fn start() {
         if let Some(data) = review_data(event) {
             messages::tell(crate::review::EVENT, data);
         }
+        crate::artifact::heard(event["from"].as_str().unwrap_or_default(), event["name"].as_str().unwrap_or_default(), &event["data"]);
     });
     // A viewer a chat opened for the changes Claude made hands its comments to this main; the chats say which are theirs.
     wings_plugin::diff::on_comment(|comment| async move {

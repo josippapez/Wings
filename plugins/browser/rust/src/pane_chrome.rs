@@ -1,78 +1,88 @@
-//! The chrome of a page drawn in the pane beside its chat, in place of the toolbar: an address row in a well with the profile
-//! chip and Reload, and under the web view a foot that says whose turn it is, with Take over or Give back to Claude. The board
-//! (`design/session-chat`) draws it so.
+//! The chrome of a page drawn in the pane beside its chat: the strip of tabs with Expand and Close, an address row that keeps the
+//! address wide, and under an agent's tab a foot that says whose turn it is. And the profile chip, which the toolbar has too.
 
-use crate::{address::shown_file, agent_page, browser_page::{command, extension_button}, profile::Profile, tabs::Tab};
+use crate::{
+    agent_page,
+    browser_page::{command, open_in_profile},
+    profile::{MAIN, Profile},
+    tabs::Tab,
+};
 use wings_plugin::{
-    host,
-    ui::{Node, bar, by_width, icon, icon_button, icons, row, small, stack, text, well},
+    host::{self, AccountChoice},
+    ui::{Node, bar, icon, icon_button, icons, menu, menu_heading, menu_separator, row, slot, small, stack, text},
 };
 
-/// The address as the row shows it: without its scheme, and without the slash of a bare host.
-fn shown(url: &str) -> &str {
-    let url = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    url.strip_suffix('/').filter(|rest| !rest.contains('/')).unwrap_or(url)
+/// Lucide's `maximize-2` and `chevron-down`.
+const EXPAND: [&str; 4] = ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"];
+const CHEVRON_DOWN: [&str; 1] = ["m6 9 6 6 6-6"];
+
+/// The profiles a page can be opened in: Main, then each Claude account's, with what the menu says under it.
+fn profiles(accounts: &[AccountChoice]) -> Vec<(Option<Profile>, String)> {
+    let of = |account: &AccountChoice| {
+        let said = account.email.as_ref().map_or_else(|| "Claude account".to_owned(), |email| format!("Claude account {email}"));
+        (Some(Profile::of_account(account.name.as_deref())), said)
+    };
+    std::iter::once((None, "Your own browsing".to_owned())).chain(accounts.iter().map(of)).collect()
 }
 
-/// The chip that says which browser profile the tab keeps its sign-ins in.
-fn chip(profile: &Profile) -> Node {
-    Node::new("Badge")
-        .prop("small", true)
-        .prop("title", profile.explained())
-        .child(Node::new("Icon").prop("name", "claude").prop("size", 12))
-        .child(text(format!("{} profile", profile.label())).prop("size", "tiny").prop("weight", "medium"))
+/// The chip that names the profile the tab keeps its sign-ins in, and opens a menu to open the page in another.
+pub fn profile_menu(tab: &Tab, accounts: &[AccountChoice]) -> Node {
+    let profile = tab.profile.as_ref();
+    let name = profile.map_or_else(|| MAIN.to_owned(), Profile::label);
+    let explained = profile.map_or_else(|| "Main profile: your own browsing.".to_owned(), Profile::explained);
+    let words = text(name.as_str()).prop("size", "small");
+    let face = row().prop("gap", "xs").prop("align", "center").child(words).child(icon(24, 2.0, &CHEVRON_DOWN).prop("size", 12));
+    let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "sm").prop("label", format!("{name} profile")).prop("title", explained).child(face);
+    let items = profiles(accounts).into_iter().map(|(other, said)| {
+        let here = other.as_ref().map(|other| &other.partition) == profile.map(|profile| &profile.partition);
+        let key = other.as_ref().map_or_else(|| "main".to_owned(), |other| other.partition.clone());
+        let name = other.as_ref().map_or_else(|| MAIN.to_owned(), Profile::label);
+        Node::new("Button")
+            .key(format!("profile-{key}"))
+            .prop("description", said)
+            .prop("pressed", here)
+            .on("onClick", move |_| {
+                if !here {
+                    open_in_profile(other.clone());
+                }
+            })
+            .text(name)
+    });
+    let heading = if tab.blank { "Browse in" } else { "Open this page in" };
+    let manage = Node::new("Button").key("manage-profiles").on("onClick", |_| drop(host::open_settings())).text("Manage profiles");
+    menu(trigger, std::iter::once(menu_heading(heading)).chain(items).chain([menu_separator(), manage]), true).key("profile")
 }
 
-/// Own tab: the page moves out of the chat's pane into a tab of its own, and the chat points at it.
-fn own_tab_button() -> Node {
-    Node::new("Button")
-        .prop("variant", "outline")
-        .prop("size", "sm")
-        .prop("label", "Own tab")
-        .prop("title", "Move Claude's browser into a tab of its own")
-        .on("onClick", |_| drop(host::move_to_own_tab()))
-        .child(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12))
-        .text("Own tab")
-        .key("own-tab")
+/// The buttons at the end of the pane's tabs, which move the page out of it: Expand to a tab of its own, and Close, which puts it
+/// away with its tabs.
+pub fn strip(tabs: Node) -> Node {
+    let expand = icon_button("Expand to a full tab", &EXPAND, || drop(host::move_to_own_tab()));
+    let close = icon_button("Close", &icons::CLOSE, || drop(host::put_away())).tooltip("Close. Its tabs stay until you open it again");
+    tabs.child(slot("actions", row().prop("gap", "xs").prop("align", "center").child(expand).child(close)))
 }
 
-/// The address row: a lock for https, the address, the profile chip, the extensions' buttons as the toolbar has them (the
-/// person signs in for Claude here), the downloads button once the page has downloaded something, Reload (Stop while
-/// it loads) and Own tab. In a pane under `NARROW` points the chip and the buttons take a line of their own under the address, which
-/// they squeezed to a few letters.
-pub fn address_row(tab: &Tab, downloads: impl Fn() -> Option<Node>) -> Node {
-    let url = tab.url();
-    let secure = url.starts_with("https://");
-    let reload = || {
-        if tab.state.loading { icon_button("Stop", &icons::CLOSE, || command("stop")) } else { icon_button("Reload", &icons::REFRESH_CW, || command("reload")) }
-    };
-    let file = shown_file(url);
-    let address = || {
-        let lock = secure.then(|| icon(24, 2.0, &icons::LOCK).prop("size", 12));
-        let words = text(file.as_deref().unwrap_or_else(|| shown(url))).prop("size", "small").prop("truncate", true).prop("title", url).prop("grow", true);
-        [lock, Some(words)].into_iter().flatten()
-    };
-    let buttons = || tab.state.extensions.iter().map(extension_button).chain(downloads());
-    let line = || row().prop("gap", "s").prop("align", "center");
-    let wide = well([line().children(address()).maybe(tab.profile.as_ref().map(chip)).children(buttons()).child(reload()).child(own_tab_button())]).prop("compact", true);
-    let mut rest = buttons().peekable();
-    let layout = match (tab.profile.as_ref(), rest.peek().is_some()) {
-        (None, false) => wide,
-        (profile, _) => {
-            let under = line().prop("justify", "between").maybe(profile.map(chip)).child(line().children(rest).child(icon_button("Own tab", &icons::EXTERNAL_LINK, || drop(host::move_to_own_tab())).tooltip("Move Claude's browser into a tab of its own")));
-            let narrow = well([stack().prop("gap", "xs").child(line().children(address()).child(reload())).child(under)]).prop("compact", true);
-            by_width(NARROW, wide, narrow)
-        }
-    };
+/// The least width of the address and the buttons round it, in points. Beside it goes `rest`, where the pane has the room: in one
+/// 300 points wide the address was 16.
+const ADDRESS_LEAST: f64 = 250.0;
+
+/// The address row: Back, Reload (Stop while it loads), the address and the profile, then `rest`, the extensions and the menu, on a
+/// line of their own in a narrow pane.
+pub fn address_row(tab: &Tab, accounts: &[AccountChoice], address: Node, rest: impl IntoIterator<Item = Node>) -> Node {
+    let reload = if tab.state.loading { icon_button("Stop", &icons::CLOSE, || command("stop")) } else { icon_button("Reload", &icons::REFRESH_CW, || command("reload")) };
+    let line = row()
+        .prop("gap", "xs")
+        .prop("align", "center")
+        .child(icon_button("Back", &icons::CHEVRON_LEFT, || command("back")).disabled(!tab.state.can_go_back))
+        .child(reload)
+        .child(stack().prop("grow", true).child(address))
+        .child(profile_menu(tab, accounts));
+    let rest = row().prop("gap", "xs").prop("align", "center").children(rest);
+    let both = row().prop("gap", "xs").prop("align", "center").prop("justify", "end").prop("wrap", true);
     // In a bar, which sets it in from the page's sides as the toolbar is.
-    bar("none", [layout]).key("address-row")
+    bar("none", [both.child(stack().prop("grow", true).prop("minWidth", ADDRESS_LEAST).child(line)).child(rest)]).key("address-row")
 }
 
-/// The width of the address row under which the chip and the buttons go under the address: a 380 point pane, less the
-/// bar's sides.
-const NARROW: f64 = 352.0;
-
-/// The foot under the web view.
+/// The foot under the web view of an agent's tab.
 pub fn foot(driving: bool) -> Node {
     let (words, label) = if driving { ("You're driving. Claude waits.", "Give back to Claude") } else { ("Claude is on this page", "Take over") };
     let action = Node::new("Button")

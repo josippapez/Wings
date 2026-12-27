@@ -1,10 +1,10 @@
 //! A `TabStrip`: a browser-style row of tabs a plugin page shows, drawn as Wings' own title-bar tabs are. Its children
 //! are `Tab`s and `TabGroup` labels in display order, read here into plain items (no node of their own), so a page can
-//! only send what the strip knows how to draw.
+//! only send what the strip knows how to draw. An `actions` slot holds buttons for the line's far end.
 
 use serde_json::{Map, Value};
 
-use super::{Choice, MAX_NODES, Node, Raw, TreeError, Walk, choice, cut, str_prop, text_prop, valid_handler};
+use super::{Choice, MAX_NODES, Node, Raw, Slots, TreeError, Walk, choice, cut, str_prop, text_prop, valid_handler};
 
 /// The most tabs and group labels a strip shows; the rest are dropped.
 pub const MAX_TAB_ITEMS: usize = 500;
@@ -79,6 +79,8 @@ pub struct TabStrip {
     /// A click on a group's label: `{ id }`.
     pub on_group: Option<String>,
     pub items: Vec<TabItem>,
+    /// At the far end of the line, past the room the tabs leave.
+    pub actions: Vec<Node>,
 }
 
 impl TabStrip {
@@ -100,8 +102,10 @@ fn key(props: &Map<String, Value>) -> Option<String> {
     str_prop(props, "id").filter(|id| !id.is_empty() && id.len() <= MAX_ID_BYTES).map(str::to_owned)
 }
 
-/// A strip of `children`, the `Tab`s and `TabGroup`s of it. Anything else among them, or one with no `id`, is dropped.
-pub(super) fn parse(walk: &mut Walk, id: u64, props: &Map<String, Value>, children: Vec<Raw>) -> Result<Node, TreeError> {
+/// A strip of `children`, the `Tab`s and `TabGroup`s of it and its `actions` slot. Anything else among them, or one with no `id`, is dropped.
+pub(super) fn parse(walk: &mut Walk, id: u64, props: &Map<String, Value>, children: Vec<Raw>, depth: usize) -> Result<Node, TreeError> {
+    let (slots, children): (Vec<Raw>, Vec<Raw>) = children.into_iter().partition(|child| child.kind == "Slot");
+    let actions = Slots(walk.children(slots, depth)?).take("actions");
     let handler = |name| str_prop(props, name).filter(|value| valid_handler(value)).map(str::to_owned);
     let mut items = Vec::new();
     for child in children {
@@ -141,5 +145,6 @@ pub(super) fn parse(walk: &mut Walk, id: u64, props: &Map<String, Value>, childr
         on_new: handler("onNew"),
         on_group: handler("onGroup"),
         items,
+        actions,
     }))
 }

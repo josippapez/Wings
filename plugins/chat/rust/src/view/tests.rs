@@ -2669,8 +2669,10 @@ mod panes {
             let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
             assert!(face.contains("Browser") && !face.contains("\"Dot\""), "a globe and no dot while Claude is idle: {face}");
             chat::with(|c| c.session.working = true);
-            let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
-            assert!(face.contains("\"Dot\"") && face.contains("working"), "a working dot while it works: {face}");
+            let face = || chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
+            assert!(!face().contains("\"Dot\""), "a page you opened isn't Claude's work: {}", face());
+            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/cart")]));
+            assert!(face().contains("\"Dot\"") && face().contains("working"), "a working dot while Claude, who used it, works: {}", face());
             // Another plugin's tab is no browser button.
             chat::with(|c| c.opened[0].plugin = "report".into());
             assert!(!has("Browser"));
@@ -2685,7 +2687,6 @@ mod panes {
             assert_eq!(variant("Browser"), "secondary", "lit while its pane is open");
             let page = drawn();
             assert!(page.contains("\"type\":\"OpenedTab\"") && page.contains("\"tab\":\"13\"") && page.contains("\"fill\":true"), "{page}");
-            assert!(page.contains("Claude's tab"), "{page}");
             click("Browser");
             assert_eq!(chat::with(|c| c.pane), None, "a second click shuts it");
             assert!(!drawn().contains("OpenedTab"));
@@ -2743,28 +2744,34 @@ mod panes {
             assert!(tabs_asked(&asked).is_empty(), "nothing moved: {:?}", tabs_asked(&asked));
             assert_eq!(chat::with(|c| crate::dock::full_screen(c)), Some(Pane::Tab(13)));
             let page = drawn();
-            assert!(page.contains("OpenedTab") && page.contains("Back to Chat") && page.contains("Close Claude's browser tab"), "{page}");
+            assert!(page.contains("OpenedTab") && page.contains("Back to Chat") && !has("Close"), "its strip has the one Close: {page}");
             assert!(!page.contains("Looked at Cart"), "in the conversation's place: {page}");
         }
 
-        /// Claude's tab beside the chat has the terminals' head: Full screen puts it in the conversation's place under the
-        /// breadcrumb, Beside the chat puts it back, and its one close button closes the tab; nothing moves it into a tab of
-        /// its own.
+        /// The Browser has Expand and Close on its own strip of tabs, so the chat draws none over it: no head while it is alone,
+        /// and a head with a tab for each once a terminal is there too. Its Close leaves the pane and keeps the tab, which the
+        /// header's button shows again.
         #[test]
-        fn the_browser_beside_the_chat_goes_full_screen_in_the_chat_and_closes_its_tab() {
+        fn the_browser_has_its_own_buttons_and_its_close_puts_it_away() {
             opened(&[13]);
             chat::with(|c| (c.pane_narrow, c.pane, c.full) = (Some(false), Some(Pane::Tab(13)), None));
-            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/orders")]));
-            let asked = asked();
-            click("Full screen");
-            assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(Pane::Tab(13)), None));
-            let page = drawn();
-            assert!(page.contains("OpenedTab") && page.contains("Back to Chat") && !page.contains("Looked at Cart"), "{page}");
-            click("Beside the chat");
-            assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Tab(13))));
-            click("Close");
-            assert_eq!(tabs_asked(&asked), [("closeProjectTab".to_owned(), json!({ "tab": "13" }))]);
+            assert!(!has("Close") && !has("Full screen") && drawn().contains("OpenedTab"), "{}", drawn());
+            chat::with(|c| c.lent = vec![crate::dock::Lent { tab: 5, pane: "9".into(), title: "server".into(), running: false, agent: false }]);
+            assert!(has("server") && has("Make the pane narrower") && !has("Close") && !has("Full screen"));
+            let away = |times: u32| {
+                let mut list = listed(&[13]);
+                list[0]["away"] = json!(times);
+                crate::browsing::heard(&list);
+            };
+            away(1);
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(5)), "what else the dock holds takes its place");
+            chat::with(|c| (c.lent, c.pane) = (Vec::new(), None));
+            click("Browser");
+            away(1);
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)), "the list again isn't another Close");
+            away(2);
             assert_eq!(chat::with(|c| c.pane), None);
+            assert!(has("Browser"));
         }
 
         /// Moved into a tab of its own, the tab stays there: the pane points at it with Go to tab and Bring it back here, the
@@ -2778,7 +2785,7 @@ mod panes {
             assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)), "the pane keeps its place");
             let page = drawn();
             assert!(!page.contains("OpenedTab"), "not drawn here: {page}");
-            assert!(page.contains("Claude's browser is in its own tab") && page.contains("Cart · shop.test/orders"), "{page}");
+            assert!(page.contains("The Browser is in a tab of its own") && page.contains("Cart · shop.test/orders"), "{page}");
             assert!(!has("Show") && !has("Showing"), "the card goes to the tab: {page}");
             // Claude loads another page: it stays in its own tab, and the newest card still goes there.
             chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/orders"), browsed("b2", "shop.test/refunds")]));
@@ -2856,7 +2863,7 @@ mod panes {
         }
 
         #[test]
-        fn the_browser_pane_is_a_card_with_the_head_in_it_and_the_tab_filling_it() {
+        fn the_browser_pane_is_a_card_with_the_tab_filling_it() {
             opened(&[13]);
             click("Browser");
             let tree = chat::with(|c| tree_json(pane::panel(c).expect("the pane")));
@@ -2864,9 +2871,7 @@ mod panes {
             assert_eq!((tree["type"].as_str(), tree["props"]["fill"].as_bool()), (Some("Bar"), Some(true)), "the bar round it fills the pane: {tree}");
             assert_eq!((card["type"].as_str(), card["props"]["variant"].as_str(), card["props"]["fill"].as_bool()), (Some("Card"), Some("raised"), Some(true)), "{tree}");
             let text = tree.to_string();
-            for words in ["Browser", "Claude's tab", "Make the pane narrower", "\"label\":\"Close\"", "\"type\":\"OpenedTab\""] {
-                assert!(text.contains(words), "{words}: {text}");
-            }
+            assert!(text.contains("\"type\":\"OpenedTab\""), "{text}");
             assert!(!text.contains("\"scroll\":true"), "a card that scrolls shrinks to what it holds: {text}");
         }
 

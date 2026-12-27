@@ -13,7 +13,7 @@ use crate::theme::rgba;
 use crate::{
     agents::{self, Agent, AgentState},
     icons::{Icon, icon},
-    page::plugin::{Env, Notification, NotifyButton},
+    page::plugin::{Notification, NotifyButton},
     theme,
     ui::{self, HAIRLINE},
 };
@@ -286,7 +286,7 @@ impl Workspace {
                     wings_plugins::fetch::may_open_url(&installed.plugin, url)
                 });
                 let opened = if allowed {
-                    self.plugin_env.open_url(url)
+                    self.open_web_link(&notification.plugin, url, window, cx)
                 } else {
                     Err(format!("{} may not open {url}", notification.plugin))
                 };

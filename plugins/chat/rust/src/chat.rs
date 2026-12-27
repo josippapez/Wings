@@ -434,7 +434,7 @@ pub(crate) fn link_account(c: &Chat) -> Value {
     }
 }
 
-/// A click on a link in a chat: an artifact opens in a tab of its own under this chat's account, an address a Wings plugin
+/// A click on a link in a chat: an artifact opens in the Browser under this chat's account, an address a Wings plugin
 /// handles (a pull request in the PR tracker) in that plugin, any other link in the system browser.
 pub(crate) fn open_link(href: &str) {
     if !hook_link(href) {
@@ -467,9 +467,9 @@ fn page_opener() -> Option<String> {
 }
 
 /// Opens `href` when the chat has a place for it, and says whether it did: the markdown's link hook. An artifact link opens
-/// in a tab of its own; any other https link in the plugin that handles it, else the browser (`open_in_plugin_or_browser`).
+/// in the Browser under its account; any other https link in the plugin that handles it, else the browser (`open_in_plugin_or_browser`).
 pub(crate) fn hook_link(href: &str) -> bool {
-    if crate::artifact::open_link(href, page_account(), page_opener()) {
+    if crate::artifact::open_link(href, &page_account(), page_opener().as_deref()) {
         return true;
     }
     if !href.starts_with("https://") {
@@ -484,14 +484,14 @@ pub(crate) fn links_account() -> Value {
     with(|c| link_account(c))
 }
 
-/// Opens the artifact at `url` in a tab beside this chat, from the pill's menu.
+/// Opens the artifact at `url` in the Browser beside this chat, from the pill's menu.
 pub(crate) fn open_artifact(url: &str) {
-    crate::artifact::open_link(url, with(|c| link_account(c)), page_opener());
+    crate::artifact::open_link(url, &with(|c| link_account(c)), page_opener().as_deref());
 }
 
-/// Signs in to claude.ai in a tab beside this chat, as the account its links open under.
+/// Signs in to claude.ai in the Browser beside this chat, as the account its links open under.
 pub(crate) fn sign_in_to_claude_ai() {
-    crate::artifact::sign_in(with(|c| link_account(c))["name"].as_str().map(str::to_owned));
+    crate::artifact::sign_in(with(|c| link_account(c))["name"].as_str());
 }
 
 /// The account a tab's saved state or its args picked: `{ "name": null | "<name>" }`.

@@ -435,6 +435,9 @@ impl Workspace {
             });
         } else if let Some(caller) = plan.for_caller.clone().filter(|_| plan.place == "tab") {
             self.open_view_for_caller(plan, &caller, reply, window, cx);
+        } else if plan.by_other && plan.place == "tab" && plan.project.is_none() && super::super::web_page::is_browser(&plan.plugin, &plan.id) {
+            let opened = self.open_web_page(plan.args.unwrap_or_else(|| serde_json::json!({})), window, cx);
+            reply.done(opened.map(opened_tab).ok_or_else(|| "The view has no native tab page".into()));
         } else if let Some(chat) = self.chat_to_open_beside(&plan) {
             self.open_view_beside_chat(plan, chat, reply, cx);
         } else if plan.place == "tab" {

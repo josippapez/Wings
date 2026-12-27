@@ -215,6 +215,26 @@ pub(super) fn browser(out: PathBuf) {
                 assert!(handle.read_with(&cx, |view, _| view.press("Take over", 0)).unwrap(), "no Take over button");
                 wait(&mut cx, window, Duration::from_millis(500));
                 save(&mut cx, window, out.join(format!("browser-pane-driving-{width}.png")));
+                // An artifact the chat opens there: a tab of the person's own in the account's profile, and the profile's menu.
+                let artifact = json!({ "url": "https://claude.ai/artifact/q3-report", "profile": { "partition": "work", "account": "work" }, "artifact": {} });
+                handle.read_with(&cx, |view, _| view.hear_view_args(&artifact)).unwrap();
+                let state = json!({ "url": artifact["url"], "title": "Q3 sales report", "engine": "chromium", "canGoBack": true, "extensions": page_state["extensions"] });
+                while !handle.read_with(&cx, |view, _| view.tell_web_state("tab-t2", &state)).unwrap() {
+                    assert!(Instant::now() < deadline, "the artifact didn't open in the pane");
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                wait(&mut cx, window, Duration::from_millis(500));
+                save(&mut cx, window, out.join(format!("browser-pane-artifact-{width}.png")));
+                // The same page in WebKit, where claude.ai's sign-in doesn't work.
+                let mut webkit = state.clone();
+                webkit["engine"] = json!("webkit");
+                assert!(handle.read_with(&cx, |view, _| view.tell_web_state("tab-t2", &webkit)).unwrap());
+                wait(&mut cx, window, Duration::from_millis(500));
+                save(&mut cx, window, out.join(format!("browser-pane-webkit-{width}.png")));
+                assert!(handle.read_with(&cx, |view, _| view.tell_web_state("tab-t2", &state)).unwrap());
+                handle.update(&mut cx, |view, _, cx| assert!(view.open_menu("Work profile", 0, cx), "no profile menu")).unwrap();
+                wait(&mut cx, window, Duration::from_millis(500));
+                save(&mut cx, window, out.join(format!("browser-pane-profiles-{width}.png")));
             }
             if *name == "downloads" {
                 // Downloads as the page's web view tells them: one under way, one done, one that failed and one the page

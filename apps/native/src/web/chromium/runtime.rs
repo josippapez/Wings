@@ -244,6 +244,11 @@ fn start(bundle: &std::path::Path) -> Result<(), String> {
     let root = profiles_root().ok_or("no data folder")?;
     // Its global context is `Default`, whatever the settings name: the starting profile's own data goes there first.
     super::homes::make_global(&root, &dir_name(&global))?;
+    // The Browser shows claude.ai for the chat, which signed in there in web views of its own before.
+    if global.plugin == "browser" {
+        let chat = wings_plugins::store::renamed_from("chat").unwrap_or("chat");
+        super::homes::move_accounts(&root, chat, &dir_name(&global.with_partition("")));
+    }
     let profile = wings_chromium::engine::Profile { root: root.clone(), path: root.join("Default") };
     let mut settings = engine.settings(&profile);
     // Wings' own arguments aren't Chromium's.

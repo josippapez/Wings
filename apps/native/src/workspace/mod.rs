@@ -46,6 +46,7 @@ mod main_column;
 mod manage_tests;
 mod nav;
 mod opened_tabs;
+mod web_page;
 mod tab_head;
 #[cfg(all(test, feature = "test-support"))]
 mod tab_head_tests;

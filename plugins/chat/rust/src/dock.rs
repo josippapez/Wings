@@ -184,6 +184,21 @@ fn tab_of(item: Pane) -> Option<u32> {
     }
 }
 
+/// Takes the item out of the pane, and leaves it open: the Browser's own Close. The dock shows what else it holds.
+pub(crate) fn put_away(c: &mut Chat, item: Pane) {
+    if c.full == Some(item) {
+        c.full = None;
+    }
+    if c.pane == Some(item) {
+        c.pane = items(c).into_iter().find(|other| *other != item);
+    }
+}
+
+/// Whether `item` is the Browser, whose page has the buttons that expand it and put it away.
+pub(crate) fn is_browser(c: &Chat, item: Pane) -> bool {
+    matches!(item, Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser() && !tab.own))
+}
+
 /// Closes the item's tab for good, a terminal with what runs in it; the dock shows what else it holds.
 fn close(item: Pane) {
     if let Some(tab) = tab_of(item) {
@@ -193,24 +208,18 @@ fn close(item: Pane) {
         if item == Pane::Review {
             c.findings_call = None;
         }
-        if c.full == Some(item) {
-            c.full = None;
-        }
-        if c.pane == Some(item) {
-            c.pane = items(c).into_iter().find(|other| *other != item);
-        }
+        put_away(c, item);
     });
 }
 
 /// A dock item's one close button: it closes the item for good.
-pub(crate) fn close_button(c: &Chat, item: Pane, key: &str) -> Node {
+pub(crate) fn close_button(item: Pane, key: &str) -> Node {
     let tip = match item {
-        Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) => format!("Close {}'s browser tab", crate::link::agent_name(c.provider.as_deref())),
-        Pane::Tab(_) => "Close the tab".to_owned(),
-        Pane::Review => "Close the code review".to_owned(),
-        _ => "Close the terminal: ends what runs in it".to_owned(),
+        Pane::Tab(_) => "Close the tab",
+        Pane::Review => "Close the code review",
+        _ => "Close the terminal: ends what runs in it",
     };
-    icon_button("Close", &icons::CLOSE, move || close(item)).tooltip(&tip).key(key)
+    icon_button("Close", &icons::CLOSE, move || close(item)).tooltip(tip).key(key)
 }
 
 /// The header's dock button: shows the dock on the terminal it last showed, or hides it.
@@ -321,9 +330,10 @@ pub fn tabs(c: &Chat) -> Option<Node> {
     Some(row().prop("gap", "xs").prop("align", "center").prop("grow", true).prop("scroll", true).children(tabs).key("dock-tabs"))
 }
 
-/// The pane's head buttons for a dock item in front: Full screen. Its close button is the pane's own (`pane::panel`).
+/// The pane's head buttons for a dock item in front: Full screen. Its close button is the pane's own (`pane::panel`). The Browser
+/// has neither: they are on its own strip of tabs.
 pub fn head_buttons(c: &Chat, pane: Pane) -> Vec<Node> {
-    if !items(c).contains(&pane) {
+    if !items(c).contains(&pane) || is_browser(c, pane) {
         return Vec::new();
     }
     vec![icon_button("Full screen", &EXPAND, move || go_full(pane)).tooltip("Full screen, in the conversation's place").key("dock-full")]
@@ -366,7 +376,8 @@ pub fn header(c: &Chat, item: Pane, chat_name: &str, menu: Node) -> Node {
         .prop("gap", "xs")
         .prop("align", "center")
         .maybe(beside)
-        .child(close_button(c, item, "crumb-close"))
+        // The Browser has a Close of its own on its strip of tabs.
+        .maybe((!is_browser(c, item)).then(|| close_button(item, "crumb-close")))
         .child(menu);
     Node::new("Bar").prop("variant", "slim").child(row().prop("gap", "m").prop("align", "center").child(title).child(actions))
 }

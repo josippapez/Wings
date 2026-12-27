@@ -1,8 +1,13 @@
-//! The browser profile of a Claude account, which an agent's tab keeps its cookies in. The Browser tool side tells it with each
-//! call (`agent_tools.rs`) and the page applies it (`tabs.rs`).
+//! The browser profiles: Main, the plugin's own store, and one for each Claude account, which the chat's pages and Claude's tabs
+//! on that account use. A tab with no `Profile` is in Main.
 
-/// The browser profile of the Claude account an agent's tab runs under: the `partition` of its web view, a store of this
-/// plugin's of its own, and the account's name for the chip ("default account" when none).
+use serde_json::{Value, json};
+
+/// What Main is called.
+pub const MAIN: &str = "Main";
+
+/// The browser profile of a Claude account: the `partition` of its web views, a store of this plugin's of its own, and the
+/// account's name, none for the default account.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub partition: String,
@@ -10,6 +15,15 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// The profile `{ partition, account }` names, or none.
+    pub fn from_json(profile: &Value) -> Option<Self> {
+        Some(Self { partition: profile["partition"].as_str().filter(|key| !key.is_empty())?.to_owned(), account: profile["account"].as_str().map(str::to_owned) })
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "partition": self.partition, "account": self.account })
+    }
+
     /// The account as the chip names it: its name with a capital, or "Default".
     pub fn label(&self) -> String {
         let name = self.account.as_deref().unwrap_or("default");
@@ -23,7 +37,7 @@ impl Profile {
             Some(_) => format!("your {} account", self.label()),
             None => "your default account".to_owned(),
         };
-        format!("Claude's own browser profile for {account}. Your sign-ins in the Browser aren't shared with it.")
+        format!("{} profile: the sign-ins you, the chat and Claude's tabs share on {account}.", self.label())
     }
 
     /// The profile of a Claude account, `None` being the default one. The partition is the account's name in lowercase letters,

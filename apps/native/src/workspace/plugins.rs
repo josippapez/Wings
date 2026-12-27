@@ -37,6 +37,8 @@ pub(super) struct PluginTab {
     /// How many times a plain `openView` asked for this tab while the Chat view had its opener in front (`open_view_beside_chat`):
     /// the opener's page hears it with the tab (`asked`) and brings the tab to the front of its pane when it grows.
     pub(super) asked: u32,
+    /// How many times its page asked to be put away (`placeTab` "away"), which its opener hears and closes its pane on.
+    pub(super) away: u32,
     /// The project its page moved it from (`moveTab`), where it goes back when the one it is in now is removed.
     pub(super) moved_from: Option<std::path::PathBuf>,
 }
@@ -203,6 +205,7 @@ impl Workspace {
             opener: None,
             own: false,
             asked: 0,
+            away: 0,
             moved_from: None,
         });
         Some(id)

@@ -43,6 +43,49 @@ pub fn make_global(root: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+const SQLITE3: &str = "/usr/bin/sqlite3";
+
+/// Fails when two versions of Chromium wrote the cookies. An argument of its own: sqlite3 runs the rest of the one that failed,
+/// and `-bail` only keeps it from the next.
+const SAME_VERSION: &str = "CREATE TEMP TABLE same(yes CHECK(yes));\
+    INSERT INTO same SELECT a.value = b.value FROM main.meta a, old.meta b WHERE a.key = 'version' AND b.key = 'version';";
+
+/// Puts claude.ai's cookies of the profile `old` in the one it runs on, unless that one is signed in there.
+const MERGE: &str = "INSERT OR REPLACE INTO main.cookies SELECT * FROM old.cookies \
+      WHERE (host_key IN ('claude.ai', 'claude.com') OR host_key LIKE '%.claude.ai' OR host_key LIKE '%.claude.com') \
+      AND NOT EXISTS (SELECT 1 FROM main.cookies WHERE name = 'sessionKey' AND host_key LIKE '%claude.ai');";
+
+/// Moves the profiles the plugin `from` kept for its accounts (`<from>.<scope>~<account>`) to the plugin profile `to`
+/// (`browser.<scope>`), which shows those accounts' pages now: Claude chat signed in to claude.ai in web views of its own until
+/// the Browser took them over. A profile `to` hasn't for the account is the old folder renamed, with all it kept; into one it
+/// has go claude.ai's cookies. What can't be moved stays where it is, and the account signs in once more. Runs before Chromium
+/// starts, which holds the files open.
+pub fn move_accounts(root: &Path, from: &str, to: &str) {
+    let Ok(folders) = std::fs::read_dir(root) else { return };
+    let names: Vec<String> = folders.flatten().filter_map(|folder| folder.file_name().into_string().ok()).collect();
+    for name in names.iter().filter(|name| name.strip_prefix(from).is_some_and(|rest| rest.starts_with('.'))) {
+        let Some((_, account)) = name.split_once('~') else { continue };
+        let (old, new) = (root.join(name), home(root, &format!("{to}~{account}")));
+        let moved = if new.join("Cookies").exists() {
+            merge(&old.join("Cookies"), &new.join("Cookies")).and_then(|()| std::fs::remove_dir_all(&old).map_err(|error| error.to_string()))
+        } else {
+            // One Chromium made and never used gives way.
+            let _ = std::fs::remove_dir(&new);
+            std::fs::rename(&old, &new).map_err(|error| error.to_string())
+        };
+        if let Err(why) = moved {
+            eprintln!("[chromium] {from}'s sign-ins of {account} stay where they were: {why}");
+        }
+    }
+}
+
+fn merge(old: &Path, new: &Path) -> Result<(), String> {
+    let attach = format!("ATTACH '{}' AS old;", old.to_string_lossy().replace('\'', "''"));
+    let out = std::process::Command::new(SQLITE3).arg("-bail").arg(new).arg(attach).arg(SAME_VERSION).arg(MERGE).stdin(std::process::Stdio::null()).output().map_err(|error| error.to_string())?;
+    // Its words name columns and files, never a cookie's value.
+    out.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +119,43 @@ mod tests {
         assert!(holds(&root.join(DEFAULT), "browser's") && holds(&root.join("notes.b"), "notes'"));
         make_global(root, "browser.a").unwrap();
         assert!(holds(&root.join(DEFAULT), "browser's"), "the same profile again moves nothing");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn cookies(folder: &Path, sql: &str) -> String {
+        std::fs::create_dir_all(folder).unwrap();
+        let out = std::process::Command::new(SQLITE3).arg(folder.join("Cookies")).arg(sql).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// An account signed in to claude.ai in the chat's own web views is signed in in the Browser: with all the folder held
+    /// where the Browser had none, with claude.ai's cookies where it had one, and as it was where it was signed in already.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_accounts_the_chat_signed_in_are_the_browsers() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let store = |folder: &str, version: u32, rows: &[(&str, &str, &str)]| {
+            let rows: String = rows.iter().map(|(host, name, value)| format!("INSERT INTO cookies VALUES('{host}','{name}','{value}');")).collect();
+            cookies(&root.join(folder), &format!("CREATE TABLE meta(key, value); INSERT INTO meta VALUES('version','{version}'); CREATE TABLE cookies(host_key, name, value, UNIQUE(host_key, name)); {rows}"));
+        };
+        let old = [(".claude.ai", "sessionKey", "chats"), (".claude.ai", "cf", "chats"), (".example.com", "sid", "chats")];
+        store("claude-chat.c~default", 24, &old);
+        std::fs::create_dir_all(root.join("browser.b~default")).unwrap();
+        store("claude-chat.c~work", 24, &old);
+        store("browser.b~work", 24, &[(".claude.ai", "cf", "browsers"), (".example.com", "sid", "browsers")]);
+        store("claude-chat.c~home", 24, &old);
+        store("browser.b~home", 24, &[(".claude.ai", "sessionKey", "browsers")]);
+        store("claude-chat.c~late", 23, &old);
+        store("browser.b~late", 24, &[]);
+        move_accounts(root, "claude-chat", "browser.b");
+        let read = |folder: &str| cookies(&root.join(folder), "SELECT host_key || ' ' || name || ' ' || value FROM cookies ORDER BY 1;");
+        assert_eq!(read("browser.b~default"), ".claude.ai cf chats\n.claude.ai sessionKey chats\n.example.com sid chats\n");
+        assert_eq!(read("browser.b~work"), ".claude.ai cf chats\n.claude.ai sessionKey chats\n.example.com sid browsers\n");
+        assert_eq!(read("browser.b~home"), ".claude.ai sessionKey browsers\n");
+        let left: Vec<_> = ["default", "work", "home", "late"].into_iter().filter(|account| root.join(format!("claude-chat.c~{account}")).exists()).collect();
+        assert_eq!((left, read("browser.b~late").as_str()), (vec!["late"], ""), "one another Chromium wrote stays");
     }
 
     /// A start stopped between two renames leaves no profile's data in another's place: the next start picks up.

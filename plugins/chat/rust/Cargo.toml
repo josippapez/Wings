@@ -25,5 +25,3 @@ subagent = ["chat"]
 # The sidebar for a pane a Claude Code plugin opened: the chat's code, started as that page (`pane_sidebar.rs`).
 pane = ["chat"]
 settings = []
-# The tab a claude.ai artifact opens in (`artifact_page.rs`).
-artifact = []

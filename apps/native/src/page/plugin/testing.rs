@@ -440,7 +440,7 @@ impl Env for FakeEnv {
         self.output.lock().unwrap().get(pane).cloned().ok_or_else(|| format!("no pane {pane}"))
     }
 
-    fn open_url(&self, url: &str) -> Result<(), String> {
+    fn open_url(&self, _plugin: &str, url: &str) -> Result<(), String> {
         if let Some(why) = self.refuse.lock().unwrap().clone() {
             return Err(why);
         }

@@ -163,7 +163,8 @@ pub fn popup_menu(x: f64, y: f64, items: impl IntoIterator<Item = Node>, on_clos
 
 /// A browser-style strip of tabs on one line, drawn as Wings' own tabs are: `children` are `tab`s and `tab_group` labels in
 /// display order. `on_select` and `on_close` hear a tab's id (a click, its close button, a middle click), `on_new` the "+"
-/// at the end, `on_group` a group's id when its label is clicked. `label` is the strip's accessible name.
+/// at the end, `on_group` a group's id when its label is clicked. `label` is the strip's accessible name. A `slot("actions", ..)`
+/// among the children holds buttons for the line's far end (Wings 0.2.253; one before leaves them out).
 pub fn tab_strip(
     label: &str,
     children: impl IntoIterator<Item = Node>,

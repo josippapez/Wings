@@ -291,6 +291,11 @@ impl AppEnv {
         self.system.lock().unwrap().clone()
     }
 
+    /// Opens `url` in the system browser, whatever the setting for links says.
+    pub(super) fn open_in_system_browser(&self, url: &str) -> Result<(), String> {
+        self.system().open_url(url)
+    }
+
     pub(super) fn send(&self, event: UiEvent) {
         // Closed when the window is, and a plugin that outlives it has no one to show anything to.
         let _ = self.events.try_send(event);
@@ -713,7 +718,12 @@ impl Env for AppEnv {
         self.on_window(PANE_WAIT, move |workspace, _, cx| workspace.pane_output(&id, cx))?.ok_or_else(|| format!("no pane {pane}"))
     }
 
-    fn open_url(&self, url: &str) -> Result<(), String> {
+    fn open_url(&self, plugin: &str, url: &str) -> Result<(), String> {
+        let (from, address) = (plugin.to_owned(), url.to_owned());
+        // The system browser is started here, off the window's thread.
+        if self.on_window(PANE_WAIT, move |workspace, window, cx| workspace.open_link_in_browser(&from, &address, window, cx))? {
+            return Ok(());
+        }
         self.system().open_url(url)
     }
 

@@ -27,6 +27,8 @@ mod agent_tools;
 #[cfg(feature = "browser")]
 mod browser_page;
 #[cfg(feature = "browser")]
+mod claude_ai;
+#[cfg(feature = "browser")]
 mod downloads;
 #[cfg(feature = "settings")]
 mod engine_settings;

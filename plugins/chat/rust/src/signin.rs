@@ -63,7 +63,7 @@ fn sign_in(renewing: bool, done: impl FnOnce() + 'static) {
     task::spawn(async move {
         // Claude Code's sign-in page opens in a tab beside the chat, signed in to claude.ai as the chat's account, not in the
         // system browser, signed in as whoever is there.
-        let open = move |link: &str| crate::artifact::open_authorize(link, opens_under.clone());
+        let open = move |link: &str| crate::artifact::open_authorize(link, &opens_under);
         let result = match host::exec_as_opening(&account, &cwd, "claude", &["auth", "login"], Some(WAIT_MS), open).await {
             Ok(out) if out["code"] == 0 => Ok(()),
             Ok(out) => Err(last_line(&out).unwrap_or_else(|| "Claude Code didn't finish signing in".into())),
@@ -238,12 +238,12 @@ mod tests {
         wings_plugin::task::block_on(async {});
         assert_eq!(logins(&calls)[0]["links"], true);
         let page = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A63714%2Fcallback&state=xyz";
-        crate::artifact::open_authorize(page, with(|c| chat::link_account(c)));
+        crate::artifact::open_authorize(page, &with(|c| chat::link_account(c)));
         wings_plugin::task::block_on(async {});
         let opened = asked(&calls, "openView");
-        assert_eq!((opened.len(), opened[0]["id"].clone(), opened[0]["args"].clone()), (1, json!("artifact"), json!({ "url": page, "account": { "name": "work" } })), "{opened:?}");
+        assert_eq!((opened.len(), opened[0]["id"].clone(), opened[0]["args"].clone()), (1, json!("browser"), json!({ "url": page, "profile": { "partition": "work", "account": "work" }, "once": true })), "{opened:?}");
         // Any other link goes where Claude Code would have sent it.
-        crate::artifact::open_authorize("https://example.com/", json!(null));
+        crate::artifact::open_authorize("https://example.com/", &json!(null));
         assert_eq!(asked(&calls, "openUrl"), [json!({ "url": "https://example.com/" })]);
     }
 

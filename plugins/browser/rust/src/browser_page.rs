@@ -5,6 +5,7 @@
 use crate::{
     address::resolve,
     agent_page,
+    claude_ai::{self, Artifact},
     downloads::{Download, Downloads},
     extension::{Staged, dialog_for},
     pane_chrome,
@@ -18,12 +19,12 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use wings_plugin::{
     downloads,
-    host::{self, Stage},
+    host::{self, AccountChoice, Stage},
     messages,
     task::spawn,
     ui::{
         Choice, Combobox, ExtensionButton, Node, WebDownload, WebPopup, WebState, actions as dialog_actions, badge, bar, button, combobox_submit, dialog, icon, icon_button, icons, image, menu,
-        meter, muted, notice, page_with, row, section_label, slot, small, stack, tab as strip_tab, tab_group, text, text_input, title, toast, web_certificate, web_download, web_extension_action, web_find,
+        muted, notice, page_with, row, slot, stack, tab as strip_tab, tab_group, text, text_input, title, toast, web_certificate, web_download, web_extension_action, web_find,
         web_inspect, web_stop_find, web_view, web_zoom, WebFind,
     },
 };
@@ -58,6 +59,10 @@ pub(crate) struct Page {
     /// they aren't written over).
     saved: Option<Value>,
     restored: bool,
+    /// What the page was opened with again before its saved tabs were read.
+    waiting: Vec<OpenArgs>,
+    /// The Claude accounts, whose profiles a page can be opened in.
+    pub accounts: Vec<AccountChoice>,
 }
 
 /// What a change of a tab's view state asks the page to do.
@@ -113,7 +118,7 @@ impl Page {
         let finished = !new.loading && new.error.is_none() && !new.url.is_empty();
         if finished && tab.recorded != (new.url.clone(), new.title.clone()) {
             tab.recorded = (new.url.clone(), new.title.clone());
-            effects.record = Some(tab.recorded.clone());
+            effects.record = (!(tab.once && new.url == tab.start)).then(|| tab.recorded.clone());
         }
         tab.state = new;
         if shown {
@@ -153,10 +158,38 @@ impl Page {
         self.tabs.args_seen = sig;
         if args.url.is_some() || args.group.is_some() {
             let group = args.group.as_ref().map(|(key, name)| (key.as_str(), name.as_str()));
-            let id = self.tabs.open_with(group, args.url.as_deref(), args.profile.clone());
-            if group.is_none() {
-                self.tabs.activate(&id);
-            }
+            self.tabs.open_with(group, args.url.as_deref(), args.profile.clone());
+            self.mark(args);
+        }
+    }
+
+    /// The page, open already, was opened again: a tab of the person's own at the address and in the profile comes forward, or
+    /// a new one opens. An empty tab it is left with takes the address.
+    fn opened_again(&mut self, args: OpenArgs) {
+        if !self.restored {
+            return self.waiting.push(args);
+        }
+        let Some(url) = args.url.as_deref() else { return };
+        let there = self.tabs.list.iter().find(|tab| tab.group.is_none() && !tab.blank && tab.url() == url && tab.profile == args.profile).map(|tab| tab.id.clone());
+        if let Some(there) = there {
+            return self.tabs.activate(&there);
+        }
+        let empty = self.tabs.active_tab();
+        if empty.blank && empty.typed.is_none() {
+            let id = empty.id.clone();
+            self.tabs.active_mut().profile.clone_from(&args.profile);
+            self.tabs.send(&id, "load", Some(url));
+        } else {
+            self.tabs.open_with(None, Some(url), args.profile.clone());
+        }
+        self.mark(&args);
+    }
+
+    /// Keeps with the tab just opened, the one shown, what else its args say of it.
+    fn mark(&mut self, args: &OpenArgs) {
+        if args.group.is_none() {
+            let tab = self.tabs.active_mut();
+            (tab.artifact, tab.once) = (args.artifact.clone(), args.once);
         }
     }
 }
@@ -166,8 +199,12 @@ impl Page {
 struct OpenArgs {
     url: Option<String>,
     group: Option<(String, String)>,
-    /// The browser profile of the agent's Claude account, which its tabs keep their cookies in.
+    /// The profile the page opens in: the agent's Claude account's, or the one the plugin that opens it names.
     profile: Option<Profile>,
+    /// It is an artifact, with the page of the chat that opens it, if any.
+    artifact: Option<Artifact>,
+    /// The address works once (a sign-in's).
+    once: bool,
     /// Whether it was opened for a chat (`for`), to show beside it.
     for_chat: bool,
 }
@@ -177,16 +214,22 @@ impl OpenArgs {
         let engine = settings::engine().get();
         let Some(args) = args else { return Self::default() };
         let key = args["group"]["key"].as_str().filter(|key| !key.is_empty());
+        let url = args["url"].as_str().and_then(|url| resolve(url, engine));
         Self {
-            url: args["url"].as_str().and_then(|url| resolve(url, engine)),
+            artifact: url.as_deref().filter(|_| args["artifact"].is_object()).map(|url| Artifact::new(args["artifact"]["chat"].as_str().map(str::to_owned), url)),
+            once: args["once"] == true,
+            url,
             group: key.map(|key| (key.to_owned(), args["group"]["name"].as_str().unwrap_or("Agent").to_owned())),
-            profile: key.and_then(|_| agent_page::profile_of(&args["group"])),
+            profile: key.and_then(|_| agent_page::profile_of(&args["group"])).or_else(|| Profile::from_json(&args["profile"])),
             for_chat: args["for"].as_str().is_some_and(|chat| !chat.is_empty()),
         }
     }
 
     fn signature(&self) -> String {
-        format!("{}|{}", self.group.as_ref().map(|(key, _)| key.as_str()).unwrap_or_default(), self.url.as_deref().unwrap_or_default())
+        let profile = self.profile.as_ref().filter(|_| self.group.is_none()).map(|profile| format!("|{}", profile.partition)).unwrap_or_default();
+        // An address that works once isn't kept, not even here.
+        let url = self.url.as_deref().filter(|_| !self.once).unwrap_or_default();
+        format!("{}|{url}{profile}", self.group.as_ref().map(|(key, _)| key.as_str()).unwrap_or_default())
     }
 }
 
@@ -295,8 +338,12 @@ fn select_tab(id: &str) {
     look_again();
 }
 
+/// A new tab in the profile of the one shown.
 fn new_tab() {
-    with(|page| page.tabs.open(None, None));
+    with(|page| {
+        let profile = page.active().profile.clone();
+        page.tabs.open_with(None, None, profile)
+    });
     tabs_changed();
     look_again();
 }
@@ -323,14 +370,17 @@ fn site_name(url: &str) -> Option<String> {
 /// only does it right after a click, so this runs in the click of the dialog's button.
 fn clear_site(tab: String, url: String) {
     let name = site_name(&url).unwrap_or_default();
-    with(|page| {
-        if let Some(tab) = page.tabs.get_mut(&tab) {
-            tab.clearing_site = None;
-        }
+    let profile = with(|page| {
         page.cleared = None;
+        let tab = page.tabs.get_mut(&tab)?;
+        tab.clearing_site = None;
+        tab.profile.clone()
     });
     spawn(async move {
-        let result = host::web_data_clear_site(&url).await;
+        let result = match &profile {
+            Some(profile) => host::web_data_clear_site_in(&profile.partition, &url).await,
+            None => host::web_data_clear_site(&url).await,
+        };
         with(|page| match result {
             Ok(_) => {
                 page.tabs.send(&tab, "reload", None);
@@ -360,7 +410,26 @@ fn lending_items(page: &Page, tab: &Tab) -> Vec<Node> {
     page.tabs.groups.iter().map(give).collect()
 }
 
-fn site_menu(page: &Page, tab: &Tab) -> Option<Node> {
+/// Opens the shown page in another profile: as a tab of its own beside it, or an empty tab takes the profile.
+pub(crate) fn open_in_profile(profile: Option<Profile>) {
+    with(|page| {
+        let tab = page.tabs.active_mut();
+        if tab.blank {
+            tab.profile = profile;
+            return;
+        }
+        let url = tab.kept_url().to_owned();
+        page.tabs.open_with(None, Some(&url), profile);
+    });
+    tabs_changed();
+}
+
+/// The most extensions with a button of their own in the pane's address row. The others are in its More menu: a row of them left
+/// the address no room.
+const PANE_EXTENSIONS: usize = 2;
+
+/// The More menu. In the pane it has what its narrow row leaves out too.
+fn site_menu(page: &Page, tab: &Tab, pane: bool) -> Option<Node> {
     let (asked, id) = (tab.state.url.clone(), tab.id.clone());
     let lending = lending_items(page, tab);
     let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More").prop("title", "More").child(wings_plugin::ui::icon(24, 2.0, &icons::ELLIPSIS).prop("size", 16));
@@ -373,7 +442,13 @@ fn site_menu(page: &Page, tab: &Tab) -> Option<Node> {
             }
         })).text(format!("Clear data for {name}"))
     });
-    let items: Vec<Node> = inspect.into_iter().chain(clear).chain(lending).collect();
+    let forward = (pane && tab.state.can_go_forward).then(|| Node::new("Button").key("forward").on("onClick", |_| command("forward")).text("Forward"));
+    let settings = pane.then(|| Node::new("Button").key("settings").on("onClick", |_| drop(host::open_settings())).text("Browser settings"));
+    let extensions = tab.state.extensions.iter().skip(if pane { PANE_EXTENSIONS } else { usize::MAX }).map(|extension| {
+        let (id, said) = (extension.id.clone(), if extension.label.is_empty() { &extension.name } else { &extension.label });
+        Node::new("Button").key(format!("extension-{id}")).on("onClick", move |_| open_extension(&id)).disabled(!extension.enabled).text(said.as_str())
+    });
+    let items: Vec<Node> = forward.into_iter().chain(extensions).chain(inspect).chain(clear).chain(lending).chain(settings).collect();
     (!items.is_empty()).then(|| menu(trigger, items, true))
 }
 
@@ -606,6 +681,21 @@ fn emulated_words(set: &Value, mocked: usize, logged: usize) -> String {
     words.join(", ")
 }
 
+/// Over a claude.ai page in WebKit: what is in the way of its sign-in, and the way out, or Browser settings to download Chromium
+/// first.
+fn webkit_notice() -> Node {
+    let switch = || {
+        spawn(async {
+            if host::web_engine_use("chromium").await.is_err() {
+                drop(host::open_settings());
+            }
+        });
+    };
+    let words = text("claude.ai's sign-in works only with the Chromium engine.").prop("grow", true);
+    let line = row().prop("gap", "s").prop("align", "center").child(words).child(button("Use Chromium", "secondary", false, switch).size("sm"));
+    Node::new("Notice").prop("tone", "warn").child(line)
+}
+
 /// What the person has to choose when the site's certificate isn't valid: a notice that names the site and the reason, with
 /// Go back and "Proceed to <site> (unsafe)". Never chosen for them: only these two buttons send the choice.
 fn certificate_notice(site: &str, reason: &str) -> Node {
@@ -666,6 +756,10 @@ fn typed(text: String) {
 }
 
 fn state(id: &str, new: WebState) {
+    if claude_ai::went_to_chat(id, &new) {
+        return;
+    }
+    claude_ai::note_signed_in(with(|page| page.tabs.get(id).and_then(|tab| tab.profile.clone())).as_ref(), &new);
     let effects = with(|page| page.apply(id, new));
     agent_page::changed();
     if let Some(title) = effects.title {
@@ -801,6 +895,9 @@ fn popup_opened(opener: &str, popup: WebPopup) {
             }
         });
         agent_page::changed();
+        return;
+    }
+    if claude_ai::opened_chat(opener, &popup.url) {
         return;
     }
     if with(|page| page.tabs.open_from(opener, &popup.url, popup.popup, popup.background)).is_some() {
@@ -953,7 +1050,7 @@ fn open_from_start(url: &str) {
     with(|page| page.send_active("load", Some(url)));
 }
 
-/// The strip above the toolbar, on one line: each agent's group, its label in a tone of its own and then its tabs, which a
+/// The strip above the address, on one line: each agent's group, its label in a tone of its own and then its tabs, which a
 /// click on the label folds, then the person's own tabs, then New tab.
 fn tab_strip(page: &Page) -> Node {
     const TONES: [&str; 4] = ["info", "accent", "success", "warning"];
@@ -1007,14 +1104,14 @@ const ARROW_LEFT: [&str; 2] = ["m12 19-7-7 7-7", "M19 12H5"];
 /// The width under which the opener bar's chip and button take a line each.
 const OPENER_BAR_NARROW: f64 = 380.0;
 
-/// The line over the toolbar of Claude's page shown as a tab of its own: the chip of the chat it belongs to, and Back beside the
+/// The line over the toolbar of a chat's Browser shown as a tab of its own: the chip of the chat it belongs to, and Back beside the
 /// chat. A line of its own, so the address keeps the toolbar's width in a narrow tab.
 fn opener_bar(chat: &str, working: bool) -> Node {
     let back = || {
         button("Back beside the chat", "outline", false, || drop(host::move_beside_opener()))
             .size("sm")
             .prop("label", "Back beside the chat")
-            .prop("title", "Put Claude's browser back in the pane beside its chat, and go to the chat")
+            .prop("title", "Put the Browser back in the pane beside its chat, and go to the chat")
             .key("back-beside")
     };
     let line = row().prop("gap", "s").prop("align", "center").prop("justify", "between").child(chat_chip(chat, working)).child(back());
@@ -1023,7 +1120,7 @@ fn opener_bar(chat: &str, working: bool) -> Node {
     bar("bottom", [wings_plugin::ui::by_width(OPENER_BAR_NARROW, line, stacked)]).key("opener-bar")
 }
 
-/// The chat this page is Claude's browser for: its title, after its working spinner while Claude works there (drawn in the
+/// The chat this page was opened beside: its title, after its working spinner while Claude works there (drawn in the
 /// app's layer, so a step never draws the page). A click goes to the chat and leaves the page here.
 fn chat_chip(chat: &str, working: bool) -> Node {
     let mark = if working { wings_plugin::ui::spinner() } else { icon(24, 2.0, &ARROW_LEFT).prop("size", 12) };
@@ -1031,7 +1128,7 @@ fn chat_chip(chat: &str, working: bool) -> Node {
         .prop("variant", "secondary")
         .prop("size", "sm")
         .prop("label", format!("Go to {chat}"))
-        .prop("title", format!("Go to the chat this is Claude's browser for: {chat}"))
+        .prop("title", format!("Go to the chat this Browser was opened beside: {chat}"))
         .on("onClick", |_| drop(host::show_opener()))
         .child(row().prop("gap", "xs").prop("align", "center").child(mark).child(text(chat).prop("size", "small").prop("truncate", true)))
         .key("chat-chip")
@@ -1053,11 +1150,14 @@ fn view() -> Vec<Node> {
             .child(icon_button("Back", &icons::CHEVRON_LEFT, || command("back")).disabled(!state.can_go_back))
             .child(icon_button("Forward", &icons::CHEVRON_RIGHT, || command("forward")).disabled(!state.can_go_forward))
             .child(if state.loading { icon_button("Stop", &icons::CLOSE, || command("stop")) } else { icon_button("Reload", &icons::REFRESH_CW, || command("reload")) })
-            .child(stack().prop("grow", true).child(address(tab)));
+            .child(stack().prop("grow", true).child(address(tab)))
+            .child(pane_chrome::profile_menu(tab, &page.accounts));
+        let store = || tab.store.then(|| button("Add to Wings", "secondary", page.busy, stage_store).size("sm"));
+        let zoomed = || (state.zoom != 100 && state.zoom != 0 && !tab.blank).then(|| Node::new("Button").key("zoom").prop("variant", "ghost").prop("size", "sm").prop("label", format!("{}%", state.zoom)).prop("title", "Reset zoom").on("onClick", |_| zoom("reset")).text(format!("{}%", state.zoom)));
         let actions = row()
             .prop("gap", "s")
             .prop("align", "center")
-            .maybe(tab.store.then(|| button("Add to Wings", "secondary", page.busy, stage_store).size("sm")))
+            .maybe(store())
             .children(state.extensions.iter().map(extension_button))
             .maybe(downloads_button(&page))
             .maybe((!agent_page::opened_for()).then(|| {
@@ -1067,17 +1167,24 @@ fn view() -> Vec<Node> {
                     icon_button("Pop out into a window", &icons::EXTERNAL_LINK, agent_page::pop_button_action)
                 }
             }))
-            .maybe((state.zoom != 100 && state.zoom != 0 && !tab.blank).then(|| Node::new("Button").key("zoom").prop("variant", "ghost").prop("size", "sm").prop("label", format!("{}%", state.zoom)).prop("title", "Reset zoom").on("onClick", |_| zoom("reset")).text(format!("{}%", state.zoom))))
-            .maybe(site_menu(&page, tab))
+            .maybe(zoomed())
+            .maybe(site_menu(&page, tab, false))
             .child(icon_button("Browser settings", &icons::SETTINGS, || drop(host::open_settings())));
         let problem = if tab.staged.is_none() { page.problem.as_deref() } else { None };
-        // Drawn in its chat's pane, the page has the board's address row in place of the strip and the toolbar.
-        let pane = agent_page::in_pane() && !tab.blank;
+        // Drawn in its chat's pane, the page has a narrower address row in place of the toolbar.
+        let pane = agent_page::in_pane();
+        let chrome = if pane {
+            let rest = store().into_iter().chain(state.extensions.iter().take(PANE_EXTENSIONS).map(extension_button)).chain(downloads_button(&page)).chain(zoomed()).chain(site_menu(&page, tab, true));
+            pane_chrome::address_row(tab, &page.accounts, address(tab), rest)
+        } else {
+            Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions))
+        };
         let top = [
             opener.as_ref().map(|(chat, working)| opener_bar(chat, *working)),
-            (!pane && !(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
-            Some(if pane { pane_chrome::address_row(tab, || downloads_button(&page)) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
+            Some(if pane { pane_chrome::strip(tab_strip(&page)) } else { tab_strip(&page) }),
+            Some(chrome),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
+            crate::claude_ai::stuck_in_webkit(state).then(|| inset("webkit", webkit_notice())),
             state.auth.as_deref().map(|site| inset("auth", notice("info", format!("{site} asks for a name and a password: answer in the sheet over this window.")))),
             state.error.as_deref().filter(|_| state.certificate.is_none()).map(|error| inset("error", notice("danger", error))),
             find_bar(tab),
@@ -1100,7 +1207,7 @@ fn view() -> Vec<Node> {
         }
         let dialog = tab.staged.as_ref().map(|staged| dialog_for(staged, page.busy, page.problem.as_deref(), cancel, add));
         let ask = tab.clearing_site.as_deref().map(|url| clear_site_dialog(tab, url));
-        let foot = pane.then(|| pane_chrome::foot(tab.taken_over));
+        let foot = (pane && tab.group.is_some()).then(|| pane_chrome::foot(tab.taken_over));
         vec![page_with(top.into_iter().flatten(), webs.chain(foot).chain(list).chain(dialog).chain(ask)).toasts(toasts).shortcuts(&SHORTCUTS, shortcut).keeps_page_keys(&PAGE_KEYS).on_text_scale(zoom)]
     })
 }
@@ -1114,6 +1221,15 @@ pub fn start() {
         *page = Page::fresh_with(opened.url.as_deref(), group, opened.profile.clone());
         page.tabs.args_seen = opened.signature();
         page.tabs.blank_profile = opened.profile.clone().filter(|_| opened.for_chat);
+        page.mark(&opened);
+    });
+    host::on_view_args(|args| {
+        with(|page| page.opened_again(OpenArgs::from(Some(args))));
+        tabs_changed();
+    });
+    spawn(async {
+        let accounts = host::accounts().await.unwrap_or_default();
+        with(|page| page.accounts = accounts);
     });
     host::on_panes(|list| with(|page| page.panes = list.to_vec()));
     host::on_focus(|focused| {
@@ -1132,6 +1248,9 @@ pub fn start() {
                 page.open_args(&opened);
             }
             page.restored = true;
+            for args in std::mem::take(&mut page.waiting) {
+                page.opened_again(args);
+            }
         });
         tabs_changed();
     });
@@ -1216,7 +1335,7 @@ mod tests {
         }
         only(None);
         let now = drawn();
-        assert!(!now.contains("Clear data for") && !now.contains("\"Menu\""), "{now}");
+        assert!(!now.contains("Clear data for") && !now.contains("\"More\""), "{now}");
     }
 
     #[test]
@@ -1232,6 +1351,11 @@ mod tests {
         wings_plugin::host::testing::settle();
         assert_eq!(*asked.borrow(), [("webData".to_owned(), serde_json::json!({ "action": "clearSite", "url": "https://app.example.com/inbox?x=1" }))]);
         assert!(shown(|tab| tab.commands.iter().any(|command| command["action"] == "reload")));
+        // In an account's profile, only that profile's goes.
+        with(|page| page.tabs.active_mut().profile = Some(Profile::of_account(Some("Work"))));
+        clear_site("t1".into(), "https://app.example.com/".into());
+        wings_plugin::host::testing::settle();
+        assert_eq!(asked.borrow().last().unwrap().1["partition"], "work");
         let now = drawn();
         assert!(now.contains("\"Toast\"") && now.contains("Cleared the data of app.example.com.") && now.contains("success"), "{now}");
     }
@@ -1601,6 +1725,30 @@ mod tests {
         assert!(!drawn().contains("Inspect"), "WebKit's inspector is Safari's");
     }
 
+    /// claude.ai kept asking whether you're human in WebKit, and nothing said why.
+    #[test]
+    fn claude_ai_in_webkit_offers_chromium_and_its_settings_when_it_isnt_downloaded() {
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = asked.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params["kind"].clone()));
+            if method == "webEngine" { Err("Chromium isn't downloaded".into()) } else { Ok(Value::Null) }
+        });
+        only(Some("https://claude.ai/login"));
+        let on = |engine: &str, url: &str| {
+            with(|page| page.tabs.active_mut().state = WebState { engine: engine.into(), ..loaded(url, "") });
+            drawn().contains("Use Chromium")
+        };
+        assert!(!on("chromium", "https://claude.ai/login") && !on("webkit", "https://example.com/") && on("webkit", "https://claude.ai/login"));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let switch = button_saying(&tree, "Use Chromium").unwrap()["props"]["onClick"].as_str().unwrap().to_owned();
+        asked.borrow_mut().clear();
+        assert!(handlers.call(&switch, &Value::Null));
+        wings_plugin::host::testing::settle();
+        let methods: Vec<String> = asked.borrow().iter().map(|(method, _)| method.clone()).collect();
+        assert_eq!(methods, ["webEngine", "openSettings"]);
+    }
+
     #[test]
     fn the_toolbar_has_a_button_for_each_extension_with_its_icon_and_badge_and_a_click_names_it() {
         let extension = |id: &str, name: &str, icon: Option<&str>, badge: &str, enabled: bool| ExtensionButton {
@@ -1810,17 +1958,13 @@ mod tests {
     }
 
     #[test]
-    fn a_page_opened_for_an_agent_has_no_pop_out_and_no_strip_while_it_has_the_one_tab() {
+    fn a_page_opened_for_a_chat_has_no_pop_out() {
         only(Some("https://a.com/"));
         let drawn = wings_plugin::ui::export(view()).0.to_string();
         assert!(drawn.contains("Pop out into a window") && drawn.contains("\"TabStrip\""), "{drawn}");
         agent_page::start(Some(&json!({ "url": "https://a.com/", "for": "tab-12" })));
         let drawn = wings_plugin::ui::export(view()).0.to_string();
-        assert!(!drawn.contains("Pop out into a window") && !drawn.contains("Put back in a tab") && !drawn.contains("\"TabStrip\""), "{drawn}");
-        with(|page| {
-            page.tabs.open(Some(("ses-a", "Fix login bug")), Some("https://b.com/"));
-        });
-        assert!(wings_plugin::ui::export(view()).0.to_string().contains("\"TabStrip\""), "a second tab brings the strip back");
+        assert!(!drawn.contains("Pop out into a window") && !drawn.contains("Put back in a tab") && drawn.contains("\"TabStrip\""), "{drawn}");
     }
 
     /// The person's tab t1 at a.com, an agent's group "Fix login bug" with a tab at b.com, another agent's "Write docs" with one
@@ -1950,7 +2094,7 @@ mod tests {
 
     #[test]
     fn a_restored_page_opens_a_new_address_as_one_more_tab_in_its_group_but_not_the_one_it_opened_with_before() {
-        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())), profile: None, for_chat: false };
+        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())), profile: None, for_chat: false, artifact: None, once: false };
         let first = args("https://a.com/", None);
         let mut page = Page::fresh(first.url.as_deref(), None);
         page.tabs.args_seen = first.signature();
@@ -2038,8 +2182,8 @@ mod tests {
         assert_eq!(partition_of(&own), None);
     }
 
-    /// An agent's page drawn in its chat's pane has the board's address row with the profile chip and a foot, not the toolbar;
-    /// drawn as a page of its own, or before Wings says, it has the toolbar.
+    /// In its chat's pane the page has its tabs, the address row with the profile, and under an agent's tab a foot. As a page of
+    /// its own, or before Wings says, it has the toolbar.
     #[test]
     fn a_page_placed_in_a_pane_draws_the_address_row_and_footer_not_the_toolbar() {
         only(None);
@@ -2055,10 +2199,9 @@ mod tests {
         let (tree, handlers) = wings_plugin::ui::export(view());
         assert_eq!(kinds(&tree), (0, true, true), "in the pane: the address row and the foot");
         let shown = tree.to_string();
-        for words in ["staging.acme.dev/cart", "Work profile", "Claude is on this page", "Claude's own browser profile for your Work account. Your sign-ins in the Browser aren't shared with it."] {
+        for words in ["staging.acme.dev/cart", "Work profile", "Claude is on this page", "Work profile: the sign-ins you, the chat and Claude's tabs share on your Work account.", "TabStrip"] {
             assert!(shown.contains(words), "{words}: {shown}");
         }
-        assert!(!shown.contains("Forward") && !shown.contains("TabStrip"));
         // Taking over changes the words and the button, and giving back changes them again.
         let take = button_saying(&tree, "Take over").expect("Take over")["props"]["onClick"].as_str().unwrap().to_owned();
         assert!(handlers.call(&take, &Value::Null));
@@ -2067,6 +2210,9 @@ mod tests {
         let give = button_saying(&tree, "Give back to Claude").expect("Give back")["props"]["onClick"].as_str().unwrap().to_owned();
         assert!(handlers.call(&give, &Value::Null));
         assert!(wings_plugin::ui::export(view()).0.to_string().contains("Claude is on this page"));
+        // The person's own tab there has nobody else on it.
+        with(|page| page.tabs.open(None, Some("https://mine.example/")));
+        assert_eq!(kinds(&wings_plugin::ui::export(view()).0), (0, true, false));
     }
 
     /// In a chat's pane the address row has the extensions' buttons the toolbar has, so the person can open their password
@@ -2087,29 +2233,67 @@ mod tests {
         assert_eq!((sent, opening.is_some()), (opening.map(|token| web_extension_action("e1", token)), true));
     }
 
-    /// In a narrow pane the profile chip and the extensions' buttons squeezed the address to a few letters: under 352 points
-    /// the row puts them on a line under the address, which keeps Reload beside it.
+    /// Every link from a plugin opened a Browser page of its own, and a new tab in the chat's profile was in Main.
     #[test]
-    fn a_narrow_pane_puts_the_chip_and_buttons_on_a_line_under_the_address() {
+    fn a_page_opened_again_opens_the_address_as_a_tab_in_its_profile() {
+        only(Some("https://mine.example/"));
+        let again = |args: Value| with(|page| page.opened_again(OpenArgs::from(Some(&args))));
+        let home = json!({ "url": "https://claude.ai/", "profile": { "partition": "work", "account": "Work" } });
+        again(home.clone());
+        assert!(with(|page| page.tabs.list.len()) == 1, "kept until the saved tabs are read");
+        with(|page| {
+            page.restored = true;
+            std::mem::take(&mut page.waiting).into_iter().for_each(|args| page.opened_again(args));
+        });
+        let opened = with(|page| page.active_id());
+        assert_eq!((partition_of(&opened).as_deref(), with(|page| page.tabs.list.len())), (Some("work"), 2));
+        // The same address in the same profile comes forward, in another it is another tab.
+        with(|page| page.tabs.activate("t1"));
+        again(home);
+        assert_eq!(with(|page| (page.active_id(), page.tabs.list.len())), (opened, 2));
+        again(json!({ "url": "https://claude.ai/" }));
+        assert_eq!((shown(|tab| tab.profile.clone()), with(|page| page.tabs.list.len())), (None, 3));
+        // An empty tab takes the address, and a new tab the profile of the one shown.
+        open_in_profile(Some(profile(None)));
+        new_tab();
+        assert_eq!(shown(|tab| (tab.blank, tab.profile.clone())), (true, Some(profile(None))));
+        let tabs = with(|page| page.tabs.list.len());
+        again(json!({ "url": "http://localhost:5173/" }));
+        assert_eq!((shown(|tab| (tab.start.clone(), tab.profile.clone())), with(|page| page.tabs.list.len())), (("http://localhost:5173/".into(), None), tabs));
+    }
+
+    /// Claude Code's sign-in address works once and carries its sign-in: it stays out of the saved tabs, history and Reopen.
+    #[test]
+    fn an_address_that_works_once_is_never_kept() {
         only(None);
-        let tab = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://staging.acme.dev/sign-in"), Some(profile(Some("work")))));
-        let vault = ExtensionButton { id: "e1".into(), name: "Bitwarden".into(), label: "Bitwarden".into(), icon: None, badge: String::new(), enabled: true };
-        with(|page| page.tabs.get_mut(&tab).unwrap().state = WebState { extensions: vec![vault], ..loaded("https://staging.acme.dev/sign-in", "Sign in") });
-        with(|page| page.tabs.activate(&tab));
-        agent_page::set_opened_for_test("tab-7", "pane");
-        let (tree, _) = wings_plugin::ui::export(view());
-        let mut fits = Vec::new();
-        all(&tree, "ByWidth", &mut fits);
-        let [fit] = fits[..] else { panic!("one ByWidth in the pane: {tree}") };
-        assert_eq!(fit["props"]["below"], 352.0);
-        let narrow = fit["children"].as_array().unwrap().iter().find(|slot| slot["props"]["name"] == "narrow").expect("a narrow layout");
-        let mut stacks = Vec::new();
-        all(narrow, "Stack", &mut stacks);
-        let lines = stacks[0]["children"].as_array().unwrap();
-        let (first, second) = (lines[0].to_string(), lines[1].to_string());
-        assert!(first.contains("staging.acme.dev/sign-in") && button_named(&lines[0], "Reload").is_some(), "line 1: {first}");
-        assert!(!first.contains("Work profile") && button_named(&lines[0], "Bitwarden").is_none(), "line 1: {first}");
-        assert!(second.contains("Work profile") && button_named(&lines[1], "Bitwarden").is_some(), "line 2: {second}");
+        let url = "https://claude.ai/oauth/authorize?code=true&state=xyz";
+        with(|page| {
+            page.restored = true;
+            page.opened_again(OpenArgs::from(Some(&json!({ "url": url, "once": true, "profile": { "partition": "work", "account": "Work" } }))));
+        });
+        assert_eq!(shown(|tab| tab.url().to_owned()), url);
+        let id = with(|page| page.active_id());
+        assert_eq!(with(|page| page.apply(&id, loaded(url, "Authorize"))).record, None);
+        assert!(!with(|page| page.tabs.snapshot()).to_string().contains("authorize"));
+        close_tab(&id);
+        assert_eq!(with(|page| page.tabs.closed.clone()), [("https://claude.ai/".to_owned(), Some(profile(Some("Work"))))]);
+    }
+
+    /// The profile's menu names Main and each account, and opens the page in the one picked.
+    #[test]
+    fn the_profile_menu_opens_the_page_in_another_profile() {
+        only(Some("https://mine.example/"));
+        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.into()), signed_in: true, current: false };
+        with(|page| page.accounts = vec![account(None, "you@example.com"), account(Some("work"), "you@work.example")]);
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let drawn = tree.to_string();
+        for words in ["Main profile", "Open this page in", "Your own browsing", "Claude account you@work.example", "Manage profiles"] {
+            assert!(drawn.contains(words), "{words}: {drawn}");
+        }
+        let work = button_saying(&tree, "Work").expect("Work")["props"]["onClick"].as_str().unwrap().to_owned();
+        assert!(handlers.call(&work, &Value::Null));
+        assert_eq!(shown(|tab| (tab.start.clone(), tab.profile.clone())), ("https://mine.example/".into(), Some(profile(Some("work")))));
+        assert_eq!(with(|page| page.tabs.list.len()), 2, "the page stays open in the one it was in");
     }
 
     /// Claude's page moves between its chat's pane and a tab of its own from its own buttons: Own tab in the pane's address row;
@@ -2133,17 +2317,18 @@ mod tests {
         };
         agent_page::set_opened_for_test("tab-7", "pane");
         let (tree, handlers) = wings_plugin::ui::export(view());
-        click(&tree, &handlers, "Own tab");
+        click(&tree, &handlers, "Expand to a full tab");
+        click(&tree, &handlers, "Close");
         agent_page::set_opened_for_test("tab-7", "page");
         agent_page::set_opener_for_test(json!({ "title": "Fix the orders table", "state": "working" }));
         let (tree, handlers) = wings_plugin::ui::export(view());
-        assert!(button_named(&tree, "Own tab").is_none(), "a tab of its own already");
+        assert!(button_named(&tree, "Expand to a full tab").is_none(), "a tab of its own already");
         let chip = button_named(&tree, "Go to Fix the orders table").unwrap_or_else(|| panic!("no chip: {tree}"));
         assert_eq!(all_of(chip, "Spinner"), 1, "the chat works: {chip}");
         click(&tree, &handlers, "Go to Fix the orders table");
         click(&tree, &handlers, "Back beside the chat");
         let calls: Vec<Value> = asked.borrow().iter().filter(|(method, _)| method == "placeTab").map(|(_, params)| params.clone()).collect();
-        assert_eq!(calls, [json!({ "to": "own" }), json!({ "to": "opener" }), json!({ "to": "beside" })]);
+        assert_eq!(calls, [json!({ "to": "own" }), json!({ "to": "away" }), json!({ "to": "opener" }), json!({ "to": "beside" })]);
         agent_page::set_opener_for_test(json!({ "title": "Fix the orders table", "state": "idle" }));
         assert_eq!(all_of(&wings_plugin::ui::export(view()).0, "Spinner"), 0, "no spinner while the chat rests");
         agent_page::set_opener_for_test(Value::Null);
