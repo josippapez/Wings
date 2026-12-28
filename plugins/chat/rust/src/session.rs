@@ -277,11 +277,13 @@ pub struct Task {
     pub ambient: bool,
 }
 
-/// What a command that runs in the foreground has printed so far.
+/// What a command that runs in the foreground, here or in a subagent, has printed so far.
 #[derive(Debug)]
 pub struct Printing {
-    /// Its id as a task, which Claude Code gives it about 3 seconds in.
+    /// Its id as a task, which Claude Code gives it about 3 seconds in. Empty in a subagent's page, whose chat asks for it.
     pub task: String,
+    /// The call that started the subagent it runs in.
+    pub helper: Option<String>,
     pub output: Option<Output>,
     /// A read waits for its answer, or the last one failed.
     pub asked: bool,
@@ -908,6 +910,26 @@ impl Session {
     /// What the running command `call` has printed so far, once it has printed anything.
     pub fn printed(&self, call: &str) -> Option<&Output> {
         self.printing.get(call)?.output.as_ref().filter(|output| !output.text.trim().is_empty())
+    }
+
+    /// Takes in what its chat read of the running command `call`, in a subagent's page. Nothing once the command has ended.
+    pub fn keep_printed(&mut self, call: &str, output: Output) {
+        if self.runs_command(call) {
+            self.printing.insert(call.to_owned(), Printing { task: String::new(), helper: None, output: Some(output), asked: false });
+        }
+    }
+
+    /// Whether `call` is a command of this conversation that has no result yet.
+    pub(crate) fn runs_command(&self, call: &str) -> bool {
+        self.items.iter().rev().any(|item| matches!(item, Item::Tool(tool) if tool.id == call && is_command(&tool.name) && tool.output.is_none()))
+    }
+
+    /// The running command of a subagent that `line`, an answer to a read, is about: the subagent, the command's call and
+    /// what it has printed.
+    pub fn printed_in_helper(&self, line: &Value) -> Option<(&str, &str, &Output)> {
+        let task = line["response"]["request_id"].as_str()?.strip_prefix(TASK_OUTPUT)?;
+        let (call, printing) = self.printing.iter().find(|(_, printing)| printing.task == task)?;
+        Some((self.agents.of_call(printing.helper.as_deref()?)?, call, printing.output.as_ref()?))
     }
 
     /// Whether `tool` still runs: it has no result and was not cut off by the death of a Claude Code process.

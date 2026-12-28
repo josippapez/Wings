@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use claude_code_parse::{ATTACHED_MANY, ATTACHED_ONE};
 use serde_json::{Map, Value, json};
 
-use crate::session::{Item, Outgoing, Provider, Session, Tool, WriteId, encode_all};
+use crate::session::{Item, Outgoing, Output, Provider, Session, Tool, WriteId, encode_all};
 
 /// Claude Code's `task_type` for a subagent.
 const AGENT: &str = "local_agent";
@@ -132,6 +132,16 @@ pub fn show_message(session: &str, agent: &str, title: &str) -> Value {
 /// What the sidebar tells the chat to open as a tab: its subagent, popped out.
 pub fn pop_message(agent: &str, title: &str) -> Value {
     json!({ "kind": "pop", "agent": agent, "name": title })
+}
+
+/// What a subagent's page asks its chat: to read what the running commands `calls` of its subagent have printed.
+pub fn read_message(calls: &[String]) -> Value {
+    json!({ "kind": "read", "calls": calls })
+}
+
+/// What the chat answers `read_message` with, for the command `call`, each time Claude Code has said it.
+pub fn printed_message(call: &str, output: &Output) -> Value {
+    json!({ "kind": "printed", "call": call, "text": output.text, "bytes": output.bytes, "truncated": output.truncated })
 }
 
 /// The call `call` in the session's conversation or in a subagent's. A subagent's lines make no frames, so its calls are

@@ -48,6 +48,11 @@ impl Session {
                 }
                 let first = sub.items.len();
                 sub.hear_own(line);
+                for block in line["message"]["content"].as_array().into_iter().flatten() {
+                    if let Some(ended) = block["tool_use_id"].as_str() {
+                        self.printing.remove(ended);
+                    }
+                }
                 // A call of its own that auto mode blocked, run again, was retried without you.
                 if self.blocked.iter().any(|blocked| blocked.waits() && blocked.helper.as_deref() == Some(parent)) {
                     for item in sub.items.get(first..).unwrap_or_default() {
@@ -580,12 +585,11 @@ impl Session {
                 }
             }
             Event::TaskStarted { task, call } => {
-                let command = call.as_deref().and_then(|call| self.items.iter().rev().find_map(|item| match item {
-                    Item::Tool(tool) if tool.id == call => Some(is_command(&tool.name) && tool.output.is_none()),
-                    _ => None,
-                }));
-                if let (Some(true), Some(call)) = (command, &call) {
-                    self.printing.insert(call.clone(), Printing { task: task.clone(), output: None, asked: false });
+                if let Some(call) = &call {
+                    let helper = self.subagents.iter().find(|(_, sub)| sub.runs_command(call)).map(|(helper, _)| helper.clone());
+                    if helper.is_some() || self.runs_command(call) {
+                        self.printing.insert(call.clone(), Printing { task: task.clone(), helper, output: None, asked: false });
+                    }
                 }
                 // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
                 // After a restart only the transcript knows that call.

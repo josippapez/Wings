@@ -1,6 +1,6 @@
 //! What a command has printed so far, while it runs and its line is open: Claude Code is asked for its end once a second,
 //! and never while no running command is open or this page is out of sight. A command is known to Claude Code as a task about
-//! 3 seconds in (`Session::printing`), so nothing shows before that.
+//! 3 seconds in (`Session::printing`), so nothing shows before that. A subagent's page has its chat ask.
 
 use std::{
     cell::{Cell, RefCell},
@@ -8,7 +8,7 @@ use std::{
 };
 
 use wings_plugin::{
-    host, task,
+    host, pages, task,
     ui::{Node, muted, stack},
 };
 
@@ -16,6 +16,7 @@ use crate::{
     chat::{self, Chat},
     code_view,
     session::Tool,
+    subagent_tab,
 };
 
 /// How often an open command's output is read.
@@ -39,7 +40,8 @@ pub fn start_page() {
 /// What the open command `tool` has printed so far, as `view::body` shows what it printed once it ends: the same block in the
 /// same place. None for a call that doesn't run, isn't a command, or runs where the page can't ask Claude Code.
 pub fn block(tool: &Tool, c: &Chat) -> Option<Node> {
-    if !crate::session::is_command(&tool.name) || !c.session.runs(tool) || c.input.as_ref().is_none_or(|input| input.session().is_some()) {
+    let asks = subagent_tab::with(subagent_tab::Tab::asks).unwrap_or_else(|| c.input.as_ref().is_some_and(|input| input.session().is_none()));
+    if !asks || !crate::session::is_command(&tool.name) || !c.session.runs(tool) {
         return None;
     }
     DRAWN.with(|drawn| drawn.borrow_mut().push(tool.id.clone()));
@@ -80,7 +82,18 @@ pub fn follow() {
 /// Asks for the output of each open running command whose last answer has come. False when there is none to follow.
 fn read() -> bool {
     let open = DRAWN.with(|drawn| drawn.borrow().clone());
-    let (asked, input) = chat::with(|c| (c.session.read_printing(&open), c.input.clone()));
+    if let Some(chat) = subagent_tab::with(|tab| crate::subagents::chat_page(&tab.session)) {
+        if !open.is_empty() {
+            drop(pages::tell(&chat, &crate::subagents::read_message(&open), false));
+        }
+        return !open.is_empty();
+    }
+    read_for(&open)
+}
+
+/// Asks Claude Code for the output of those of `calls` whose last answer has come. False when it knows none of them.
+pub fn read_for(calls: &[String]) -> bool {
+    let (asked, input) = chat::with(|c| (c.session.read_printing(calls), c.input.clone()));
     let (Some(lines), Some(input)) = (asked, input) else {
         return false;
     };

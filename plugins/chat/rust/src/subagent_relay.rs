@@ -72,6 +72,12 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
         }
         return;
     }
+    // A subagent's running command is open in its page: what it prints is read for it, and passed on in `heard`.
+    if message["kind"] == "read" {
+        let calls: Vec<String> = message["calls"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        crate::live_output::read_for(&calls);
+        return;
+    }
     // A picture clicked in the subagent's sidebar, shown large over the chat.
     if message["kind"] == "picture" {
         // The subagent's page registered it with Wings, which keeps a plugin's pictures for all its pages.
@@ -139,7 +145,7 @@ fn pop(message: &Value) {
 }
 
 /// A line Claude Code printed, which goes on to the pages that show its subagent while they are open, as does what a
-/// SendMessage call in it tells a subagent. Nothing for any other line, and nothing is copied unless a page takes it.
+/// SendMessage call in it tells a subagent and what a read says its running command has printed. Nothing for any other line, and nothing is copied unless a page takes it.
 pub fn heard(line: &Value) {
     let sent = subagents::sent_with(line);
     if !sent.is_empty()
@@ -150,6 +156,16 @@ pub fn heard(line: &Value) {
                 drop(pages::tell(&name, &message, false));
             }
         }
+    }
+    let printed = chat::with(|c| {
+        let (agent, call, output) = c.session.printed_in_helper(line)?;
+        Some((c.session.id.clone()?, agent.to_owned(), subagents::printed_message(call, output)))
+    });
+    if let Some((session, agent, message)) = printed {
+        for name in RELAY.with(|relay| subagents::pages_of(&relay.borrow().names, &session, &agent)) {
+            drop(pages::tell(&name, &message, false));
+        }
+        return;
     }
     let Some(agent) = line["agent_id"].as_str() else {
         return;
@@ -371,6 +387,38 @@ mod tests {
         let lines = told_pages(&calls);
         assert_eq!(lines.len(), 1);
         assert_eq!((lines[0].0.as_str(), lines[0].1["kind"].as_str()), ("subagent-side:s1:b2c3d4e5f60718a9b", Some("line")));
+    }
+
+    /// Only the chat can ask Claude Code, so a page that shows a subagent's running command has it read the output.
+    #[test]
+    fn a_subagents_page_has_the_chat_read_what_its_running_command_prints() {
+        let calls = record();
+        two_subagents();
+        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+        chat::with(|c| c.input = Some(process.input().into()));
+        names_changed(&[subagents::tab_page("s1", "a1b2c3d4e5f60718a"), subagents::tab_page("s1", "b2c3d4e5f60718a9b")]);
+        let line = |line: Value| {
+            chat::with(|c| c.session.hear(&line));
+            heard(&line);
+        };
+        line(json!({ "type": "assistant", "parent_tool_use_id": "toolu_1", "agent_id": "a1b2c3d4e5f60718a", "uuid": "u6", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "make test" } }] } }));
+        let ask = || {
+            calls.borrow_mut().clear();
+            told(&subagents::read_message(&["b1".to_owned()]), Some("subagent:s1:a1b2c3d4e5f60718a"), false);
+            host::testing::settle();
+            calls.borrow().iter().filter(|(method, params)| method == "processWrite" && params["text"].as_str().unwrap().contains("get_task_output")).count()
+        };
+        assert_eq!(ask(), 0, "Claude Code doesn't know it as a task yet");
+        // As Claude Code prints it for a subagent's command: with no `parent_tool_use_id`.
+        line(json!({ "type": "system", "subtype": "task_started", "task_id": "t1", "tool_use_id": "b1", "parent_task_id": "a1b2c3d4e5f60718a", "is_backgrounded": false, "task_type": "local_bash" }));
+        assert_eq!((ask(), ask()), (1, 0), "one read at a time");
+        calls.borrow_mut().clear();
+        line(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "task-output-t1", "response": { "output": "one\n", "total_bytes": 4, "truncated": false, "task_id": "t1" } } }));
+        assert_eq!(told_pages(&calls), [("subagent:s1:a1b2c3d4e5f60718a".to_owned(), json!({ "kind": "printed", "call": "b1", "text": "one\n", "bytes": 4, "truncated": false }))]);
+        assert_eq!(ask(), 1);
+        line(json!({ "type": "user", "parent_tool_use_id": "toolu_1", "agent_id": "a1b2c3d4e5f60718a", "uuid": "u7", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "b1", "content": "one\ntwo" }] } }));
+        assert_eq!(ask(), 0, "it ended");
+        assert!(chat::with(|c| c.session.printing.is_empty()));
     }
 
     #[test]

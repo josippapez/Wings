@@ -19,6 +19,7 @@ const ATTACH: &str = "M12.5 6.45 7.15 11.8a3.5 3.5 0 0 1-4.95-4.95l5-5a2.33 2.33
 
 pub fn view() -> Vec<Node> {
     crate::code_view::start_page();
+    crate::live_output::start_page();
     chat::with(|c| subagent_tab::with(|tab| vec![page(c, tab)]).unwrap_or_default())
 }
 

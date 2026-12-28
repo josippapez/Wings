@@ -9,8 +9,8 @@ use serde_json::Value;
 use wings_plugin::{host, pages, task};
 
 use crate::{
-    chat, prefs,
-    session::Session,
+    chat, live_output, prefs,
+    session::{Output, Session},
     subagents::{self, Heard, Sent},
 };
 
@@ -46,6 +46,11 @@ impl Tab {
     /// Why the message box can't send now (`subagents::closed_because`).
     pub fn closed(&self) -> Option<Option<&'static str>> {
         subagents::closed_because(self.chat_open, self.state["ready"].as_bool())
+    }
+
+    /// Whether the chat can read what a running command of the subagent prints.
+    pub fn asks(&self) -> bool {
+        self.closed().is_none() && self.state["running"] == true
     }
 }
 
@@ -120,8 +125,10 @@ fn begin() {
         change(|tab| {
             tab.names = names.to_vec();
             tab.chat_open = (!tab.session.is_empty()).then(|| names.contains(&subagents::chat_page(&tab.session)));
-        })
+        });
+        live_output::follow();
     });
+    host::on_focus(|_| live_output::follow());
     pages::on_told(|message, _, _| told(message));
 }
 
@@ -179,18 +186,32 @@ fn load() {
             }
         };
         hear(|tab, session| tab.heard.load(&entries, session, &mut tab.sent));
+        live_output::follow();
     });
 }
 
-/// What the chat tells the tab: a line of the subagent's, how it stands, or that a line was too long to pass on.
+/// What the chat tells the tab: a line of the subagent's, how it stands, what its running command has printed, or that a
+/// line was too long to pass on.
 fn told(message: &Value) {
     match message["kind"].as_str() {
         Some("line") => {
             let line = message["line"].clone();
             hear(|tab, session| tab.heard.line(line, session, &mut tab.sent));
+            live_output::follow();
         }
         Some("show") => show(message),
-        Some("state") => change(|tab| tab.state = message.clone()),
+        Some("state") => {
+            change(|tab| tab.state = message.clone());
+            live_output::follow();
+        }
+        Some("printed") => {
+            let output = Output {
+                text: message["text"].as_str().unwrap_or_default().to_owned(),
+                bytes: message["bytes"].as_u64().unwrap_or_default(),
+                truncated: message["truncated"] == true,
+            };
+            chat::with(|c| c.session.keep_printed(message["call"].as_str().unwrap_or_default(), output));
+        }
         Some("refused") => {
             let sent = with(|tab| tab.sent.iter().position(|sent| message["told"] == sent.told.as_str())).flatten();
             let why = message["why"].as_str().unwrap_or_default().to_owned();
@@ -386,6 +407,58 @@ mod tests {
         assert!(chat::with(|c| c.picture.is_none()), "not in the sidebar");
         let told_chat = tells(&calls).into_iter().find(|params| params["message"]["kind"] == "picture").expect("the chat is told");
         assert_eq!((told_chat["name"].as_str(), told_chat["message"]["id"].as_str()), (Some("chat:s1"), Some("p0123456789abcdef")));
+    }
+
+    #[test]
+    fn an_open_running_command_asks_the_chat_for_what_it_prints_and_keeps_its_place_when_it_ends() {
+        let calls = record();
+        start_sidebar();
+        told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
+        wings_plugin::task::block_on(async {});
+        change(|tab| tab.chat_open = Some(true));
+        told(&json!({ "kind": "state", "ready": true, "running": true }));
+        let line = |line: Value| told(&json!({ "kind": "line", "line": line }));
+        line(json!({ "type": "assistant", "uuid": "u1", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "make test" } }] } }));
+        // The page as Wings has it a second on.
+        let second = || {
+            crate::subagent_view::view();
+            host::testing::fire_timers();
+            host::testing::settle();
+            crate::subagent_view::view().into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>()
+        };
+        let reads = || tells(&calls).iter().filter(|told| told["name"] == "chat:s1" && told["message"] == json!({ "kind": "read", "calls": ["b1"] })).count();
+        second();
+        second();
+        assert_eq!(reads(), 0, "nothing is asked while it is shut");
+        chat::with(|c| {
+            let first = c.session.items.iter().position(|item| matches!(item, crate::session::Item::Tool(_))).unwrap();
+            c.open_steps.insert(c.step_key(first));
+            c.open_outputs.insert("b1".into());
+        });
+        live_output::follow();
+        host::testing::settle();
+        assert!(second().contains("Waiting for output"));
+        assert_eq!(reads(), 1);
+        told(&json!({ "kind": "printed", "call": "b1", "text": "case 1.\n", "bytes": 8, "truncated": false }));
+        assert!(second().contains("case 1."));
+        assert_eq!(reads(), 2);
+        // Closed chat: nothing can be asked, and it asks again once it is back.
+        told(&json!({ "kind": "state", "ready": false, "running": true }));
+        second();
+        second();
+        assert_eq!(reads(), 2);
+        told(&json!({ "kind": "state", "ready": true, "running": true }));
+        host::testing::settle();
+        assert!(second().contains("case 1."));
+        assert_eq!(reads(), 3);
+        line(json!({ "type": "user", "uuid": "u2", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "b1", "content": "case 1.\ncase 2.\nTests  2 passed (2)" }] } }));
+        // An answer that comes after its end is left alone.
+        told(&json!({ "kind": "printed", "call": "b1", "text": "case 1.\n", "bytes": 8, "truncated": false }));
+        let shown = second();
+        assert!(shown.contains("case 2.") && live_output::watched("b1"), "{shown}");
+        second();
+        assert_eq!(reads(), 3, "nothing is asked once it ended");
+        assert!(chat::with(|c| c.session.printing.is_empty()));
     }
 
     #[test]

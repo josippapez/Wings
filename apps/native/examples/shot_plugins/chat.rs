@@ -3743,6 +3743,22 @@ esac"##,
         })
         .collect();
         std::fs::write(folder.join(format!("agent-{woken}.jsonl")), woken_entries).unwrap();
+        // A subagent whose command runs: opened, its newest lines show as it prints, which its chat reads for it.
+        let tester = "asa3";
+        let (tests_call, tests_title) = ("sa3", "Run the cart tests");
+        let mut runs = haiku(json!([{ "type": "tool_use", "id": "sl1", "name": "Bash", "input": { "command": "pnpm test src/cart" } }]));
+        runs["timestamp"] = json!((chrono::Utc::now() - chrono::Duration::seconds(9)).format("%Y-%m-%dT%H:%M:%S.000Z").to_string());
+        let tester_entries: String = [user("Run the cart tests and say which fail."), runs.clone()]
+            .into_iter()
+            .enumerate()
+            .map(|(n, mut entry)| {
+                entry["uuid"] = format!("sl{n}").into();
+                entry["isSidechain"] = true.into();
+                entry["agentId"] = tester.into();
+                format!("{entry}\n")
+            })
+            .collect();
+        std::fs::write(folder.join(format!("agent-{tester}.jsonl")), tester_entries).unwrap();
         // The chat that runs it: its call, Claude Code's word that it started, and the lines it printed so far.
         let started = [
             json!({ "type": "system", "subtype": "init", "session_id": SUB_SESSION, "model": "claude-opus-5-5" }),
@@ -3750,9 +3766,15 @@ esac"##,
             tool(call, "Agent", json!({ "description": title, "subagent_type": "Explore", "prompt": prompt })),
             json!({ "type": "system", "subtype": "task_started", "task_id": agent, "tool_use_id": call, "description": title, "task_type": "local_agent" }),
         ];
+        let tests = [
+            tool(tests_call, "Agent", json!({ "description": tests_title, "subagent_type": "general-purpose", "prompt": "Run the cart tests and say which fail." })),
+            json!({ "type": "system", "subtype": "task_started", "task_id": tester, "tool_use_id": tests_call, "description": tests_title, "task_type": "local_agent" }),
+            within(tests_call, runs),
+            json!({ "type": "system", "subtype": "task_started", "task_id": "bsub", "tool_use_id": "sl1", "parent_task_id": tester, "description": "pnpm test src/cart", "is_backgrounded": false, "task_type": "local_bash" }),
+        ];
         let chat_lines = opened(started.into_iter().chain(printed.iter().cloned().map(|line| within(call, line))).collect());
+        let tests_lines: Vec<serde_json::Value> = chat_lines.iter().cloned().chain(tests).collect();
         let fixture = root.join("subagent-chat.jsonl");
-        std::fs::write(&fixture, chat_lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
         let answers = root.join("answers-subagent-tab");
         let _ = std::fs::remove_dir_all(&answers);
         std::fs::create_dir_all(&answers).unwrap();
@@ -3765,24 +3787,33 @@ esac"##,
         }
         let woken_args = json!({ "subagent": { "session": SUB_SESSION, "agent": woken, "title": "Check how the cart rounds" } });
         let args = json!({ "subagent": { "session": SUB_SESSION, "agent": agent, "title": title } });
+        let tester_args = json!({ "subagent": { "session": SUB_SESSION, "agent": tester, "title": tests_title } });
         let scenes = [
             ("subagent-tab", true, false),
             ("subagent-tab-closed", false, false),
             ("subagent-sidebar", true, true),
             ("subagent-tab-woken", true, false),
             ("subagent-tab-sent", true, false),
+            ("subagent-tab-output", true, false),
             ("subagent-tab-direct", true, false),
         ];
         for (state, chat_open, sidebar) in scenes {
-            let args = if matches!(state, "subagent-tab-woken" | "subagent-tab-sent" | "subagent-tab-direct") { &woken_args } else { &args };
+            let args = if matches!(state, "subagent-tab-woken" | "subagent-tab-sent" | "subagent-tab-direct") { &woken_args } else if state == "subagent-tab-output" { &tester_args } else { &args };
             if only.as_deref().is_some_and(|only| only != state) {
                 continue;
+            }
+            let write_lines = |lines: &[serde_json::Value]| std::fs::write(&fixture, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+            write_lines(if state == "subagent-tab-output" { &tests_lines } else { &chat_lines });
+            if state == "subagent-tab-output" {
+                let printed: String = (1..=23).map(|n| format!(" ✓ src/cart/case{n:02}.test.ts (4 tests) {}ms\n", 3 + n % 7)).collect();
+                let read = answer("REQUEST_ID", json!({ "output": printed, "total_bytes": 1000, "truncated": false, "task_id": "bsub" }));
+                std::fs::write(answers.join("get_task_output"), format!("{read}\n")).unwrap();
             }
             // Last of them: from here on Claude Code has the mod that takes a message straight to a subagent.
             if state == "subagent-tab-direct" {
                 let mut lines = chat_lines.clone();
                 lines.insert(1, answer("ui-attach", json!({ "surfaces": ["desktop"] })));
-                std::fs::write(&fixture, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+                write_lines(&lines);
                 std::fs::write(answers.join("instance-wings-direct"), format!("{direct_pane}\n")).unwrap();
                 std::fs::write(answers.join("ui_input"), format!("{}\n", answer("REQUEST_ID", json!({ "handled": true, "element": "message" })))).unwrap();
             }
@@ -3825,6 +3856,7 @@ esac"##,
                     _ if state == "subagent-tab-woken" => ["Nothing else is left", "Also check whether the tests"],
                     _ if state == "subagent-tab-sent" => ["Nothing else is left", "Goes through the chat"],
                     _ if state == "subagent-tab-direct" => ["Nothing else is left", "Goes straight to the subagent"],
+                    _ if state == "subagent-tab-output" => ["Running 1 command", "Goes through the chat"],
                     (true, true) => ["Found three callers", "Pop out"],
                     (true, false) => ["Found three callers", "Goes through the chat"],
                     (false, _) => ["Found three callers", "is closed"],
@@ -3847,6 +3879,19 @@ esac"##,
                         while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
                             assert!(Instant::now() < deadline, "the call did not open on {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
                             wait(&mut cx, window, Duration::from_millis(20));
+                        }
+                    }
+                }
+                if state == "subagent-tab-output" {
+                    for (press, expected) in [("Running 1 command", "pnpm test src/cart"), ("pnpm test src/cart", "case23.test.ts")] {
+                        assert!(handle.read_with(&cx, |view, _| view.press_list_button(press)).unwrap());
+                        let deadline = Instant::now() + Duration::from_secs(30);
+                        while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
+                            assert!(Instant::now() < deadline, "the command did not show {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+                            wait(&mut cx, window, Duration::from_millis(20));
+                            if let Some(chat) = chat {
+                                wait(&mut cx, chat, Duration::from_millis(20));
+                            }
                         }
                     }
                 }
