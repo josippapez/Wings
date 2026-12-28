@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.254 · 2026-12-28
+
+- **A chat shows long texts whole**: a subagent's report, Claude's replies and thinking, a command and what it printed, and a background agent's summary were cut at 4,000 characters, some of them only once you reopened the chat. They now keep up to 200,000. An edit keeps 2,000 lines of its diff instead of 40.
+- **Long output still starts folded**: a block of more than 20 lines, and now one very long line too, shows its start or its end with a button for the rest.
+- **Chat 0.121.0** and **Claude Code 0.2.10** bring the above.
+
 ## 0.2.253 · 2026-12-27
 
 - **One Browser for everything, beside the chat**: signing in with `/login`, artifacts, links in a chat and the pages Claude opens are all tabs of the one Browser docked beside the chat, with the extensions you added, like your password manager. Expand gives it a tab of its own. Close puts it away and keeps its tabs, and the Browser button at the top of the chat brings it back. With the Browser off, pages open in your system browser.

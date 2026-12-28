@@ -35,9 +35,9 @@ use crate::{
 pub const PAGE: usize = 80;
 /// How many entries of a resumed session's transcript are read back.
 /// How many entries of a session read back the chat asks for, and how much of each string of them: a whole long session,
-/// its tool outputs cut as the conversation cuts them anyway.
+/// with as much of each output as the conversation keeps.
 pub(crate) const HISTORY_ALL: u32 = crate::session::HISTORY_ALL;
-pub(crate) const HISTORY_CUT: u32 = 4_000;
+pub(crate) const HISTORY_CUT: u32 = crate::session::OUTPUT_KEPT as u32;
 /// What a session read back is made of: your messages (those sent while Claude worked are attachments), Claude's, where a
 /// rewind cut it, its name, and what your slash commands printed (`system`).
 pub(crate) const HISTORY_KINDS: [&str; 7] = ["user", "assistant", "system", "last-prompt", "attachment:queued_command", "ai-title", "custom-title"];

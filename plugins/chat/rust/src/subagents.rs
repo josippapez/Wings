@@ -27,7 +27,7 @@ use crate::session::{Item, Outgoing, Provider, Session, Tool, WriteId, encode_al
 /// Claude Code's `task_type` for a subagent.
 const AGENT: &str = "local_agent";
 /// The most of a tool's output passed on to the tab, as much as the tab keeps of it.
-const OUTPUT_PASSED: usize = 4000;
+const OUTPUT_PASSED: usize = crate::session::OUTPUT_KEPT;
 /// A line passed on is one message between pages, which holds 64,000 characters with what goes around it.
 const LINE_MOST: usize = 60_000;
 
@@ -474,7 +474,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_subagents_lines_are_passed_on_as_its_own_with_long_output_cut() {
+    fn only_a_subagents_lines_are_passed_on_as_its_own_with_their_output_whole() {
         let lines = ran_one();
         assert_eq!(passed_line(&lines[0]), None);
         assert_eq!(passed_line(&lines[1]), None);
@@ -486,7 +486,7 @@ pub(crate) mod tests {
         long["tool_use_result"] = json!({ "file": { "content": "x".repeat(10_000) } });
         let (_, message) = passed_line(&long).unwrap();
         let output = message["line"]["message"]["content"][0]["content"].as_str().unwrap();
-        assert_eq!(output.chars().count(), OUTPUT_PASSED + 1);
+        assert_eq!(output.chars().count(), 10_000);
         assert_eq!(message["line"]["tool_use_result"], Value::Null);
         // A Read of an image: the picture is not passed on, the tab reads its transcript again, where Wings kept it.
         let mut picture = lines[4].clone();

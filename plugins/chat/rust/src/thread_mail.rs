@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// The most of a thread's last message a report carries.
-const REPORT_CHARS: usize = 4_000;
+const REPORT_CHARS: usize = 20_000;
 const HEAD: &str = "(Report from the thread \"";
 const TAIL: &str = "\" in Wings, sent through Wings.)";
 /// How much of an ask's detail its strip row shows.

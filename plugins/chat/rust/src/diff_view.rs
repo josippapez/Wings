@@ -115,7 +115,9 @@ pub fn full(key: &str, language: &str, hunks: &[Vec<Line>], look: Look, wrap: bo
 #[allow(clippy::too_many_arguments)]
 fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool, scroll: bool, head: Option<Node>) -> Node {
     let total: usize = hunks.iter().map(Vec::len).sum();
-    let open = all || code_view::is_open(key);
+    let asked = code_view::is_open(key);
+    let size = || hunks.iter().flatten().map(|line| line.text.len()).sum();
+    let open = all || (asked && code_view::take_room(size()));
     let shown = if open { total } else { total.min(code_view::FOLD_LINES) };
     let width = diff_preview::number_width(hunks);
     let mut left = shown;
@@ -153,7 +155,8 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
         (true, false) => vec![sideways(parts)],
         (false, _) => parts,
     };
-    let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
+    let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, asked)));
+    let no_room = (asked && !open).then(code_view::no_room);
     let more = (more > 0 && (open || total <= code_view::FOLD_LINES)).then(|| muted(format!("{} more", plural(more, "line"))));
     let switch = look.toggle.then(|| {
         let split = look.split;
@@ -165,7 +168,7 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
         (Some(head), switch) => Some(row().prop("gap", "s").prop("align", "center").child(head.prop("grow", true)).maybe(switch)),
     };
     // The pane's diff (`all`) sits sunk in a darker block, with one number a line; an ask's is a card with both.
-    let block = card().child(stack().prop("gap", "none").maybe(top).children(parts).maybe(more).maybe(fold));
+    let block = card().child(stack().prop("gap", "none").maybe(top).children(parts).maybe(more).maybe(no_room).maybe(fold));
     if all { block.prop("variant", "well") } else { block }
 }
 

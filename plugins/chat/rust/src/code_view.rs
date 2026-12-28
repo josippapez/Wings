@@ -4,25 +4,54 @@
 //! one, copies from the item's own text and so copies all of it. Which blocks are open is kept here, by a key the caller
 //! makes of the item and the block's place in it, so it survives the page being built again.
 
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+};
 
 use wings_plugin::{
     markdown::highlighted_code,
-    ui::{Node, button, row, stack},
+    ui::{Node, button, muted, row, stack},
 };
 
 use crate::session::first_lines;
 
 /// A block with more lines than this shows this many, and a row to open the rest.
 pub const FOLD_LINES: usize = 20;
+/// A folded block shows no more characters than this: a minified file or a JSON answer is one line of any length.
+pub const FOLD_CHARS: usize = 4_000;
+/// How many characters the opened blocks of one page show together. Wings refuses a page over 2 MB, and with it the button
+/// that shuts a block, so past this an opened block stays folded and says why.
+const OPEN_CHARS: usize = 1_000_000;
+/// What a block says that is open but has no room left.
+const NO_ROOM: &str = "Too much is open to show the rest here. Close another long block first.";
 
 thread_local! {
+    /// What is left of `OPEN_CHARS` in the page being built.
+    static ROOM: Cell<usize> = const { Cell::new(OPEN_CHARS) };
     /// The blocks opened past their first lines, by key.
     static OPEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 pub fn is_open(key: &str) -> bool {
     OPEN.with(|open| open.borrow().contains(key))
+}
+
+/// A page starts to be built: its opened blocks have all their room again.
+pub fn start_page() {
+    ROOM.set(OPEN_CHARS);
+}
+
+/// Whether the page has room for a block of `size` characters whole, which takes it.
+pub fn take_room(size: usize) -> bool {
+    let left = ROOM.get().checked_sub(size);
+    ROOM.set(left.unwrap_or(ROOM.get()));
+    left.is_some()
+}
+
+/// The line under an opened block the page has no room for.
+pub fn no_room() -> Node {
+    muted(NO_ROOM).prop("size", "small")
 }
 
 pub fn toggle(key: &str) {
@@ -50,6 +79,11 @@ pub fn label(hidden: usize, open: bool) -> String {
     }
 }
 
+/// `label` for a block cut inside a line, where a count of lines says nothing.
+fn all_label(code: &str, open: bool) -> String {
+    if open { "Show less".to_owned() } else { format!("Show all ({} characters)", wings_plugin::format::grouped(code.chars().count() as u64)) }
+}
+
 /// The row that opens and shuts the block `key`.
 pub fn toggle_row(key: &str, label: String) -> Node {
     let key = key.to_owned();
@@ -58,6 +92,9 @@ pub fn toggle_row(key: &str, label: String) -> Node {
 
 pub fn plan(code: &str, open: bool) -> Plan<'_> {
     let (head, hidden) = first_lines(code, FOLD_LINES);
+    if let Some((end, _)) = head.char_indices().nth(FOLD_CHARS) {
+        return Plan { shown: if open { code } else { &code[..end] }, row: Some(all_label(code, open)) };
+    }
     match (hidden, open) {
         (0, _) => Plan { shown: code, row: None },
         (hidden, true) => Plan { shown: code, row: Some(label(hidden, true)) },
@@ -108,17 +145,23 @@ pub fn block(key: &str, code: &str, language: &str) -> Node {
 /// `block` for what a command printed, whose end says how it went (a test run's count, the error it stopped on): folded, it
 /// shows its last `FOLD_LINES` lines, with a row over them that opens the lines before.
 pub fn tail_block(key: &str, code: &str, language: &str) -> Node {
-    let (tail, hidden) = last_lines(code, FOLD_LINES);
-    if hidden == 0 {
+    let (mut tail, hidden) = last_lines(code, FOLD_LINES);
+    let long = tail.char_indices().rev().nth(FOLD_CHARS - 1).filter(|(start, _)| *start > 0);
+    if hidden == 0 && long.is_none() {
         return highlighted_code(code, language).prop("scroll", false);
     }
-    let open = is_open(key);
-    let label = match (open, hidden) {
+    let asked = is_open(key);
+    let open = asked && take_room(code.len());
+    let label = match (asked, hidden) {
+        _ if long.is_some() => all_label(code, asked),
         (true, _) => "Show less".to_owned(),
         (false, 1) => "Show 1 earlier line".to_owned(),
         (false, hidden) => format!("Show {hidden} earlier lines"),
     };
-    stack().prop("gap", "xs").child(toggle_row(key, label)).child(highlighted_code(if open { code } else { tail }, language).prop("scroll", false)).key(key)
+    if let Some((start, _)) = long {
+        tail = &tail[start..];
+    }
+    stack().prop("gap", "xs").child(toggle_row(key, label)).maybe((asked && !open).then(no_room)).child(highlighted_code(if open { code } else { tail }, language).prop("scroll", false)).key(key)
 }
 
 /// The last `n` lines of `code`, and how many lines come before them.
@@ -146,12 +189,13 @@ pub fn has_long_line(key: &str, code: &str) -> bool {
 }
 
 fn block_in(key: &str, code: &str, language: &str, scroll: bool) -> Node {
-    let plan = plan(code, is_open(key));
-    let code = highlighted_code(plan.shown, language).prop("scroll", scroll);
-    match plan.row {
-        None => code,
-        Some(label) => stack().prop("gap", "xs").child(code).child(toggle_row(key, label)).key(key),
-    }
+    let Plan { shown, row } = plan(code, is_open(key));
+    let Some(label) = row else {
+        return highlighted_code(shown, language).prop("scroll", scroll);
+    };
+    let full = is_open(key) && !take_room(code.len());
+    let shown = if full { plan(code, false).shown } else { shown };
+    stack().prop("gap", "xs").child(highlighted_code(shown, language).prop("scroll", scroll)).maybe(full.then(no_room)).child(toggle_row(key, label)).key(key)
 }
 
 #[cfg(test)]
@@ -207,6 +251,37 @@ mod tests {
         assert_eq!(plan(&many, false).shown.lines().count(), FOLD_LINES);
         // A block that fits has no row, so it is the one node.
         assert_eq!(block("short", &lines(5), "rust").count(), 1);
+    }
+
+    /// A minified file or a JSON answer is one line of any length: folded it shows a block's worth, and opened all of it.
+    #[test]
+    fn one_very_long_line_folds_by_its_characters_and_opens_whole() {
+        let code = "é".repeat(83_000);
+        let folded = plan(&code, false);
+        assert_eq!((folded.shown.chars().count(), folded.row.as_deref()), (FOLD_CHARS, Some("Show all (83,000 characters)")));
+        assert_eq!(plan(&code, true), Plan { shown: &code, row: Some("Show less".into()) });
+        let json = |key: &str| wings_plugin::ui::tree_json(tail_block(key, &code, "")).to_string();
+        assert_eq!(json("long-tail").matches('é').count(), FOLD_CHARS);
+        toggle("long-tail");
+        assert_eq!(json("long-tail").matches('é').count(), 83_000);
+        toggle("long-tail");
+    }
+
+    /// Wings refuses a page over 2 MB, and the button that would shut a block with it.
+    #[test]
+    fn opened_blocks_past_the_pages_room_stay_folded_and_say_why() {
+        let code = lines(20_000);
+        let keys: Vec<String> = (0..20).map(|n| format!("room-{n}")).collect();
+        keys.iter().for_each(|key| toggle(key));
+        for _ in 0..2 {
+            start_page();
+            let page: Vec<String> = keys.iter().map(|key| wings_plugin::ui::tree_json(block(key, &code, "")).to_string()).collect();
+            assert!(page.iter().map(String::len).sum::<usize>() < 2 * 1024 * 1024);
+            assert!(page[0].contains("line 20000") && !page[0].contains(NO_ROOM));
+            assert!(page[19].contains(NO_ROOM) && page[19].contains("Show less") && !page[19].contains("line 20000"));
+        }
+        start_page();
+        keys.iter().for_each(|key| toggle(key));
     }
 
     /// A command's output folds to its end, where a test run's count or the error it stopped on is, and opens its start.

@@ -124,7 +124,7 @@ pub(super) fn detail(tool: &str, input: &Value) -> Detail {
                             false => diff.removed += 1,
                         }
                         if diff.lines.len() < DIFF_KEPT {
-                            diff.lines.push((added, cut(line, SUMMARY_KEPT)));
+                            diff.lines.push((added, cut(line, LINE_KEPT)));
                         }
                     }
                 }
@@ -134,7 +134,7 @@ pub(super) fn detail(tool: &str, input: &Value) -> Detail {
         }
         "Write" => {
             let content = input["content"].as_str().unwrap_or_default();
-            Detail::Write { lines: content.lines().count(), head: content.lines().take(WRITE_KEPT).map(|line| cut(line, SUMMARY_KEPT)).collect() }
+            Detail::Write { lines: content.lines().count(), head: content.lines().take(WRITE_KEPT).map(|line| cut(line, LINE_KEPT)).collect() }
         }
         tool if is_shell(tool) => Detail::Command(cut(input["command"].as_str().unwrap_or_default(), OUTPUT_KEPT)),
         "Read" => {

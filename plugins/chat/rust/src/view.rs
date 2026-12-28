@@ -102,6 +102,7 @@ fn budget(c: &Chat) -> usize {
 /// How tall a panel section's list is at most, in points: about eight of a pull request's 34-point rows. Past it the list scrolls inside.
 pub(crate) const LIST_HEIGHT: u32 = 280;
 pub fn view() -> Vec<Node> {
+    code_view::start_page();
     let page = chat::with(|c| {
         crate::refs_view::scan(c);
         crate::refs_view::publish(c);
@@ -552,7 +553,7 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     nodes.extend(crate::signin::status(c));
     if !c.session.live.is_empty() {
         let live = crate::edits_view::prose_in("live", &c.session.live, c);
-        let live = if live.count() > BUDGET / 4 { text(truncate(&c.session.live, 20_000)) } else { live };
+        let live = if live.count() > BUDGET / 4 { long_text(&c.session.live, text) } else { live };
         nodes.push(live.key("live"));
     } else if c.session.thinking || (c.session.working && !asking(c)) {
         // The app adds how long it has been and counts it up: "Calling wings · 16s".
@@ -1106,10 +1107,10 @@ fn quiet_run(walk: &Walk, first: usize, end: usize, c: &Chat) -> Node {
 /// An item too big to lay out, as one plain text.
 fn plain(at: usize, c: &Chat) -> Node {
     let said = match c.session.row_at(at) {
-        Some(Row::Reply(said) | Row::Message { said, .. } | Row::Error(said)) => truncate(said, 20_000),
-        _ => "This is too long to show here.".to_owned(),
+        Some(Row::Reply(said) | Row::Message { said, .. } | Row::Error(said)) => long_text(said, text),
+        _ => text("This is too long to show here."),
     };
-    text(said).key(c.row_key(at))
+    said.key(c.row_key(at))
 }
 
 /// A message of yours longer than this many characters shows its start, with a button for the rest.
@@ -1135,6 +1136,17 @@ fn pieces(said: &str, max: usize) -> Vec<&str> {
     out.push(rest);
     out
 }
+
+/// `said` whole, as one text drawn by `draw`, or as several where one is more than the app shows of a text.
+fn long_text<'a>(said: &'a str, draw: impl Fn(&'a str) -> Node) -> Node {
+    match pieces(said, PIECE_CHARS).as_slice() {
+        &[one] => draw(one),
+        many => stack().prop("gap", "xs").children(many.iter().map(|&piece| draw(piece))),
+    }
+}
+
+/// The most of a call's input in the hover of its line: opened, the call shows all of it.
+const HOVER_CHARS: usize = 4_000;
 
 /// The words of a message of yours. A long one (a pasted changelog) shows its start with Show all, which lays out the whole
 /// of it, in pieces the app doesn't cut.
@@ -1461,8 +1473,8 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
                 .prop("tone", "muted")
                 .prop("truncate", true)
                 .prop("grow", true)
-                // The line is cut at its first break and its width: the hover has all of it.
-                .prop("title", if tool.input.whole.is_empty() { tool.summary.as_str() } else { tool.input.whole.as_str() }),
+                // The line is cut at its first break and its width: the hover has more of it.
+                .prop("title", if tool.input.whole.is_empty() { tool.summary.clone() } else { truncate(&tool.input.whole, HOVER_CHARS) }),
         )
         .children(facts(tool))
         .maybe(call_note(tool, c))
@@ -1514,7 +1526,7 @@ fn call_head(tool: &Tool, look: &crate::tool_pictures::Look, opened: bool, c: &C
         lead(icon(24, 2.0, look.icon()).prop("size", 14).prop("tone", if look.bad() { "danger" } else { "muted" }))
     };
     let (said, tone) = pictures::said(look);
-    let whole = if tool.input.whole.is_empty() { look.target.as_str() } else { tool.input.whole.as_str() };
+    let whole = if tool.input.whole.is_empty() { look.target.clone() } else { truncate(&tool.input.whole, HOVER_CHARS) };
     row()
         .prop("gap", "s")
         .prop("align", "center")
@@ -1609,6 +1621,12 @@ fn body(tool: &Tool, output: Option<(&str, bool)>, ran: Option<u64>, look: crate
     }
     // The rest of what it was given, one field a line.
     for (name, value) in &tool.input.fields {
+        // One too long for a line's text is a block that folds, under its name.
+        if value.len() > code_view::FOLD_CHARS {
+            let block = code_view::block(&format!("field-{}-{name}", tool.id), value, "");
+            body = body.child(stack().prop("gap", "xs").child(muted(name.as_str()).prop("size", "small")).child(block).key(format!("field-{name}")));
+            continue;
+        }
         let field = row().prop("gap", "s").prop("align", "baseline").child(muted(name.as_str()).prop("size", "small")).child(text(value.as_str()).prop("size", "small").prop("mono", true).prop("grow", true));
         body = body.child(field.key(format!("field-{name}")));
     }
@@ -1693,7 +1711,7 @@ fn thought_step(id: String, said: &str, ms: u64, opened: bool) -> Node {
         .child(text(first).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true))
         .maybe((ms >= 1000).then(|| muted(took(ms)).prop("size", "small")))
         .child(icon(24, 2.0, if opened { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 12).prop("tone", "muted"));
-    let whole = opened.then(|| under(CALL_MARK, text(said).prop("tone", "muted").prop("size", "small")));
+    let whole = opened.then(|| under(CALL_MARK, long_text(said, |said| muted(said).prop("size", "small"))));
     let key = id.clone();
     stack().prop("gap", "xs").child(list_button([head], move || chat::toggle_output(&key)).prop("title", if opened { "Hide the thought" } else { "Show the thought" })).maybe(whole).key(id)
 }
@@ -1701,7 +1719,7 @@ fn thought_step(id: String, said: &str, ms: u64, opened: bool) -> Node {
 /// What Claude Code wrote in your name, as a quiet line on the left you can open, apart from your own messages.
 /// `id` names it among the open outputs.
 fn note(id: String, title: &str, body: &str, opened: bool) -> Node {
-    let text_ = if opened { text(body).prop("tone", "muted").prop("size", "small") } else { stack() };
+    let text_ = if opened { long_text(body, |said| muted(said).prop("size", "small")) } else { stack() };
     let fold = disclosure(format!("⚙ {title}"), text_).prop("open", opened).on("onOpenChange", move |_| chat::toggle_output(&id));
     row().child(fold)
 }
@@ -1730,7 +1748,7 @@ fn finished(at: usize, done: &Finished, c: &Chat) -> Node {
     let line = row().prop("gap", "s").prop("align", "center").child(mark).child(title).maybe(time).maybe(open.map(|open| open.prop("size", "sm")));
     let opened = crate::folds::is_open(c, Kind::Summary, c.open_outputs.contains(&format!("finished-{at}")));
     let id = format!("finished-{at}");
-    let body = if opened { text(done.report.as_str()).prop("tone", "muted").prop("size", "small") } else { stack() };
+    let body = if opened { long_text(&done.report, |said| muted(said).prop("size", "small")) } else { stack() };
     stack()
         .prop("gap", "xs")
         .child(line)
@@ -1992,7 +2010,7 @@ fn questions_node(request: &wire::Request, draft: &Draft, agent: &str) -> Node {
         // The preview of the option last clicked, as Claude Code shows the focused one, and a field for notes with the answer.
         let preview = draft.previewed(q, options).and_then(|o| options[o].preview.as_deref()).map(|preview| {
             let shown = markdown(preview);
-            let shown = if shown.count() > BUDGET / 8 { text(truncate(preview, 8_000)) } else { shown };
+            let shown = if shown.count() > BUDGET / 8 { long_text(preview, text) } else { shown };
             card().prop("variant", "raised").key(format!("preview-{q}")).child(shown)
         });
         let notes_request = request.id.clone();
@@ -2032,7 +2050,7 @@ fn questions_node(request: &wire::Request, draft: &Draft, agent: &str) -> Node {
 fn plan_node(request: &wire::Request, draft: &Draft, c: &Chat) -> Node {
     let plan = request.detail.as_deref().unwrap_or_default();
     let shown = markdown(plan);
-    let shown = if shown.count() > BUDGET / 4 { text(truncate(plan, 20_000)) } else { shown };
+    let shown = if shown.count() > BUDGET / 4 { long_text(plan, text) } else { shown };
     let keep = request.id.clone();
     // Each way to go ahead, by the option's id; the one that lets the most through is the solid one.
     let approvals = request.options.iter().filter(|option| option.effect != wire::Effect::Deny).map(|option| {

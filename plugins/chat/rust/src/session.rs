@@ -22,9 +22,11 @@ use crate::{
 /// allowed: you would approve what you can't read. It is what one `Code` node holds in Wings (400,000 characters: bytes
 /// here, so never more), so a long Write or script is read whole.
 pub(crate) const ASK_KEPT: usize = 400_000;
-/// The most lines of an edit's diff the chat keeps, and the most of a written file's start.
-const DIFF_KEPT: usize = 40;
-const WRITE_KEPT: usize = 40;
+/// The most lines of an edit's diff the chat keeps, and the most of a written file's start, as many as a diff to allow shows.
+const DIFF_KEPT: usize = 2_000;
+const WRITE_KEPT: usize = 2_000;
+/// The most of one such line: a minified file is one line.
+const LINE_KEPT: usize = 2_000;
 /// The most items kept of each subagent's own transcript: a subagent that searches a repository makes hundreds of tool
 /// calls, and its own tab reads them from its transcript. Older ones go.
 pub const SUBAGENT_KEPT: usize = 200;

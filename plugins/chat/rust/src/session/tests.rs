@@ -288,6 +288,20 @@ fn long_output_is_cut_at_a_character() {
     assert_eq!(summary("Mystery", &json!({ "n": 1, "path": "/a/b" })), "/a/b");
 }
 
+/// What a call was given and printed, what Claude thought and what a task reported were cut at 4,000 bytes, so a test run's
+/// end was never there to open.
+#[test]
+fn a_long_command_output_thought_and_report_are_kept_whole() {
+    let long = "x".repeat(83_000);
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "thinking", "thinking": long }, { "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": long, "note": long } }] } }));
+    session.hear(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "b1", "content": long }] } }));
+    session.hear(&json!({ "type": "user", "message": { "content": format!("<task-notification><task-id>t</task-id><status>completed</status><summary>Agent \"Survey\" finished</summary><result>{long}</result></task-notification>") } }));
+    let [Item::Thought(thought, _), Item::Tool(tool), .., Item::Finished(done)] = &session.items[..] else { panic!("{} items", session.items.len()) };
+    assert_eq!((thought, &tool.output, &done.report), (&long, &Some((long.clone(), false)), &long));
+    assert_eq!((&tool.detail, &tool.input.fields[0].1), (&Detail::Command(long.clone()), &long));
+}
+
 #[test]
 fn a_stopped_turn_shows_as_stopped_not_as_an_error() {
     let mut session = Session::default();
@@ -1040,11 +1054,11 @@ fn an_edit_counts_the_lines_it_takes_out_and_puts_in() {
         })
     );
     // A multi-edit adds its edits up, and a long one keeps only its first lines.
-    let many = "x\n".repeat(30);
+    let many = "x\n".repeat(2_000);
     tool_call(&mut session, "e2", "MultiEdit", json!({ "file_path": "/a", "edits": [{ "old_string": many, "new_string": "y" }, { "old_string": "", "new_string": many }] }));
     let Item::Tool(tool) = &session.items[1] else { panic!() };
     let Detail::Diff(diff) = &tool.detail else { panic!("{:?}", tool.detail) };
-    assert_eq!((diff.added, diff.removed, diff.lines.len(), diff.more), (31, 30, 40, 21));
+    assert_eq!((diff.added, diff.removed, diff.lines.len(), diff.more), (2_001, 2_000, 2_000, 2_001));
 }
 
 #[test]

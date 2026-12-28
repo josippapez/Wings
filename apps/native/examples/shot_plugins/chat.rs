@@ -949,6 +949,17 @@ esac"##,
             text("All 136 cart tests pass."),
         ])
     };
+    // What a tool gives back as one line of any length folds by its characters, and a call's long input is a block too.
+    let long_line = {
+        let orders: Vec<String> = (1..=400).map(|n| format!("{{\"id\":{n},\"total\":{},\"status\":\"paid\"}}", 100 + n * 7)).collect();
+        opened(vec![
+            init.clone(),
+            user("Which orders are paid?"),
+            tool("ll1", "mcp__shop__query", json!({ "table": "orders", "ids": orders.iter().enumerate().map(|(n, _)| n.to_string()).collect::<Vec<_>>().join(", ").repeat(4) })),
+            output("ll1", &format!("[{}]", orders.join(",")), false),
+            text("All 400 of them."),
+        ])
+    };
     let copyable = opened(vec![
         init.clone(),
         user("Show me the rounding fix."),
@@ -2396,7 +2407,9 @@ esac"##,
         // Claude's thinking is folded under its turn, and opens on a click.
         ("thought", thought.clone(), None, None, "Worked for 4s"),
         ("thought-runs", thought_runs.clone(), None, None, "floating point"),
-        ("long-output", long_output, None, Some("row:Ran 1 command;row:pnpm test src/cart"), "Show 18 earlier lines"),
+        ("long-output", long_output.clone(), None, Some("row:Ran 1 command;row:pnpm test src/cart"), "Show 18 earlier lines"),
+        ("long-output-open", long_output, None, Some("row:Ran 1 command;row:pnpm test src/cart;press:Show 18 earlier lines"), "case01.test.ts"),
+        ("long-line", long_line, None, Some("row:Used 1 tool;row:query"), "Show all ("),
         ("thought-runs-verbose", thought_runs, None, None, "floating point"),
         // The Thinking view mode (`show-thinking` on) shows the thought open without a click.
         ("view-thinking", thought.clone(), None, None, "so the ball costs 0.05"),

@@ -5,8 +5,9 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
-/// The most of a tool's output the chat keeps. A whole file read or a long build log is more than anyone reads in a card.
-pub const OUTPUT_KEPT: usize = 4000;
+/// The most of a tool's output, a call's input, a thought or a report the chat keeps: all of it in practice, as the longest
+/// of 27,000 outputs measured was 83,000 bytes. A block of it shows folded until you open it.
+pub const OUTPUT_KEPT: usize = 200_000;
 /// The most of a tool's input shown as its one-line summary.
 pub const SUMMARY_KEPT: usize = 200;
 /// The most of the reason a permission card shows.

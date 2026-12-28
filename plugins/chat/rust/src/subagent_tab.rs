@@ -373,7 +373,7 @@ mod tests {
         told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
         wings_plugin::task::block_on(async {});
         let read = calls.borrow().iter().find(|(method, _)| method == "transcript").map(|(_, params)| params.clone()).expect("the transcript is read");
-        assert_eq!((read["agent"].as_str(), read["last"].as_u64(), read["cut"].as_u64()), (Some("a1b2c3d4e5f60718a"), Some(10_000), Some(4_000)));
+        assert_eq!((read["agent"].as_str(), read["last"].as_u64(), read["cut"].as_u64()), (Some("a1b2c3d4e5f60718a"), Some(10_000), Some(200_000)));
     }
 
     /// A picture clicked in the sidebar opens over the chat, which has the room: in the sidebar the dialog was its width.
