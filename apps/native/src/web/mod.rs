@@ -42,6 +42,10 @@ pub mod serve {
     pub fn serve(_: &Path, _: &str) -> Result<Served, String> {
         Err("Opening local files in the browser isn't available on Windows yet".into())
     }
+
+    pub fn serve_shared(project: &Path, _: &Path) -> Result<Served, String> {
+        serve(project, "")
+    }
 }
 pub mod sites;
 pub mod snapshot;
