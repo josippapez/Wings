@@ -71,7 +71,7 @@ impl Workspace {
     /// the other one. Its default app has it too when Wings doesn't serve it (`web::serve`) or Browser is off.
     pub(super) fn open_web_file(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.links_open_in_wings() != window.modifiers().alt
-            && let Ok(served) = crate::web::serve::serve(&self.config.project, &file.to_string_lossy())
+            && let Ok(served) = crate::web::serve::serve_shared(&self.config.project, file)
             && self.open_web_page(json!({ "url": served.url }), window, cx).is_some()
         {
             return;

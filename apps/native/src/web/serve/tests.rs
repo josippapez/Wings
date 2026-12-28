@@ -340,3 +340,27 @@ fn a_file_address_decodes_to_the_path_it_names() {
     assert!(local_path("a/b").is_err());
     assert!(local_path("file:///a/%2").is_err());
 }
+
+/// A page Claude shared could read the project's other files and send them away.
+#[test]
+fn a_shared_page_and_what_it_loads_get_a_sandbox_and_a_token_of_their_own() {
+    let project = folder("shared");
+    let page = write(&project, "report/index.html", "<p>Hi</p>");
+    let own = serve_shared(&project, &page).unwrap();
+    let agents = serve(&project, &page.to_string_lossy()).unwrap();
+    let host = own.url.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+    let port = host.rsplit(':').next().unwrap().parse().unwrap();
+    let policy = |url: &str| {
+        let answer = raw(port, url.strip_prefix(&format!("http://{host}")).unwrap(), Some(&host));
+        assert_eq!(answer.status, 200, "{url}");
+        answer.header("content-security-policy").unwrap().to_owned()
+    };
+    let sandbox = policy(&own.url);
+    assert!(sandbox.contains("; sandbox allow-scripts") && !sandbox.contains("allow-same-origin") && !sandbox.contains("allow-top"), "{sandbox}");
+    // Every page under its token is, so one can't open another without the sandbox.
+    let folder = own.url.strip_suffix("index.html").unwrap();
+    assert!(policy(folder).contains("; sandbox"));
+    assert!(!policy(&agents.url).contains("sandbox"));
+    let token = |url: &str| url.split('/').nth(3).unwrap().to_owned();
+    assert_ne!(token(&own.url), token(&agents.url));
+}

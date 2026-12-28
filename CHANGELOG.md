@@ -5,7 +5,7 @@ What changed in each Wings release, newest first.
 ## 0.2.255 · 2026-12-28
 
 - **Watch a command while it runs**: open a running command in a chat and its newest 20 lines come in as it prints, with how long it has run on its line. When it ends, the output stays where it is. Nothing shows for about the first 3 seconds, as Claude Code doesn't share a command's output before that.
-- **Open on a web page Claude shared opens it in the Browser beside the chat**, not in your default browser. Hold ⌥ for the other one. It still goes to your default browser when links open there in the Browser's settings, or when the file is outside the project and the temporary folders.
+- **Open on a web page Claude shared opens it in the Browser beside the chat**, not in your default browser. Hold ⌥ for the other one. It still goes to your default browser when links open there in the Browser's settings, or when the file is outside the project and the temporary folders. The page can't read your other files, as in your default browser, so one that saves to local storage or loads its scripts as modules may not fully work: open that one with ⌥.
 - **Chat 0.122.0** brings the first of these.
 
 ## 0.2.254 · 2026-12-28

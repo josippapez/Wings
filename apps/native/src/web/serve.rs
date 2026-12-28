@@ -9,6 +9,8 @@
 //! - It serves files in the project's folder and in the temporary folders, there by the rules agents' files follow
 //!   (`policy`), all checked again where links lead: never a hidden file or folder (a name starting with a dot: `.env`,
 //!   `.git`, `.ssh`), never a key or credentials file, and a folder only by its `index.html`, never as a listing.
+//! - A page you open from a chat's shared file (`serve_shared`) has a token of its own, and each file under it is answered
+//!   with a sandbox (`APART`), so it can't read the project's other files.
 //! - Every answer is `no-store`, so a page shows its files as they are now, and carries a content security policy
 //!   (`POLICY`): a page's requests, but for scripts and styles, stay on its own address, so a page from a cloned repository
 //!   can't quietly send the project's files elsewhere. Scripts and styles still load from any https address (CDNs).
@@ -29,6 +31,11 @@ use super::policy;
 /// styles, images, fonts, media, frames, fetches), so pages built on CDNs and web fonts work. A remote script could send a
 /// file out either way, so the user chose Chrome's behavior. Plugins, a changed `<base>` and forms posting elsewhere stay off.
 const POLICY: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: blob: https:; frame-src 'self' data: blob: https:; connect-src 'self' data: blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'";
+
+/// Added to `POLICY` for a page opened by a click on a file a chat shared (`serve_shared`): it gets an origin of its own, as
+/// a `file:` page has in Chrome, so its scripts can't read the project's other files. It still shows its pictures, styles
+/// and scripts. A module, a fetch of its own files and `localStorage` don't work in it.
+const APART: &str = "; sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 
 /// The most bytes of a request's line and headers.
 const HEAD_MAX: usize = 16 * 1024;
@@ -72,6 +79,8 @@ struct Site {
     roots: Roots,
     port: u16,
     token: String,
+    /// The token of the pages served `APART`. A page that knows one never learns the other.
+    shared: String,
 }
 
 /// The servers started this run.
@@ -81,16 +90,27 @@ static SITES: Mutex<Vec<Arc<Site>>> = Mutex::new(Vec::new());
 /// `project`: where its tab loads it, or why it can't.
 pub fn serve(project: &Path, asked: &str) -> Result<Served, String> {
     let (path, rest) = local_path(asked)?;
+    site_for(project, &path)?.address(&path, &rest, false)
+}
+
+/// `serve` for the web page `file` a chat shared and you opened: nobody chose to let it read the project, so it is served
+/// `APART`.
+pub fn serve_shared(project: &Path, file: &Path) -> Result<Served, String> {
+    site_for(project, file)?.address(file, "", true)
+}
+
+/// The server of `project`, started when it has none and may serve `path`.
+fn site_for(project: &Path, path: &Path) -> Result<Arc<Site>, String> {
     let mut sites = SITES.lock().unwrap();
     if let Some(site) = sites.iter().find(|site| site.key == project) {
-        return site.address(&path, &rest);
+        return Ok(site.clone());
     }
     let roots = Roots { project: project_root(project), temp: policy::Files::temp().listed().to_vec() };
     // Checked before a server starts, so a refused file starts none.
-    roots.resolve(&path).map_err(|refused| roots.words(&path, refused))?;
+    roots.resolve(path).map_err(|refused| roots.words(path, refused))?;
     let site = Site::start(project.to_path_buf(), roots).map_err(|error| format!("Wings couldn't serve local files: {error}"))?;
     sites.push(site.clone());
-    site.address(&path, &rest)
+    Ok(site)
 }
 
 /// The path `asked` names, and what follows it in a `file:` address (`?query#fragment`), which the served address keeps.
@@ -202,7 +222,7 @@ fn secret(name: &[u8]) -> bool {
 impl Site {
     fn start(key: PathBuf, roots: Roots) -> std::io::Result<Arc<Self>> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        let site = Arc::new(Self { key, roots, port: listener.local_addr()?.port(), token: token()? });
+        let site = Arc::new(Self { key, roots, port: listener.local_addr()?.port(), token: token()?, shared: token()? });
         let serving = site.clone();
         std::thread::Builder::new().name("local-files".into()).spawn(move || {
             for stream in listener.incoming() {
@@ -214,14 +234,11 @@ impl Site {
         Ok(site)
     }
 
-    /// The origin and token every address of the site starts with.
-    fn prefix(&self) -> String {
-        format!("http://127.0.0.1:{}/{}", self.port, self.token)
-    }
-
-    fn address(&self, path: &Path, rest: &str) -> Result<Served, String> {
+    /// The address of `path`, with `rest` after it, served `apart` or not.
+    fn address(&self, path: &Path, rest: &str, apart: bool) -> Result<Served, String> {
         let file = self.roots.resolve(path).map_err(|refused| self.roots.words(path, refused))?;
-        Ok(Served { url: format!("{}{}{rest}", self.prefix(), encode(file.as_os_str().as_bytes())), path: file })
+        let token = if apart { &self.shared } else { &self.token };
+        Ok(Served { url: format!("http://127.0.0.1:{}/{token}{}{rest}", self.port, encode(file.as_os_str().as_bytes())), path: file })
     }
 
     fn answer(&self, mut stream: TcpStream) {
@@ -250,7 +267,8 @@ impl Site {
         }
         let path = target.split('?').next().unwrap_or_default();
         let Some((token, file)) = path.strip_prefix('/').and_then(|path| path.split_once('/')) else { return Reply::status(404) };
-        if !same(token.as_bytes(), self.token.as_bytes()) {
+        let apart = same(token.as_bytes(), self.shared.as_bytes());
+        if !apart && !same(token.as_bytes(), self.token.as_bytes()) {
             return Reply::status(404);
         }
         // Decoded before it is checked, so `%2e%2e` is a `..` like any other, and never a name of its own.
@@ -267,7 +285,7 @@ impl Site {
         }
         let Ok(real) = self.roots.resolve(&wanted) else { return Reply::status(404) };
         match std::fs::File::open(&real) {
-            Ok(file) => Reply { status: 200, kind: kind(&real), file: Some(file), location: None },
+            Ok(file) => Reply { status: 200, kind: kind(&real), file: Some(file), location: None, apart },
             Err(_) => Reply::status(404),
         }
     }
@@ -279,11 +297,12 @@ struct Reply {
     kind: &'static str,
     file: Option<std::fs::File>,
     location: Option<String>,
+    apart: bool,
 }
 
 impl Reply {
     fn status(status: u16) -> Self {
-        Self { status, kind: "text/plain; charset=utf-8", file: None, location: None }
+        Self { status, kind: "text/plain; charset=utf-8", file: None, location: None, apart: false }
     }
 
     fn write(self, stream: &mut TcpStream, head_only: bool) -> std::io::Result<()> {
@@ -299,8 +318,10 @@ impl Reply {
             None => word.len() as u64,
         };
         let mut head = format!(
-            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nContent-Security-Policy: {POLICY}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
-            self.status, self.kind
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nContent-Security-Policy: {POLICY}{}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+            self.status,
+            self.kind,
+            if self.apart { APART } else { "" }
         );
         if let Some(location) = &self.location {
             head += &format!("Location: {location}\r\n");
