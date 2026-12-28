@@ -65,27 +65,39 @@ fn cut_strings(value: &mut Value, cut: usize) {
     }
 }
 
-/// How much of a prompt of yours (a `user` entry's own text, not a tool's result in it) a cut keeps: a chat folds a long
-/// one and shows all of it on a click, and a pasted changelog runs to tens of thousands of characters.
-pub const TRANSCRIPT_PROMPT_KEPT: usize = 200_000;
+/// How much a cut keeps of what was said in an entry: a prompt of yours (a `user` entry's own text, not a tool's result
+/// in it), a reply of Claude's, and the report a subagent hands back. The chat shows all of each, and a pasted changelog
+/// runs to tens of thousands of characters.
+pub const TRANSCRIPT_SAID_KEPT: usize = 200_000;
 
-/// `cut_strings` for a whole entry, which keeps the prompt of a `user` one up to `TRANSCRIPT_PROMPT_KEPT`.
+/// The tool a subagent hands its report back with, in its `message`.
+const HANDBACK: &str = "SubagentHandback";
+
+/// `cut_strings` for a whole entry, which keeps what was said in it up to `TRANSCRIPT_SAID_KEPT`.
 fn cut_entry(entry: &mut Value, cut: usize) {
-    let user = entry["type"] == "user";
+    let said = entry["type"] == "user" || entry["type"] == "assistant";
     let mut content = match entry.pointer_mut("/message/content") {
-        Some(content) if user => std::mem::take(content),
+        Some(content) if said => std::mem::take(content),
         _ => return cut_strings(entry, cut),
     };
     cut_strings(entry, cut);
-    let prompt = cut.max(TRANSCRIPT_PROMPT_KEPT);
+    let kept = cut.max(TRANSCRIPT_SAID_KEPT);
     match &mut content {
         Value::Array(blocks) => {
             for block in blocks {
-                let kept = if block["type"] == "text" { prompt } else { cut };
-                cut_strings(block, kept);
+                if block["type"] == "text" {
+                    cut_strings(block, kept);
+                    continue;
+                }
+                let mut report = (block["type"] == "tool_use" && block["name"] == HANDBACK).then(|| block["input"]["message"].take());
+                cut_strings(block, cut);
+                if let Some(report) = &mut report {
+                    cut_strings(report, kept);
+                    block["input"]["message"] = report.take();
+                }
             }
         }
-        other => cut_strings(other, prompt),
+        other => cut_strings(other, kept),
     }
     entry["message"]["content"] = content;
 }
@@ -362,7 +374,7 @@ mod tests {
         assert_eq!(typed["message"]["content"].as_str().unwrap().len(), 41_000);
         let mut huge = serde_json::json!({ "type": "user", "message": { "content": "p".repeat(300_000) } });
         cut_entry(&mut huge, 4_000);
-        assert_eq!(huge["message"]["content"].as_str().unwrap().len(), TRANSCRIPT_PROMPT_KEPT);
+        assert_eq!(huge["message"]["content"].as_str().unwrap().len(), TRANSCRIPT_SAID_KEPT);
         let mut blocks = serde_json::json!({
             "type": "user",
             "message": { "content": [
@@ -375,9 +387,21 @@ mod tests {
         assert_eq!(blocks["message"]["content"][0]["text"].as_str().unwrap().len(), 41_000);
         assert_eq!(blocks["message"]["content"][1]["content"][0]["text"].as_str().unwrap().len(), 4_000);
         assert_eq!(blocks["toolUseResult"]["stdout"].as_str().unwrap().len(), 4_000);
-        let mut said = serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "a".repeat(41_000) }] } });
-        cut_entry(&mut said, 4_000);
-        assert_eq!(said["message"]["content"][0]["text"].as_str().unwrap().len(), 4_000);
+    }
+
+    #[test]
+    fn a_long_reply_and_a_subagents_report_survive_the_cut_and_another_calls_input_does_not() {
+        let call = |name: &str| serde_json::json!({ "type": "tool_use", "name": name, "input": { "message": "r".repeat(6_600), "other": "o".repeat(6_600) } });
+        let mut entry = serde_json::json!({
+            "type": "assistant",
+            "message": { "content": [{ "type": "text", "text": "a".repeat(41_000) }, call("SubagentHandback"), call("SendMessage")] },
+        });
+        cut_entry(&mut entry, 4_000);
+        let length = |at: &str| entry.pointer(at).and_then(Value::as_str).unwrap().len();
+        assert_eq!(length("/message/content/0/text"), 41_000);
+        assert_eq!(length("/message/content/1/input/message"), 6_600);
+        assert_eq!(length("/message/content/1/input/other"), 4_000);
+        assert_eq!(length("/message/content/2/input/message"), 4_000);
     }
 
     #[test]
