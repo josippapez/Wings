@@ -580,6 +580,13 @@ impl Session {
                 }
             }
             Event::TaskStarted { task, call } => {
+                let command = call.as_deref().and_then(|call| self.items.iter().rev().find_map(|item| match item {
+                    Item::Tool(tool) if tool.id == call => Some(is_command(&tool.name) && tool.output.is_none()),
+                    _ => None,
+                }));
+                if let (Some(true), Some(call)) = (command, &call) {
+                    self.printing.insert(call.clone(), Printing { task: task.clone(), output: None, asked: false });
+                }
                 // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
                 // After a restart only the transcript knows that call.
                 let first = self.agents.call_of(&task).map(str::to_owned);
@@ -780,6 +787,7 @@ impl Session {
         let mut refusal = None;
         if let Some(tool) = tool {
             tool.output = Some((cut(output, OUTPUT_KEPT), failed));
+            self.printing.remove(id);
             if !failed {
                 self.artifacts.answered(&tool.name, id, output, now, at.map(|at| at as u64).or((self.now > 0).then_some(self.now)));
             }
@@ -984,17 +992,22 @@ impl Session {
             (_, Some(task)) => (task, false),
             _ => return false,
         };
+        let answer = &response["response"];
+        // One that failed stays asked: Claude Code no longer has the task, and its result is on its way.
+        if let Some(printing) = self.printing.values_mut().find(|printing| read && printing.task == task && response["subtype"] == "success") {
+            printing.output = Some(output_of(answer));
+            printing.asked = false;
+        }
         let Some(task) = self.tasks.iter_mut().find(|known| known.id == task) else {
             return true;
         };
-        let answer = &response["response"];
         if response["subtype"] != "success" {
             task.error = Some(response["error"].as_str().unwrap_or("Claude Code didn't answer.").to_owned());
             if !read {
                 task.stopping = false;
             }
         } else if read {
-            task.output = Some(Output { text: answer["output"].as_str().unwrap_or_default().to_owned(), bytes: answer["total_bytes"].as_u64().unwrap_or(0), truncated: answer["truncated"] == true });
+            task.output = Some(output_of(answer));
         }
         true
     }
@@ -1031,6 +1044,10 @@ pub struct ReadTurn {
     pub from: f64,
     pub to: f64,
     pub answered: bool,
+}
+
+fn output_of(answer: &Value) -> Output {
+    Output { text: answer["output"].as_str().unwrap_or_default().to_owned(), bytes: answer["total_bytes"].as_u64().unwrap_or(0), truncated: answer["truncated"] == true }
 }
 
 /// Whether a transcript entry is a message Claude answers in a turn of its own: yours, one sent from elsewhere or a

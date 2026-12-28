@@ -28,7 +28,7 @@ use crate::{
     fonts::{MONO, SANS},
     icons::{Icon, icon},
     markdown::{self, Block},
-    page::plugin::{Env, MAX_SHOWN_BYTES},
+    page::plugin::{Env, MAX_SHOWN_BYTES, is_web_page},
     theme,
     ui::{self, Variant, behaviors::EscapeExt},
     workspace::NotifyWorkspace,
@@ -99,11 +99,6 @@ impl Focusable for FileView {
 /// Whether `file` reads as a page.
 fn is_markdown(file: &Path) -> bool {
     file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
-}
-
-/// Whether `file` is a web page a browser can show.
-fn is_html(file: &Path) -> bool {
-    file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "html" | "htm"))
 }
 
 /// Reads `file` and splits it into what the viewer draws. Slow on a big file: run it off the window's thread.
@@ -337,7 +332,7 @@ impl FileView {
 
     /// "Open in Wings Browser" joined to an arrow that lists the default browser. None for a file that isn't a web page.
     fn browser_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !is_html(&self.file) {
+        if !is_web_page(&self.file) {
             return None;
         }
         // Docked, the button shows only its icon, as the switch beside it.
@@ -717,8 +712,8 @@ mod tests {
         std::fs::write(&other, "hi\n").unwrap();
 
         let view = show(&app, &mut window, &other, None);
-        window.read(|_, cx| assert!(!is_html(&view.read(cx).file)));
-        assert!(!is_html(&other) && is_html(&page) && is_html(Path::new("A.HTM")));
+        window.read(|_, cx| assert!(!is_web_page(&view.read(cx).file)));
+        assert!(!is_web_page(&other) && is_web_page(&page) && is_web_page(Path::new("A.HTM")));
 
         let view = show(&app, &mut window, &page, None);
         window.update(|_, _, cx| view.update(cx, |view, cx| view.open_in_browser(false, cx)));

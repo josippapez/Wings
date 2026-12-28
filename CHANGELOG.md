@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.255 · 2026-12-28
+
+- **Watch a command while it runs**: open a running command in a chat and its newest 20 lines come in as it prints, with how long it has run on its line. When it ends, the output stays where it is. Nothing shows for about the first 3 seconds, as Claude Code doesn't share a command's output before that.
+- **Open on a web page Claude shared opens it in the Browser beside the chat**, not in your default browser. Hold ⌥ for the other one. It still goes to your default browser when links open there in the Browser's settings, or when the file is outside the project and the temporary folders.
+- **Chat 0.122.0** brings the first of these.
+
 ## 0.2.254 · 2026-12-28
 
 - **A chat shows long texts whole**: a subagent's report, Claude's replies and thinking, a command and what it printed, and a background agent's summary were cut at 4,000 characters, some of them only once you reopened the chat. They now keep up to 200,000. An edit keeps 2,000 lines of its diff instead of 40.

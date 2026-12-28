@@ -322,6 +322,16 @@ impl Session {
         Some(encode(&Command::ReadTask { id: id.to_owned() }))
     }
 
+    /// The requests that read what the running commands among `calls` have printed: one each, but for those still waiting for
+    /// an answer, so it can be empty. None when Claude Code can't be asked about any of them.
+    pub fn read_printing(&mut self, calls: &[String]) -> Option<String> {
+        let mut known = calls.iter().filter_map(|call| self.printing.remove_entry(call)).collect::<Vec<_>>();
+        let lines = encode_all(known.iter_mut().filter_map(|(_, printing)| (!std::mem::replace(&mut printing.asked, true)).then(|| Command::ReadTask { id: printing.task.clone() })));
+        let any = !known.is_empty();
+        self.printing.extend(known);
+        any.then_some(lines)
+    }
+
     /// The request that stops the background task `id`, from your click on its Stop. None once it has ended, and while
     /// it is being stopped.
     pub fn stop_task(&mut self, id: &str) -> Option<String> {

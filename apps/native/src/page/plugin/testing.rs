@@ -63,6 +63,8 @@ pub(super) enum Seen {
     Local(std::path::PathBuf, bool),
     /// A file shown in the window itself, with what was read of it.
     Shown(std::path::PathBuf, super::LocalFileView),
+    /// A web page of this computer opened in Wings' Browser.
+    WebFile(std::path::PathBuf),
     /// The text a link was opened for.
     Link(String),
     Notice(String, String),
@@ -476,6 +478,11 @@ impl Env for FakeEnv {
 
     fn show_local_file(&self, file: &std::path::Path, view: super::LocalFileView) -> Result<(), String> {
         self.record(Seen::Shown(file.to_owned(), view));
+        Ok(())
+    }
+
+    fn open_web_file(&self, file: &std::path::Path) -> Result<(), String> {
+        self.record(Seen::WebFile(file.to_owned()));
         Ok(())
     }
 

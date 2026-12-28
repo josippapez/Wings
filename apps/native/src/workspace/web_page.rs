@@ -1,6 +1,8 @@
 //! The one Browser every plugin and the app open web pages in: beside the chat in front, or as the project's Browser tab.
 //! Its page is opened once for a place. Asked again, it hears what to open (`viewArgs`) and opens it as a tab of its own.
 
+use std::path::Path;
+
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 
@@ -63,6 +65,18 @@ impl Workspace {
     /// `open_link_in_browser`, else the system browser, for a link clicked in the app itself.
     pub(super) fn open_web_link(&mut self, plugin: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         if self.open_link_in_browser(plugin, url, window, cx) { Ok(()) } else { self.plugin_env.open_in_system_browser(url) }
+    }
+
+    /// Opens the web page `file`, which a page's `openLocalFile` named, in Browser when that is where links open. ⌥ held uses
+    /// the other one. Its default app has it too when Wings doesn't serve it (`web::serve`) or Browser is off.
+    pub(super) fn open_web_file(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.links_open_in_wings() != window.modifiers().alt
+            && let Ok(served) = crate::web::serve::serve(&self.config.project, &file.to_string_lossy())
+            && self.open_web_page(json!({ "url": served.url }), window, cx).is_some()
+        {
+            return;
+        }
+        self.open_local_file_outside(file, false, cx);
     }
 
     fn links_open_in_wings(&self) -> bool {

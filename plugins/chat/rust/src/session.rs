@@ -277,6 +277,27 @@ pub struct Task {
     pub ambient: bool,
 }
 
+/// What a command that runs in the foreground has printed so far.
+#[derive(Debug)]
+pub struct Printing {
+    /// Its id as a task, which Claude Code gives it about 3 seconds in.
+    pub task: String,
+    pub output: Option<Output>,
+    /// A read waits for its answer, or the last one failed.
+    pub asked: bool,
+}
+
+impl Output {
+    /// The text without the line its cut start is in the middle of, and without the break at its end.
+    pub fn whole_lines(&self) -> &str {
+        let text = self.text.trim_end();
+        match text.split_once('\n') {
+            Some((_, rest)) if self.truncated => rest,
+            _ => text,
+        }
+    }
+}
+
 impl Task {
     /// Whether it counts as something running in this chat: still going, and part of the session's work.
     pub fn active(&self) -> bool {
@@ -354,6 +375,8 @@ pub struct Session {
     pub login_ends: Option<f64>,
     /// The windows the chat stopped Claude's turn for near the limit, each once (`plan_limit::stop_for`).
     pub limit_stops: Vec<crate::plan_limit::Stopped>,
+    /// The commands running in the foreground that Claude Code can be asked about, by call (`live_output.rs`).
+    pub printing: HashMap<String, Printing>,
     /// The permission mode, one of `MODES`' or another Claude Code has.
     pub mode: Option<String>,
     /// The mode the opening input asked for, which `mode` shows once Claude Code has accepted it.
@@ -546,6 +569,7 @@ impl Session {
         self.lifecycle.clear();
         self.working = false;
         self.writing = None;
+        self.printing.clear();
     }
 
     /// Starts the conversation over as the new session `id`, as `/clear`, `/new` and `/reset` do: what was said, asked and
@@ -572,6 +596,7 @@ impl Session {
         self.blocked.clear();
         self.agents.clear();
         self.tasks.clear();
+        self.printing.clear();
         self.goal = None;
         self.scheduled = Default::default();
         self.suggestion = None;
@@ -880,6 +905,11 @@ impl Session {
         }
     }
 
+    /// What the running command `call` has printed so far, once it has printed anything.
+    pub fn printed(&self, call: &str) -> Option<&Output> {
+        self.printing.get(call)?.output.as_ref().filter(|output| !output.text.trim().is_empty())
+    }
+
     /// Whether `tool` still runs: it has no result and was not cut off by the death of a Claude Code process.
     pub fn runs(&self, tool: &Tool) -> bool {
         tool.output.is_none() && !self.interrupted.contains(&tool.id)
@@ -967,6 +997,11 @@ impl Session {
         }).collect();
         (!running.is_empty() && running.iter().all(|tool| is_subagent_tool(&tool.name))).then_some(running.len())
     }
+}
+
+/// Whether `name` is the tool Claude runs a shell command with.
+pub fn is_command(name: &str) -> bool {
+    matches!(name, "Bash" | "PowerShell")
 }
 
 /// The first `cap` lines of an output, and how many lines are left out after them.

@@ -949,6 +949,18 @@ esac"##,
             text("All 136 cart tests pass."),
         ])
     };
+    // A command that runs: opened, its newest lines show as it prints (`get_task_output` answers with them).
+    let live_output = {
+        let mut lines = opened(vec![
+            init.clone(),
+            user("Run the cart tests."),
+            tool("lv1", "Bash", json!({ "command": "pnpm test src/cart" })),
+        ]);
+        lines.last_mut().unwrap()["timestamp"] = json!((chrono::Utc::now() - chrono::Duration::seconds(9)).format("%Y-%m-%dT%H:%M:%S.000Z").to_string());
+        lines.push(json!({ "type": "system", "subtype": "task_started", "task_id": "blive", "tool_use_id": "lv1", "description": "pnpm test src/cart", "is_backgrounded": false, "task_type": "local_bash" }));
+        lines
+    };
+    let live_waiting: Vec<serde_json::Value> = live_output[..live_output.len() - 1].to_vec();
     // What a tool gives back as one line of any length folds by its characters, and a call's long input is a block too.
     let long_line = {
         let orders: Vec<String> = (1..=400).map(|n| format!("{{\"id\":{n},\"total\":{},\"status\":\"paid\"}}", 100 + n * 7)).collect();
@@ -2409,6 +2421,8 @@ esac"##,
         ("thought-runs", thought_runs.clone(), None, None, "floating point"),
         ("long-output", long_output.clone(), None, Some("row:Ran 1 command;row:pnpm test src/cart"), "Show 18 earlier lines"),
         ("long-output-open", long_output, None, Some("row:Ran 1 command;row:pnpm test src/cart;press:Show 18 earlier lines"), "case01.test.ts"),
+        ("live-output", live_output, None, Some("row:Running 1 command;row:pnpm test src/cart"), "case23.test.ts"),
+        ("live-output-waiting", live_waiting, None, Some("row:Running 1 command;row:pnpm test src/cart"), "Waiting for output"),
         ("long-line", long_line, None, Some("row:Used 1 tool;row:query"), "Show all ("),
         ("thought-runs-verbose", thought_runs, None, None, "floating point"),
         // The Thinking view mode (`show-thinking` on) shows the thought open without a click.
@@ -2923,6 +2937,11 @@ esac"##,
                 }
                 std::fs::write(answers.join(subtype), format!("{line}\n")).unwrap();
             }
+        }
+        if name == "live-output" {
+            let printed: String = (1..=23).map(|n| format!(" ✓ src/cart/case{n:02}.test.ts (4 tests) {}ms\n", 3 + n % 7)).collect();
+            let read = answer("REQUEST_ID", json!({ "output": printed, "total_bytes": 1000, "truncated": false, "task_id": "blive" }));
+            std::fs::write(answers.join("get_task_output"), format!("{read}\n")).unwrap();
         }
         // The pane's tree, drawn by the plugin, for whichever request asks for it.
         if name == "agent-message-direct" {

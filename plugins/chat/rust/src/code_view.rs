@@ -33,6 +33,11 @@ thread_local! {
     static OPEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
+/// The key of the block with what the call `id` printed, while it runs and once it ended.
+pub fn output_key(id: &str) -> String {
+    format!("out-{id}")
+}
+
 pub fn is_open(key: &str) -> bool {
     OPEN.with(|open| open.borrow().contains(key))
 }

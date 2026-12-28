@@ -8,14 +8,14 @@ use serde_json::{Value, json};
 
 use super::{
     Active, Workspace,
-    plugin_tests::{open_plugins, said, until},
+    plugin_tests::{FakeSystem, open_plugins, said, until},
     views::View,
     views_tests::{set_view},
 };
 use crate::{
     installed::fixture::Data,
     page::{
-        plugin::OpenView,
+        plugin::{Env, OpenView},
         runtime::{
             Reply,
             fake::{self, Cx, Hear, idle},
@@ -556,4 +556,40 @@ fn a_link_opens_in_wings_or_the_system_browser_as_chosen() {
     let (data, _app, mut window, ..) = open_chat(View::Chat);
     wings_plugin_storage::Storage::new(data.paths().storage).set("browser", "browser-scope", "openLinks", json!("system")).unwrap();
     assert!(!link(&mut window, "quiet", "https://a.example/"));
+}
+
+/// Open on a page Claude shared went to the system's browser.
+#[test]
+fn a_web_page_of_this_computer_opens_in_the_browser_beside_the_chat_unless_links_open_elsewhere_or_it_isnt_served() {
+    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("wings-native-open-web-file-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".private")).unwrap();
+    let (page, hidden) = (dir.join("mockup.html"), dir.join(".private/mockup.html"));
+    std::fs::write(&page, "<p>Hi</p>").unwrap();
+    std::fs::write(&hidden, "<p>Hi</p>").unwrap();
+    let open = |system: &Arc<FakeSystem>, links: &str, file: &std::path::Path| {
+        let data = Data::temp();
+        install(&data);
+        wings_plugin_storage::Storage::new(data.paths().storage).set("browser", "browser-scope", "openLinks", json!(links)).unwrap();
+        let (app, mut window) = open_plugins(&data, system, |_| {});
+        set_view(&mut window, View::Chat);
+        let chat = window.update(|w, window, cx| {
+            assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
+            w.shown.plugin_tabs.last().unwrap().id
+        });
+        window.read(|w, _| w.plugin_env.open_web_file(file).unwrap());
+        until(&app, &mut window, "the file never opened", |w| w.shown.plugin_tabs.iter().any(|tab| tab.view == "browser") || !system.local.lock().unwrap().is_empty());
+        let url = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.view == "browser").and_then(|tab| tab.args.clone()).map(|args| args["url"].as_str().unwrap().to_owned()));
+        assert!(browsers(&window).iter().all(|(_, opener)| *opener == Some(chat)), "beside the chat");
+        url
+    };
+    let system = Arc::<FakeSystem>::default();
+    let url = open(&system, "wings", &page).expect("in the Browser");
+    assert!(url.starts_with("http://127.0.0.1:") && url.ends_with("/mockup.html"), "{url}");
+    assert_eq!(*system.local.lock().unwrap(), []);
+    for (links, file) in [("system", &page), ("wings", &hidden)] {
+        let system = Arc::<FakeSystem>::default();
+        assert_eq!(open(&system, links, file), None);
+        assert_eq!(*system.local.lock().unwrap(), [(file.clone(), false)]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

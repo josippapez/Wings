@@ -762,6 +762,13 @@ impl Env for AppEnv {
             .map_err(|_| "The Wings window is closed or busy".into())
     }
 
+    fn open_web_file(&self, file: &std::path::Path) -> Result<(), String> {
+        let file = file.to_owned();
+        self.events
+            .try_send(UiEvent::Run(Box::new(move |workspace, window, cx| workspace.open_web_file(&file, window, cx))))
+            .map_err(|_| "The Wings window is closed or busy".into())
+    }
+
     fn open_link(&self, text: &str) -> Result<(), String> {
         let text = text.to_owned();
         self.on_window(PANE_WAIT, move |workspace, window, cx| workspace.open_link_text(&text, window, cx))?

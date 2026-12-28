@@ -103,6 +103,7 @@ fn budget(c: &Chat) -> usize {
 pub(crate) const LIST_HEIGHT: u32 = 280;
 pub fn view() -> Vec<Node> {
     code_view::start_page();
+    crate::live_output::start_page();
     let page = chat::with(|c| {
         crate::refs_view::scan(c);
         crate::refs_view::publish(c);
@@ -1499,7 +1500,12 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
     // Opened, the whole call under its line: its input whole, then what it printed. In the same inset as the error's tail.
     let whole = opened.then(|| {
         let picture = looked.as_ref().filter(|look| shows_picture(look)).map(|look| stack().prop("gap", "s").children(crate::tool_pictures::card_body(look, tool)).key("picture"));
-        under(CALL_MARK, stack().prop("gap", "s").maybe(picture).child(body(tool, output, c.session.ran_for(&tool.id), crate::diff_view::look(c))))
+        let look = crate::diff_view::look(c);
+        under(CALL_MARK, match crate::live_output::watched(&tool.id) {
+            // How long it ran is on its line, so nothing new comes over what you are reading.
+            true => stack().prop("gap", "s").child(body(tool, output, None, look).maybe(crate::live_output::block(tool, c))).maybe(picture),
+            false => stack().prop("gap", "s").maybe(picture).child(body(tool, output, c.session.ran_for(&tool.id), look).maybe(crate::live_output::block(tool, c))),
+        })
     });
     // The call's line is what opens and shuts it, as a row of a list does.
     let head = list_button([head.prop("grow", true)], move || chat::toggle_output(&row_id));
@@ -1536,6 +1542,7 @@ fn call_head(tool: &Tool, look: &crate::tool_pictures::Look, opened: bool, c: &C
         .maybe(pictures::row_picture(look))
         .maybe((!said.is_empty()).then(|| text(said).prop("size", "small").prop("tone", tone).prop("truncate", true)))
         .maybe(c.session.ran_for(&tool.id).map(|ms| muted(ran_for(ms)).prop("size", "small")))
+        .maybe(c.session.called_at(&tool.id).filter(|_| running && crate::session::is_command(&tool.name)).map(|at| muted("").prop("since", at).prop("size", "small")))
         .maybe(open_subagent(tool, c))
         .maybe(open_terminal(tool))
         .child(icon(24, 2.0, if opened { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 12).prop("tone", "muted"))
@@ -1637,7 +1644,7 @@ fn body(tool: &Tool, output: Option<(&str, bool)>, ran: Option<u64>, look: crate
     }
     match output {
         Some((output, _)) if failed || !matches!(tool.detail, Detail::Diff(_) | Detail::Write { .. }) => {
-            let key = format!("out-{}", tool.id);
+            let key = code_view::output_key(&tool.id);
             // A file read is the file: its language comes from its name. What a command or a search printed stays plain.
             match (&tool.detail, failed) {
                 (Detail::Read(_), false) => body.child(code_view::block(&key, &code_view::unnumbered(output), language)),

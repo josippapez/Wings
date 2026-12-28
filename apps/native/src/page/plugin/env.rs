@@ -765,6 +765,11 @@ pub trait Env: Send + Sync + 'static {
     fn show_local_file(&self, _file: &std::path::Path, _view: LocalFileView) -> Result<(), String> {
         Err("Showing a file isn't available in this host".into())
     }
+    /// Opens the web page `file` in Wings' own Browser, or in its default app when links open there or Wings doesn't serve
+    /// the file. An Err sends the call on to the file's default app.
+    fn open_web_file(&self, _file: &std::path::Path) -> Result<(), String> {
+        Err("Opening a web page isn't available in this host".into())
+    }
     /// Opens what the plugins' links make of `text`, as a click on that text in a page would. The host has checked that you
     /// just clicked.
     fn open_link(&self, _text: &str) -> Result<(), String> {

@@ -570,7 +570,8 @@ pub fn start() {
             c.detailed = *detailed;
             c.open_steps.clear();
             c.open_outputs.clear();
-        })
+        });
+        crate::live_output::follow();
     });
     prefs::thinking().on_change(|thinking| {
         with(|c| {
@@ -1424,6 +1425,9 @@ pub(crate) fn hear(run: u32, line: &Value) {
         }
         Some(heard)
     });
+    if line["subtype"] == "task_started" {
+        crate::live_output::follow();
+    }
     // A line of a run replaced since is heard for what it says of the plan and the transcript only.
     let Heard { named, ended, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, moved, .. } =
         heard.unwrap_or_else(|| Heard::of_line(line, host::now() as u64));
@@ -1592,7 +1596,10 @@ fn read_title(run: u32) {
 /// Tells the sidebar's Agents again when the chat comes to the front, as you have now seen how its turn ended.
 #[cfg(not(any(feature = "subagent", feature = "pane")))]
 fn follow_focus() {
-    host::on_focus(|_| report_agent());
+    host::on_focus(|_| {
+        report_agent();
+        crate::live_output::follow();
+    });
 }
 
 /// Tells the sidebar's Agents what Claude does in this chat, when that changed: it needs you while a question of
@@ -2880,6 +2887,7 @@ pub fn toggle_output(id: &str) {
             c.open_outputs.insert(id.to_owned());
         }
     });
+    crate::live_output::follow();
 }
 
 /// The page's outer split says whether the page is narrower than `view::head_full`, so the header and the composer's buttons
@@ -2969,6 +2977,7 @@ pub fn toggle_work(key: &str) {
             c.open_steps.insert(key.to_owned());
         }
     });
+    crate::live_output::follow();
 }
 
 pub fn toggle_steps(first: usize) {
@@ -2978,6 +2987,7 @@ pub fn toggle_steps(first: usize) {
             c.open_steps.insert(key);
         }
     });
+    crate::live_output::follow();
 }
 
 impl Chat {

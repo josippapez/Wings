@@ -1533,7 +1533,7 @@ mod mcp_blocks;
 #[cfg(test)]
 mod project_tabs;
 mod local_files;
-pub(crate) use local_files::{MAX_SHOWN_BYTES, SHOW_IN_FILE_MANAGER, refused_to_run, runs_when_opened};
+pub(crate) use local_files::{MAX_SHOWN_BYTES, SHOW_IN_FILE_MANAGER, is_web_page, refused_to_run, runs_when_opened};
 mod write_files;
 mod pictures;
 mod pr_tracker;

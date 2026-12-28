@@ -117,7 +117,8 @@ pub fn follow() {
                 c.opens.set(kind, *open);
                 c.open_steps.clear();
                 c.open_outputs.clear();
-            })
+            });
+            crate::live_output::follow();
         });
     }
 }

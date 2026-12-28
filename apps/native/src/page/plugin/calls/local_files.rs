@@ -138,15 +138,20 @@ pub fn runs_when_opened(file: &std::path::Path) -> bool {
     runs
 }
 
+/// Whether `file` is a web page, which opens in Wings' Browser.
+pub fn is_web_page(file: &std::path::Path) -> bool {
+    file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "html" | "htm"))
+}
+
 /// Why a file `runs_when_opened` finds isn't opened.
 pub fn refused_to_run(file: &std::path::Path) -> String {
     let why = if cfg!(windows) && file.extension().is_none_or(|ext| ext.is_empty()) { "has no file extension" } else { "is a program or script" };
     format!("{} {why}, so it isn't opened: show it in {FILE_MANAGER} instead", file.display())
 }
 
-/// What the window shows of `file` itself, read here (off the window's thread), or None when it goes to the default app:
-/// a page for a browser (`html`, `pdf`, `svg`: a web view never loads a `file:` address, `page::tree::web_address`), a
-/// file that can't be read, and one that isn't text.
+/// What the window shows of `file` itself, read here (off the window's thread), or None when it goes elsewhere: a
+/// page for a browser (`html`, `pdf`, `svg`: a web view never loads a `file:` address, `page::tree::web_address`), a file
+/// that can't be read, and one that isn't text.
 fn shown_in_wings(file: &std::path::Path) -> Option<LocalFileView> {
     use std::io::Read;
     #[derive(PartialEq)]
@@ -178,7 +183,7 @@ fn shown_in_wings(file: &std::path::Path) -> Option<LocalFileView> {
 
 /// `openLocalFile` (`reveal` false) and `revealFile` (`reveal` true): `path`, which for `revealFile` may be a folder. Opening is refused for what the system
 /// would run or install; the frame has checked that you just clicked. Opening shows a file the window can draw
-/// (Markdown, text) in the window itself, and hands the rest to its default app.
+/// (Markdown, text) in the window itself, a web page in Wings' Browser, and hands the rest to its default app.
 pub(super) fn open(access: &Access, params: &Value, reveal: bool) -> Result<String, String> {
     let file = file_of(access, if reveal { "revealFile" } else { "openLocalFile" }, params, reveal)?;
     if !reveal {
@@ -193,6 +198,9 @@ pub(super) fn open(access: &Access, params: &Value, reveal: bool) -> Result<Stri
         }
         if runs {
             return Err(refused_to_run(&file));
+        }
+        if is_web_page(&file) && access.env.open_web_file(&file).is_ok() {
+            return Ok("null".into());
         }
     }
     access.env.open_local_file(&file, reveal)?;
@@ -287,7 +295,7 @@ mod tests {
     fn a_file_opens_in_its_app_or_in_finder_only_right_after_a_click_and_a_program_never_opens() {
         let rig = Rig::new(json!({ "permissions": { "localFiles": true } }), Vec::new());
         let dir = folder("open");
-        let (page_file, program, script) = (dir.join("page.html"), dir.join("run"), dir.join("x.command"));
+        let (page_file, program, script) = (dir.join("paper.pdf"), dir.join("run"), dir.join("x.command"));
         for file in [&page_file, &program, &script] {
             fs::write(file, "x").unwrap();
         }
@@ -314,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_and_text_open_in_wings_and_everything_else_in_its_default_app() {
+    fn markdown_text_and_web_pages_open_in_wings_and_everything_else_in_its_default_app() {
         let rig = Rig::new(json!({ "permissions": { "localFiles": true } }), Vec::new());
         let dir = folder("shown");
         let page = Caller::start(&rig.host);
@@ -326,6 +334,7 @@ mod tests {
             ("main.rs", b"fn main() {}".to_vec()),
             ("empty.txt", Vec::new()),
             ("page.html", b"<p>x</p>".to_vec()),
+            ("OLD.HTM", b"<p>x</p>".to_vec()),
             ("paper.pdf", b"%PDF-1.4".to_vec()),
             ("art.svg", b"<svg/>".to_vec()),
             ("photo.png", vec![0x89, b'P', b'N', b'G', 0, 1, 2]),
@@ -353,7 +362,8 @@ mod tests {
                 shown("data.json", Text("{}".into())),
                 shown("main.rs", Text("fn main() {}".into())),
                 shown("empty.txt", Text(String::new())),
-                local("page.html"),
+                Seen::WebFile(real("page.html")),
+                Seen::WebFile(real("OLD.HTM")),
                 local("paper.pdf"),
                 local("art.svg"),
                 local("photo.png"),
