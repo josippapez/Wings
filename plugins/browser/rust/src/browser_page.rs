@@ -540,13 +540,12 @@ fn focus_address() {
     with(|page| page.tabs.active_mut().address_focus += 1);
 }
 
-/// Cmd-W: the shown browser tab closes, and the Wings tab with the last one.
-fn close_shown() {
-    let (id, last) = with(|page| (page.active_id(), page.tabs.list.len() <= 1));
-    if last {
+/// The person closes a tab, with its x or Cmd-W: the Browser closes with the last one.
+fn close_by_person(id: &str) {
+    if with(|page| page.tabs.list.len() <= 1) {
         drop(host::close_tab());
     } else {
-        close_tab(&id);
+        close_tab(id);
     }
 }
 
@@ -580,7 +579,7 @@ fn shortcut(key: &str) {
             new_tab();
             focus_address();
         }
-        "cmd-w" => close_shown(),
+        "cmd-w" => close_by_person(&with(|page| page.active_id())),
         "cmd-shift-t" => reopen_tab(),
         "cmd-l" => focus_address(),
         "cmd-r" => command("reload"),
@@ -1063,7 +1062,7 @@ fn tab_strip(page: &Page) -> Node {
         children.extend(tabs.into_iter().map(tab));
     }
     children.extend(page.tabs.of("").into_iter().map(tab));
-    wings_plugin::ui::tab_strip("Tabs", children, select_tab, close_tab, new_tab, toggle_group)
+    wings_plugin::ui::tab_strip("Tabs", children, select_tab, close_by_person, new_tab, toggle_group)
 }
 
 /// A tab's web view: every tab keeps its own, the shown one drawn and the others kept made and hidden, so a background tab goes
@@ -1593,7 +1592,7 @@ mod tests {
     fn cmd_w_closes_the_browser_tab_and_only_the_last_one_asks_for_the_wings_tab_to_close() {
         only(Some("https://a.com/"));
         new_tab();
-        close_shown();
+        shortcut("cmd-w");
         assert_eq!(with(|page| page.tabs.list.len()), 1, "one of two tabs closes and the Wings tab stays");
         let asked = std::rc::Rc::new(RefCell::new(Vec::<String>::new()));
         let seen = asked.clone();
@@ -1601,7 +1600,7 @@ mod tests {
             seen.borrow_mut().push(method.to_owned());
             Ok(Value::Null)
         });
-        close_shown();
+        shortcut("cmd-w");
         assert_eq!(*asked.borrow(), ["closeTab"], "the last tab closes the Wings tab");
     }
 
@@ -2064,11 +2063,17 @@ mod tests {
         assert_eq!((with(|page| page.tabs.list.len()), shown(|tab| tab.blank)), (2, true), "New tab opens a blank tab and shows it");
         assert!(handlers.call(&on("onSelect"), &json!({ "id": "t1" })));
         assert_eq!(with(|page| page.tabs.active.clone()), "t1");
-        // Closing the shown tab shows its neighbour, and the last one left is blank, not gone.
+        // Closing the shown tab shows its neighbour, and closing the last one closes the Browser.
         assert!(handlers.call(&on("onClose"), &json!({ "id": "t1" })));
         assert_eq!(with(|page| (page.tabs.list.len(), page.tabs.active.clone())), (1, "t2".into()));
+        let asked = std::rc::Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        host::testing::answer(move |method, _| {
+            seen.borrow_mut().push(method.to_owned());
+            Ok(Value::Null)
+        });
         assert!(handlers.call(&on("onClose"), &json!({ "id": "t2" })));
-        assert_eq!(with(|page| (page.tabs.list.len(), page.active().blank)), (1, true));
+        assert_eq!(*asked.borrow(), ["closeTab"]);
     }
 
     #[test]
