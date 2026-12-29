@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.256 · 2026-12-29
+
+- **The usage dialog shows when Anthropic gives you extra usage**: while a promotion like 2x runs, the session and weekly limits have a badge, with when it ends above them. Their bars are split into your usual limit and the extra one, and say which of the two you're on. It goes away when the promotion ends. Fable's weekly limit has no badge.
+- **Chat 0.124.0** brings the above and needs this Wings for it.
+- **Plugins since 0.2.255**: Chat 0.123.0 shows a running command's output in a subagent's tab and sidebar too.
+- **For plugins**: `wings-plugin` 0.4.11 has an account's running promotion in `host::accounts`, and a gauge takes a badge and a bar in parts.
+
 ## 0.2.255 · 2026-12-28
 
 - **Watch a command while it runs**: open a running command in a chat and its newest 20 lines come in as it prints, with how long it has run on its line. When it ends, the output stays where it is. Nothing shows for about the first 3 seconds, as Claude Code doesn't share a command's output before that.

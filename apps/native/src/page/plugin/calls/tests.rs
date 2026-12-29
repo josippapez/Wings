@@ -1254,7 +1254,7 @@ fn the_account_choices_name_each_account_without_its_folder() {
     for choice in choices {
         let mut keys: Vec<&str> = choice.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["current", "email", "name", "signedIn"], "{choice}");
+        assert_eq!(keys, ["current", "email", "name", "promotion", "signedIn"], "{choice}");
     }
     let _ = fs::remove_dir_all(folder);
 }

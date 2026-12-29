@@ -199,6 +199,33 @@ pub struct Account {
     pub auth_method: Option<String>,
     /// The account uses the default account's setup (see `set_shared_setup`). Always false for the default account.
     pub shares_setup: bool,
+    /// The extra usage Anthropic gives for a time, when Claude Code has heard of any. It can be over or still to start.
+    #[serde(skip)]
+    pub promotion: Option<Promotion>,
+}
+
+/// A time in which use counts for less of the plan's limits, like "2x". Anthropic's usage answer doesn't say it: Claude
+/// Code hears it as a switch from Anthropic's servers and keeps it in the account's `.claude.json`. The switch isn't
+/// documented, so one that is gone or reads otherwise is no promotion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Promotion {
+    /// What it is for a limit it applies to in full, "2x".
+    pub label: String,
+    /// What it is for one it applies to in part, "Up to 2x".
+    pub partial_label: Option<String>,
+    /// When it starts and ends, as ISO 8601 times.
+    pub from: String,
+    pub to: String,
+}
+
+/// The switch Claude Code keeps a promotion in (read from 2.1.358's config).
+const PROMOTION: &str = "tengu_goofy_hippo";
+
+fn promotion_in(config: &Value) -> Option<Promotion> {
+    let switch = config.get("cachedFeatureFlags")?.get(PROMOTION)?;
+    let text = |key: &str| switch.get(key)?.as_str().filter(|text| !text.is_empty()).map(String::from);
+    Some(Promotion { label: text("label")?, partial_label: text("partialLabel"), from: text("from")?, to: text("to")? })
 }
 
 /// The account a pane is asked to run Claude Code under, apart from the one its project has: `name` is a named account,
@@ -235,8 +262,11 @@ pub fn read_auth_status(out: &str) -> AuthStatus {
 /// The email of the account a Claude Code config file names, and whether it names one. Both are absent for a file that
 /// is missing or isn't JSON.
 fn signed_in_as(config: &Path) -> (Option<String>, bool) {
-    let config = std::fs::read_to_string(config).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let oauth = config.as_ref().and_then(|config| config.get("oauthAccount")).filter(|oauth| oauth.is_object());
+    signed_in_by(read_config(config).ok().flatten().as_ref())
+}
+
+fn signed_in_by(config: Option<&Value>) -> (Option<String>, bool) {
+    let oauth = config.and_then(|config| config.get("oauthAccount")).filter(|oauth| oauth.is_object());
     (oauth.and_then(|oauth| oauth.get("emailAddress")).and_then(Value::as_str).map(String::from), oauth.is_some())
 }
 
@@ -254,7 +284,8 @@ fn login_in(config: &Path) -> Option<String> {
 
 /// An account with the email its config names and `auth`'s answer for whether it is signed in. `auth` runs `claude`, so it takes a while.
 fn account(name: Option<&str>, auth: &(impl Fn(Option<&str>) -> AuthStatus + Sync)) -> Account {
-    let (email, _) = signed_in_as(&user_config(name));
+    let config = read_config(&user_config(name)).ok().flatten();
+    let (email, _) = signed_in_by(config.as_ref());
     let AuthStatus { logged_in, method } = auth(name);
     let dir = dir(name);
     Account {
@@ -264,6 +295,7 @@ fn account(name: Option<&str>, auth: &(impl Fn(Option<&str>) -> AuthStatus + Syn
         email,
         signed_in: logged_in,
         auth_method: method,
+        promotion: config.as_ref().and_then(promotion_in),
     }
 }
 
@@ -1529,6 +1561,28 @@ mod tests {
         assert_eq!(read("not json"), (None, false));
         assert_eq!(signed_in_as(&dir.join("missing.json")), (None, false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_account_has_the_promotion_claude_code_keeps_in_its_config() {
+        let config = |switch: Value| serde_json::json!({ "cachedFeatureFlags": { "tengu_goofy_hippo": switch } });
+        let holidays = promotion_in(&config(serde_json::json!({
+            "from": "2026-12-21T19:00:00Z", "to": "2027-01-04T00:00:00Z", "label": "2x", "partialLabel": "Up to 2x", "notice": "**2x usage**", "gap": 0.5
+        })));
+        assert_eq!(
+            serde_json::to_value(holidays).unwrap(),
+            serde_json::json!({ "label": "2x", "partialLabel": "Up to 2x", "from": "2026-12-21T19:00:00Z", "to": "2027-01-04T00:00:00Z" })
+        );
+        // None is running, or the switch reads otherwise than it does now: one without an end would never go away.
+        for config in [
+            serde_json::json!({}),
+            serde_json::json!({ "cachedFeatureFlags": {} }),
+            config(Value::Null),
+            config(Value::Bool(true)),
+            config(serde_json::json!({ "from": "2026-12-21T19:00:00Z", "label": "2x" })),
+        ] {
+            assert_eq!(promotion_in(&config), None, "{config}");
+        }
     }
 
     #[test]

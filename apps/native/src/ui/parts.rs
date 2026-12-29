@@ -98,9 +98,10 @@ pub(crate) fn percent_text(percent: f64) -> String {
     if percent > 0.0 && percent < 0.5 { "<1%".to_owned() } else { format!("{}%", percent.round()) }
 }
 
-/// `.w-gauge`: a label and its percentage over a 4px bar filled to `percent` (0 to 100) in `color`, and a note under
-/// them when there is one. With no `percent` yet, a light sweeps the empty bar; `motion` (`gauge::track`) grows the bar
-/// to the number when it comes, `key` naming the gauge in its window, in the window's layer when `in_layer`.
+/// `.w-gauge`: a label, with a `badge` right after it when there is one, and its percentage over a 4px bar filled to
+/// `percent` (0 to 100) in `color`, in `parts` lines, and a note under them when there is one. With no `percent` yet, a light sweeps the
+/// empty bar; `motion` (`gauge::track`) grows the bar to the number when it comes, `key` naming the gauge in its window, in
+/// the window's layer when `in_layer`.
 pub fn gauge(
     id: impl Into<ElementId>,
     key: SharedString,
@@ -109,6 +110,8 @@ pub fn gauge(
     motion: super::gauge::Motion,
     in_layer: bool,
     color: u32,
+    parts: u32,
+    badge: Option<AnyElement>,
     note: Option<AnyElement>,
 ) -> Stateful<Div> {
     let label = label.into();
@@ -130,7 +133,10 @@ pub fn gauge(
             div()
                 .flex()
                 .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(label))
+                .child(match badge {
+                    Some(badge) => div().flex_1().min_w_0().flex().items_center().gap(px(6.0)).child(div().min_w_0().child(label)).child(div().flex_none().child(badge)),
+                    None => div().flex_1().min_w_0().child(label),
+                })
                 .child(
                     // The number fades in as it arrives, in the window's layer (`ui::gauge`), never the page.
                     div()
@@ -141,7 +147,7 @@ pub fn gauge(
                         .when(!loading, |box_| box_.child(div().absolute().top_0().left_0().size_full().child(super::gauge::number(&key, motion, number, in_layer)))),
                 ),
         )
-        .child(div().h(px(4.0)).child(super::gauge::bar(&key, motion, color, track(), in_layer)))
+        .child(div().h(px(4.0)).child(super::gauge::bar(&key, motion, color, track(), parts, in_layer)))
         .when_some(note, |gauge, note| {
             // While the number loads, what the note will say is a grey line its size, so nothing moves when it comes.
             let note = if loading {

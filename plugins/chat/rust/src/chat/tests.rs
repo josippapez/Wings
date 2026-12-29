@@ -104,6 +104,22 @@ fn opening_a_built_in_shows_its_view_and_asks_only_to_read_without_a_message() {
 }
 
 #[test]
+fn opening_the_usage_dialog_finds_a_promotion_that_started_since_the_chat_did() {
+    with(|c| c.accounts = vec![host::AccountChoice { name: None, email: None, signed_in: true, current: true, promotion: None }]);
+    host::testing::answer(|method, _| match method {
+        "claudeAccountChoices" => Ok(json!([{ "name": null, "signedIn": true, "promotion": { "label": "2x", "from": "2026-12-21T19:00:00Z", "to": "2027-01-04T00:00:00Z" } }])),
+        _ => Ok(Value::Null),
+    });
+    with(|c| super::show_panel(c, crate::usage::Panel::Usage));
+    host::testing::settle();
+    with(|c| {
+        assert!(c.accounts[0].current, "still the account the chat runs under");
+        assert_eq!(c.accounts[0].promotion.as_ref().map(|promotion| promotion.label.as_str()), Some("2x"));
+        c.panel = None;
+    });
+}
+
+#[test]
 fn picking_a_built_in_from_the_slash_list_opens_it_and_any_other_command_is_filled_in_for_its_arguments() {
     let _opened = opened();
     running(false);
@@ -713,7 +729,7 @@ fn a_chat_schedules_opened_with_a_prompt_asks_its_account_before_it_starts_and_w
 #[test]
 fn the_model_and_effort_kept_for_the_account_go_before_the_first_prompt() {
     let choices: crate::prefs::Choices = serde_json::from_value(json!({ "": { "model": "sonnet", "effort": "low" } })).unwrap();
-    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true };
+    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true, promotion: None };
     let lines = with(|c| {
         c.choice_due = true;
         super::opening_choice(c, vec![account], &choices, &crate::prefs::Choices::new())
@@ -1045,7 +1061,7 @@ fn help_opens_without_claude_code_and_escape_closes_it() {
 
 #[test]
 fn a_new_chat_starts_on_the_model_and_effort_last_picked_under_its_account_once() {
-    let choice = |name: &str, current: bool| host::AccountChoice { name: Some(name.to_owned()), email: None, signed_in: true, current };
+    let choice = |name: &str, current: bool| host::AccountChoice { name: Some(name.to_owned()), email: None, signed_in: true, current, promotion: None };
     let choices: crate::prefs::Choices =
         serde_json::from_value(json!({ "work": { "model": "sonnet", "effort": "low" }, "home": { "model": "opus" } })).unwrap();
     let lines = with(|c| {
@@ -1072,7 +1088,7 @@ fn a_new_chat_starts_on_the_model_and_effort_last_picked_under_its_account_once(
 fn a_resumed_chat_comes_back_on_what_was_last_picked_in_its_session_and_an_unchanged_one_is_left_alone() {
     let sessions: crate::prefs::Choices = serde_json::from_value(json!({ "s1": { "model": "haiku", "effort": "low" } })).unwrap();
     let accounts: crate::prefs::Choices = serde_json::from_value(json!({ "": { "model": "opus", "effort": "max" } })).unwrap();
-    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true };
+    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true, promotion: None };
     let lines = with(|c| {
         c.accounts = vec![account.clone()];
         c.choice_due = true;

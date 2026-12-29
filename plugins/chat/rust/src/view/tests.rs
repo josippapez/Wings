@@ -2063,7 +2063,7 @@ mod panes {
     }
 
     fn account(name: Option<&str>, email: &str, current: bool) -> AccountChoice {
-        AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current }
+        AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current, promotion: None }
     }
 
     fn reset() {
@@ -2880,7 +2880,7 @@ mod panes {
             let line = |account: Option<Option<&str>>| {
                 opened(&[13]);
                 chat::with(|c| {
-                    c.accounts = account.map(|name| vec![wings_plugin::host::AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: true }]).unwrap_or_default();
+                    c.accounts = account.map(|name| vec![wings_plugin::host::AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: true, promotion: None }]).unwrap_or_default();
                     c.session.set_rows(vec![browsed("b1", "shop.test/cart")]);
                 });
                 drawn()

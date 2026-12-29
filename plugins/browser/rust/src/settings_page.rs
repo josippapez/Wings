@@ -653,7 +653,7 @@ mod tests {
             }
             Ok(Value::Null)
         });
-        let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false };
+        let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false, promotion: None };
         with(|page| page.accounts = vec![account(None), account(Some("Work"))]);
         clear(Clear::Profile(Some(Profile::of_account(Some("Work")))));
         assert_eq!(*sent.borrow(), [(json!("clear"), json!("work"))], "sent in the click's turn");

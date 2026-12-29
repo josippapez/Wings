@@ -1586,6 +1586,10 @@ pub struct Gauge {
     pub percent: f64,
     /// Where the bar turns warn and danger.
     pub levels: Option<(f64, f64)>,
+    /// How many equal lines the bar is in, which fill one after the other.
+    pub parts: u32,
+    /// What stands right after the label, like a badge.
+    pub badge: Vec<Node>,
     pub note: Vec<Node>,
     /// Its number is still to come: the bar waits empty.
     pub loading: bool,
@@ -2227,7 +2231,7 @@ impl Node {
             Node::Table(n) => vec![&n.children],
             Node::Dialog(n) => vec![&n.children],
             Node::Actions(n) => vec![&n.children],
-            Node::Gauge(n) => vec![&n.note],
+            Node::Gauge(n) => vec![&n.badge, &n.note],
             Node::Meter(_) => vec![],
             Node::Board(n) => vec![&n.header, &n.body],
             Node::BoardRow(n) => vec![&n.children],
@@ -2291,7 +2295,7 @@ impl Node {
             Node::Table(n) => vec![&mut n.children],
             Node::Dialog(n) => vec![&mut n.children],
             Node::Actions(n) => vec![&mut n.children],
-            Node::Gauge(n) => vec![&mut n.note],
+            Node::Gauge(n) => vec![&mut n.badge, &mut n.note],
             Node::Meter(_) => vec![],
             Node::Board(n) => vec![&mut n.header, &mut n.body],
             Node::BoardRow(n) => vec![&mut n.children],
@@ -2824,6 +2828,8 @@ impl Walk {
                     label: text_prop(&props, "label"),
                     percent: number(&props, "percent").unwrap_or(0.0).clamp(0.0, 100.0),
                     levels: levels(&props),
+                    parts: number(&props, "parts").unwrap_or(1.0).clamp(1.0, 10.0) as u32,
+                    badge: slots.take("badge"),
                     note: slots.take("note"),
                     loading: on("loading"),
                 })

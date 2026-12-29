@@ -1429,7 +1429,7 @@ impl Account {
 }
 
 /// A Claude Code account a plugin may start Claude Code under (`Account::picked`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AccountChoice {
     /// Its name, `None` for the default account.
     pub name: Option<String>,
@@ -1440,6 +1440,33 @@ pub struct AccountChoice {
     /// The account the program asked about in `accounts_under` runs under. Always false from `accounts`, and from a
     /// Wings older than 0.2.54.
     pub current: bool,
+    /// The extra usage Anthropic gives the account for a time, if Claude Code has heard of any. Always None from a Wings
+    /// older than 0.2.256.
+    pub promotion: Option<Promotion>,
+}
+
+/// A time in which use counts for less of an account's limits. It can be over or still to start: `is_on` says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Promotion {
+    /// What it is for a limit it applies to in full, "2x".
+    pub label: String,
+    /// What it is for one it applies to in part, "Up to 2x".
+    pub partial_label: Option<String>,
+    /// When it starts and ends, in ms since the epoch.
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Promotion {
+    fn read(said: &Value) -> Option<Promotion> {
+        let time = |key: &str| said[key].as_str().and_then(crate::format::parse_time);
+        Some(Promotion { label: said["label"].as_str()?.to_owned(), partial_label: said["partialLabel"].as_str().map(str::to_owned), from: time("from")?, to: time("to")? })
+    }
+
+    /// Whether it runs at `now` (ms).
+    pub fn is_on(&self, now: f64) -> bool {
+        (self.from..self.to).contains(&now)
+    }
 }
 
 /// `wings.claudeAccountChoices`: the Claude Code accounts there are, the default one first. Needs the `claudeAccounts`
@@ -1466,6 +1493,7 @@ async fn choices(params: Value) -> Result<Vec<AccountChoice>, String> {
             email: text(&account["email"]),
             signed_in: account["signedIn"] == true,
             current: account["current"] == true,
+            promotion: Promotion::read(&account["promotion"]),
         })
         .collect())
 }
@@ -1631,8 +1659,20 @@ mod tests {
             _ => Ok(Value::Null),
         });
         let listed = block_on(accounts()).unwrap();
-        assert_eq!(listed[0], AccountChoice { name: None, email: Some("me@home".into()), signed_in: true, current: false });
+        assert_eq!(listed[0], AccountChoice { name: None, email: Some("me@home".into()), signed_in: true, current: false, promotion: None });
         assert_eq!(listed[1].name.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn an_accounts_promotion_runs_from_its_start_until_its_end() {
+        let said = json!({ "label": "2x", "partialLabel": "Up to 2x", "from": "2026-12-21T19:00:00Z", "to": "2027-01-04T00:00:00Z" });
+        let promotion = Promotion::read(&said).unwrap();
+        assert_eq!((promotion.label.as_str(), promotion.partial_label.as_deref()), ("2x", Some("Up to 2x")));
+        let on = |iso: &str| promotion.is_on(crate::format::parse_time(iso).unwrap());
+        assert!(!on("2026-12-21T18:59:59Z") && on("2026-12-21T19:00:00Z") && on("2027-01-03T23:59:59Z") && !on("2027-01-04T00:00:00Z"));
+        // None from an older Wings, and none with a time that doesn't read.
+        assert_eq!(Promotion::read(&Value::Null), None);
+        assert_eq!(Promotion::read(&json!({ "label": "2x", "from": "2026-12-21T19:00:00Z", "to": "soon" })), None);
     }
 
     #[test]

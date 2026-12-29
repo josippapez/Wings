@@ -1741,10 +1741,7 @@ fn own(found: &crate::builtin::Found) -> Option<(crate::builtin::Local, String)>
 fn open_builtin(c: &mut Chat, local: crate::builtin::Local) -> String {
     use crate::builtin::Local;
     match local {
-        Local::Panel(panel) => {
-            c.panel = Some(panel);
-            c.session.open_view(panel)
-        }
+        Local::Panel(panel) => show_panel(c, panel),
         Local::Dialog(show) => {
             c.plugins = Some(plugins::Dialog::new(show));
             crate::plugins_view::read_blocks(c);
@@ -2865,10 +2862,16 @@ pub fn typed(value: &str) -> bool {
 
 /// Opens the usage or context dialog and reads what it shows: one request, from your click.
 pub fn open_panel(panel: Panel) {
-    write(|c, _| {
-        c.panel = Some(panel);
-        Some(c.session.open_view(panel))
-    });
+    write(|c, _| Some(show_panel(c, panel)));
+}
+
+fn show_panel(c: &mut Chat, panel: Panel) -> String {
+    c.panel = Some(panel);
+    if panel == Panel::Usage {
+        // The accounts say whether a usage promotion runs, and it may have started since the chat did.
+        crate::ring::reload_accounts(c.run);
+    }
+    c.session.open_view(panel)
 }
 
 /// Closes the usage or context dialog.

@@ -2288,7 +2288,7 @@ mod tests {
     #[test]
     fn the_profile_menu_opens_the_page_in_another_profile() {
         only(Some("https://mine.example/"));
-        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.into()), signed_in: true, current: false };
+        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.into()), signed_in: true, current: false, promotion: None };
         with(|page| page.accounts = vec![account(None, "you@example.com"), account(Some("work"), "you@work.example")]);
         let (tree, handlers) = wings_plugin::ui::export(view());
         let drawn = tree.to_string();

@@ -1034,9 +1034,10 @@ fn claude_accounts(access: &Access) -> Result<String, String> {
     to_json(&access.env.claude_accounts()?)
 }
 
-/// `claudeAccountChoices`: the accounts a plugin may start Claude Code under, `[{ name, email, signedIn, current }]`, the
-/// default one first with a `null` name. Without their folders, and quick: whether one is signed in is what its config
-/// says. Given `{ account, cwd }`, as a `spawn` would be, `current` marks the account that program runs under, so a chat
+/// `claudeAccountChoices`: the accounts a plugin may start Claude Code under, `[{ name, email, signedIn, current,
+/// promotion }]`, the default one first with a `null` name. `promotion` is the extra usage Anthropic gives the account for
+/// a time, `{ label, partialLabel, from, to }` or null. Without their folders, and quick: whether one is signed in is what
+/// its config says. Given `{ account, cwd }`, as a `spawn` would be, `current` marks the account that program runs under, so a chat
 /// can name the account it is in before you pick one.
 fn claude_account_choices(access: &Access, params: &Value) -> Result<String, String> {
     may_use_accounts(access)?;
@@ -1059,7 +1060,7 @@ fn claude_account_choices(access: &Access, params: &Value) -> Result<String, Str
         .into_iter()
         .map(|account| {
             let is_current = current.as_ref() == Some(&account.name);
-            json!({ "name": account.name, "email": account.email, "signedIn": account.signed_in, "current": is_current })
+            json!({ "name": account.name, "email": account.email, "signedIn": account.signed_in, "current": is_current, "promotion": account.promotion })
         })
         .collect();
     to_json(&choices)

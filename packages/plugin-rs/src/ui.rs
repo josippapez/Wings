@@ -410,7 +410,9 @@ pub fn slot(name: &str, node: Node) -> Node {
     Node::new("Slot").prop("name", name).child(node)
 }
 
-/// A labelled bar with its percentage. `levels` are where it turns amber and red, and `note` goes under it.
+/// A labelled bar with its percentage. `levels` are where it turns amber and red, and `note` goes under it. A
+/// `slot("badge", badge(..))` child stands right after the label, and a `parts` prop draws the bar in that many equal
+/// lines, up to 10, which fill one after the other (both Wings 0.2.256).
 pub fn gauge(label: impl Into<String>, percent: f64, levels: (u32, u32), note: Option<String>) -> Node {
     Node::new("Gauge")
         .prop("label", label.into())

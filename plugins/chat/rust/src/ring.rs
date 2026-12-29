@@ -68,15 +68,15 @@ pub fn toggle() {
         c.usage_open = !c.usage_open;
         c.usage_open
     }) {
-        reload_accounts();
+        reload_accounts(chat::with(|c| c.run));
     }
 }
 
-/// Reads the accounts again as the popover opens: a sign-in or sign-out in Wings' settings, the Claude accounts plugin or
-/// a terminal tells an open chat nothing, and the list was only read when the chat started. The account the chat runs under
-/// stays the one ticked, since signing in or out doesn't move it; asking which it is again could copy its transcript.
-fn reload_accounts() {
-    let run = chat::with(|c| c.run);
+/// Reads the accounts again as the popover or the usage dialog opens, in the chat's run `run`: a sign-in or sign-out in
+/// Wings' settings, the Claude accounts plugin or a terminal tells an open chat nothing, and the list was only read
+/// when the chat started. The account the chat runs under stays the one ticked, since signing in or out doesn't move
+/// it; asking which it is again could copy its transcript.
+pub fn reload_accounts(run: u32) {
     wings_plugin::task::spawn(async move {
         let Ok(mut accounts) = host::accounts().await else { return };
         chat::with(|c| {
@@ -398,7 +398,7 @@ mod tests {
         use wings_plugin::host::AccountChoice;
         chat::with(|c| {
             c.usage_open = false;
-            c.accounts = vec![AccountChoice { name: Some("work".into()), email: None, signed_in: false, current: true }];
+            c.accounts = vec![AccountChoice { name: Some("work".into()), email: None, signed_in: false, current: true, promotion: None }];
         });
         // Signed in elsewhere since: Wings lists the account with its email, and another one beside it.
         host::testing::answer(|method, _| match method {
@@ -414,8 +414,8 @@ mod tests {
         assert_eq!(
             accounts,
             [
-                AccountChoice { name: None, email: Some("me@home.example".into()), signed_in: true, current: false },
-                AccountChoice { name: Some("work".into()), email: Some("me@work.example".into()), signed_in: true, current: true },
+                AccountChoice { name: None, email: Some("me@home.example".into()), signed_in: true, current: false, promotion: None },
+                AccountChoice { name: Some("work".into()), email: Some("me@work.example".into()), signed_in: true, current: true, promotion: None },
             ]
         );
         let shown = wings_plugin::ui::tree_json(chat::with(|c| popover(c))).to_string();

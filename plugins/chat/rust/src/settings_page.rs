@@ -509,7 +509,7 @@ mod tests {
     /// Signing in to claude.ai waited for an artifact link: each account has a Sign in of its own on the Claude page.
     #[test]
     fn the_claude_page_has_a_claude_ai_sign_in_for_each_account() {
-        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false };
+        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false, promotion: None };
         ACCOUNTS.with(|kept| *kept.borrow_mut() = vec![account(None, "me@example.com"), account(Some("work"), "me@work.example")]);
         let claude = texts(Some("claude"));
         assert!(claude.contains("\"claude.ai\""), "{claude}");
@@ -522,7 +522,7 @@ mod tests {
     /// An account the Browser saw signed in has a Signed in label and Open claude.ai instead of Sign in.
     #[test]
     fn a_signed_in_account_opens_claude_ai_instead_of_signing_in() {
-        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false };
+        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false, promotion: None };
         let accounts = vec![account(None, "me@example.com"), account(Some("Work"), "me@work.example")];
         let shown = |signed_in: &prefs::SignedIn| wings_plugin::ui::tree_json(claude_ai_of(accounts.clone(), signed_in)).to_string();
         let none = shown(&prefs::SignedIn::new());
@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn each_account_gets_a_row_of_limits_only_with_two_or_more() {
-        let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false };
+        let account = |name: Option<&str>| AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: false, promotion: None };
         assert!(per_account(&[account(None)]).is_none());
         let rows = wings_plugin::ui::tree_json(per_account(&[account(None), account(Some("work"))]).unwrap()).to_string();
         assert!(rows.contains("Default account pause at") && rows.contains("work stop at"), "{rows}");

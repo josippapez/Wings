@@ -457,6 +457,8 @@ impl PageView {
                     motion,
                     self.spin_in_layer.get(),
                     level_color(gauge.level()),
+                    gauge.parts,
+                    (!gauge.badge.is_empty()).then(|| self.inline(&gauge.badge, cx)),
                     (!gauge.note.is_empty()).then(|| self.inline(&gauge.note, cx)),
                 )
                 .into_any_element()

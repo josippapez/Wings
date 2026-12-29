@@ -632,6 +632,8 @@ esac"##,
                 "agents": [{ "name": "dev-core:mid-tier-coder", "pct": 4 }, { "name": "general-purpose", "pct": 2 }],
                 "skills": [{ "name": "release-notes", "pct": 4 }, { "name": "wings-performance", "pct": 3 }], "plugins": [{ "name": "toolbox", "pct": 11 }], "mcp_servers": [{ "name": "files", "pct": 6 }] },
             "week": { "recommendations": [], "agents": [], "skills": [], "plugins": [], "mcp_servers": [] } } }));
+    let mut promoted_usage = full_usage.clone();
+    promoted_usage["response"]["response"]["rate_limits"]["five_hour"]["utilization"] = json!(68);
     // What `/context` asks for in full: the categories the window is spent on.
     let full_context = answer("context-view", json!({
         "model": "claude-opus-5-5", "totalTokens": 41_000, "maxTokens": 200_000,
@@ -2224,6 +2226,8 @@ esac"##,
         ("help-search", opened(vec![init.clone()]), None, Some("type:/help theme;keys:enter"), "Only in Claude Code in a terminal"),
         // /usage opens the usage dialog over the conversation instead of going to Claude as a message, and so does /context.
         ("usage", work.iter().cloned().chain([full_usage.clone()]).collect(), None, Some("type:/usage;keys:enter"), "Plan usage limits"),
+        // The same while Anthropic runs a usage promotion: the session on its second usual limit, the week on its first.
+        ("usage-promotion", work.iter().cloned().chain([promoted_usage]).collect(), None, Some("type:/usage;keys:enter"), "Up to 2x usage until"),
         ("usage-end", work.iter().cloned().chain([full_usage]).collect(), None, Some("type:/usage;keys:enter;scroll:down"), "Cache read tokens"),
         ("context", work.iter().cloned().chain([full_context]).collect(), None, Some("type:/context;keys:enter"), "41,000 of 200,000 tokens"),
         // /plugins and /mcp open the plugins dialog over the chat, each leading with its own list.
@@ -3067,6 +3071,12 @@ esac"##,
             },
         )
         .unwrap();
+        *PROMOTION.lock().unwrap() = (name == "usage-promotion").then(|| wings_spaces::claude_accounts::Promotion {
+            label: "2x".into(),
+            partial_label: Some("Up to 2x".into()),
+            from: "2026-11-01T19:00:00Z".into(),
+            to: "2099-01-04T00:00:00Z".into(),
+        });
         let drip = root.join(format!("drip-{name}.jsonl"));
         if name == "long-rail-streaming" {
             std::fs::write(&drip, format!("{}\n", delta("and the next few words of the reply as they stream in, "))).unwrap();

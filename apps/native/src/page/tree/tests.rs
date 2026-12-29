@@ -563,6 +563,10 @@ fn a_gauge_has_a_label_a_bounded_percent_levels_and_a_note() {
     assert_eq!(full.percent, 42.5);
     assert_eq!(full.levels, Some((70.0, 90.0)));
     assert_eq!(plain_text(&full.note), "Resets in 2h");
+    let marked = gauge(json!({"label":"Memory"}), json!([slot("badge", json!([text(2, "2x")]))]));
+    assert_eq!((plain_text(&marked.badge).as_str(), marked.note.len()), ("2x", 0));
+    let parts = |parts: Value| gauge(json!({"label":"x","parts":parts}), json!([])).parts;
+    assert_eq!([parts(json!(2)), parts(Value::Null), parts(json!(0)), parts(json!(1e300))], [2, 1, 1, 10]);
 
     // A page that sends nonsense gets a bar that is empty or full, not one that draws outside its box.
     let bounded =

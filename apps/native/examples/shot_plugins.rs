@@ -194,6 +194,9 @@ fn external_plugins(out: PathBuf) {
 /// What Claude Code told `wings statusline`, for the HUD.
 static STATUSLINE: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
 
+/// The usage promotion the default account has, for the chat's scenes of one.
+static PROMOTION: std::sync::Mutex<Option<wings_spaces::claude_accounts::Promotion>> = std::sync::Mutex::new(None);
+
 /// The folder the Browser's folder picker answers with, if a scene sets one: none is a cancelled picker.
 static PICKED_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
@@ -244,7 +247,7 @@ impl Env for FixtureEnv {
         use wings_spaces::claude_accounts::{Account, Accounts};
         // `$SHOT_SIGNED_OUT` names the account the Claude accounts scene shows as signed out.
         let signed_out = std::env::var("SHOT_SIGNED_OUT").ok();
-        let account = |name: Option<&str>, email: &str| Account { name: name.map(String::from), dir: String::new(), email: Some(email.into()), signed_in: signed_out.as_deref() != name, auth_method: None, shares_setup: false };
+        let account = |name: Option<&str>, email: &str| Account { name: name.map(String::from), dir: String::new(), email: Some(email.into()), signed_in: signed_out.as_deref() != name, auth_method: None, shares_setup: false, promotion: PROMOTION.lock().unwrap().clone().filter(|_| name.is_none()) };
         // With it, a third account, `personal`, which the project uses, and `work` signed in with the default's email.
         if signed_out.as_deref() == Some("personal") {
             // Each with its folder, which the page shows as a tooltip on its sign-in line.

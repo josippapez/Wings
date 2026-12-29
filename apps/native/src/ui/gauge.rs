@@ -56,9 +56,10 @@ pub(crate) fn track(key: &SharedString, percent: Option<f64>, now: Instant) -> M
     })
 }
 
-/// The bar, filling what holds it: in the window's layer when `in_layer`, else as it ends.
-pub(crate) fn bar(key: &SharedString, motion: Motion, color: u32, track: u32, in_layer: bool) -> AnyElement {
-    let bar = Bar { motion, color, track };
+/// The bar, filling what holds it, in `parts` equal lines that fill one after the other: in the window's layer when
+/// `in_layer`, else as it ends.
+pub(crate) fn bar(key: &SharedString, motion: Motion, color: u32, track: u32, parts: u32, in_layer: bool) -> AnyElement {
+    let bar = Bar { motion, color, track, parts };
     if in_layer {
         live::slot(live::Kind::Progress, format!("gauge-bar-{key}"), bar).into_any_element()
     } else {
@@ -84,13 +85,20 @@ struct Bar {
     motion: Motion,
     color: u32,
     track: u32,
+    parts: u32,
+}
+
+/// How full the line `at` of `parts` is, in a bar `filled` (0 to 1) as a whole.
+fn part_filled(filled: f32, parts: u32, at: u32) -> f32 {
+    (filled * parts as f32 - at as f32).clamp(0.0, 1.0)
 }
 
 impl Bar {
     /// The bar `now` into the clock, or as it ends with no `now`; `swept` lights the empty bar of a loading one.
     fn at(&self, now: Option<Duration>, swept: bool) -> AnyElement {
-        let track = div().size_full().rounded(px(2.0)).overflow_hidden().relative().bg(rgba(self.track));
+        let track = || div().h_full().rounded(px(2.0)).overflow_hidden().relative().bg(rgba(self.track));
         if self.motion.loading {
+            let track = track().w_full();
             let Some(now) = now.filter(|_| swept) else { return track.into_any_element() };
             // A soft light, a third of the bar wide, crossing it from just outside one end to just outside the other.
             let t = (now.as_secs_f32() % SWEEP.as_secs_f32()) / SWEEP.as_secs_f32();
@@ -106,7 +114,8 @@ impl Bar {
             return track.child(band).into_any_element();
         }
         let filled = now.map_or(self.motion.fill.target(), |now| self.motion.fill.value(live::instant(now)));
-        track.child(div().h_full().w(relative(filled)).rounded(px(2.0)).bg(rgb(self.color))).into_any_element()
+        let line = |at| track().flex_1().child(div().h_full().w(relative(part_filled(filled, self.parts, at))).rounded(px(2.0)).bg(rgb(self.color)));
+        div().size_full().flex().gap(px(4.0)).children((0..self.parts).map(line)).into_any_element()
     }
 }
 
@@ -165,6 +174,14 @@ mod tests {
 
         let shown = track(&"b:5-hour".into(), Some(40.0), at(0));
         assert_eq!((shown.fill.value(at(0)), shown.number.value(at(0)), shown.moving(at(0))), (0.4, 1.0, false));
+    }
+
+    /// A bar in two lines fills the first by half of the whole, and only then starts the second.
+    #[test]
+    fn a_bar_in_parts_fills_one_line_after_the_other() {
+        let two = |filled| [part_filled(filled, 2, 0), part_filled(filled, 2, 1)];
+        assert_eq!([two(0.0), two(0.25), two(0.5), two(0.75), two(1.0)], [[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [1.0, 0.5], [1.0, 1.0]]);
+        assert_eq!(part_filled(0.42, 1, 0), 0.42);
     }
 
     /// A changed number grows the bar from where it was to the new one.

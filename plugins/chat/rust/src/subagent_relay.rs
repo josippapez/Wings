@@ -425,7 +425,7 @@ mod tests {
     fn a_subagents_page_is_told_the_account_its_chat_runs_under() {
         let calls = record();
         two_subagents();
-        chat::with(|c| c.accounts = vec![host::AccountChoice { name: Some("work".into()), email: None, signed_in: true, current: true }]);
+        chat::with(|c| c.accounts = vec![host::AccountChoice { name: Some("work".into()), email: None, signed_in: true, current: true, promotion: None }]);
         names_changed(&[subagents::tab_page("s1", "a1b2c3d4e5f60718a")]);
         sync();
         let state = told_pages(&calls).into_iter().map(|(_, message)| message).find(|message| message["kind"] == "state").expect("the state is told");
