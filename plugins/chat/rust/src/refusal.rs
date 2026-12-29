@@ -4,7 +4,8 @@
 //! model, Edit prompt (your message goes back to the message box) and Cancel, and answers once, from the click.
 //!
 //! After `edit_prompt` Claude Code (2.1.358) ends the turn and keeps the refused message, so the next one is refused with
-//! it. The chat asks it to rewind to before the message (`take_back`), which it does only once the turn is over.
+//! it. The chat asks it to rewind to before the message (`take_back`), which it does only once the turn is over. That is
+//! some 30 ms after it printed the turn's result, and until then it answers `turn_running`, so the chat asks again.
 //!
 //! The payload (Claude Code 2.1.334): `originalModel`, `fallbackModel`, `apiRefusalCategory`, `guidanceText`,
 //! `servedNotice { text, learnMoreUrl }` and `retractedMessageUuids`. The answer is `{ behavior: "completed", result }`
@@ -15,6 +16,10 @@ use serde_json::json;
 use crate::session::{Command, Item, Session};
 
 pub use claude_code_parse::refusal::{KIND, Refusal};
+
+/// How long to wait before asking again (ms), and how often to ask in all.
+pub const TAKE_BACK_WAIT: u32 = 100;
+const TAKE_BACK_MOST: u32 = 20;
 
 /// How you answer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,8 +72,21 @@ impl Session {
     /// after it.
     pub fn take_back(&mut self) -> Option<Command> {
         let uuid = self.refused.take()?;
+        let asked = self.taking_back.take().filter(|(known, _)| *known == uuid).map_or(0, |(_, asked)| asked);
         self.prompts.last().filter(|prompt| prompt.uuid == uuid)?;
+        self.taking_back = Some((uuid.clone(), asked + 1));
         Some(Command::RewindConversation { seen: uuid.clone(), uuid })
+    }
+
+    /// Claude Code answered `take_back` that the turn still runs: the message waits to be asked for again. False when the
+    /// rewind was not `take_back`'s, or was asked `TAKE_BACK_MOST` times, so its failure is told.
+    pub(crate) fn take_back_later(&mut self) -> bool {
+        let Some((uuid, _)) = self.taking_back.as_ref().filter(|(_, asked)| *asked < TAKE_BACK_MOST && self.rewind.is_none()) else {
+            return false;
+        };
+        self.refused = Some(uuid.clone());
+        self.take_back_again = true;
+        true
     }
 
     /// Takes the question away when Claude Code no longer needs the answer: the turn was stopped, or another client answered.
@@ -149,6 +167,26 @@ mod tests {
             "response": { "rewound": true, "targetMessageUuid": uuid, "prefillText": "Explain the exploit" } } }));
         assert_eq!(heard.restored.as_deref(), Some("Explain the exploit"));
         assert_eq!(session.items, [Item::User("Release it".into())]);
+    }
+
+    #[test]
+    fn a_take_back_that_stays_refused_is_told_in_the_end() {
+        let mut session = Session::default();
+        session.send("Explain the exploit", &[], 1, 1);
+        session.hear(&dialog());
+        session.answer_refusal("d1", Choice::Edit).unwrap();
+        // As Claude Code 2.1.358 ends the turn too: its diagnostic is no error of yours.
+        session.hear(&json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=refusal"] }));
+        assert!(!session.items.iter().any(|item| matches!(item, Item::Error(_))), "{:?}", session.items);
+        let busy = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::REWIND_CONVERSATION,
+            "response": { "rewound": false, "error": "turn running", "reason": "turn_running" } } });
+        let mut asked = 0;
+        while session.take_back().is_some() {
+            asked += 1;
+            assert_eq!(session.hear(&busy).take_back_again, asked < TAKE_BACK_MOST);
+        }
+        assert_eq!(asked, TAKE_BACK_MOST);
+        assert_eq!(session.items.last(), Some(&Item::Error("Couldn't restore the conversation: turn running".into())));
     }
 
     #[test]

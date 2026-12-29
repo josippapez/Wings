@@ -192,6 +192,8 @@ fn a_turn_starts_once_and_a_stopped_one_ends_interrupted() {
         other => panic!("{other:?}"),
     };
     assert_eq!(ended(events(&failed)), (TurnStatus::Failed, Some("[ede_diagnostic] stop_reason=null".into())));
+    let declined = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=refusal"] });
+    assert_eq!(ended(events(&declined)), (TurnStatus::Completed, None));
     assert_eq!(events(&requesting), [Wire::TurnStarted]);
     provider.interrupt();
     assert_eq!(ended(provider.line(&failed, 0).into_iter().map(|frame| frame.event).collect()), (TurnStatus::Interrupted, None));

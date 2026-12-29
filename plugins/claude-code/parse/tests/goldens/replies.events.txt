@@ -16,9 +16,9 @@ line 6
 line 7
   RevertCheck { uuid: "u2", check: Err("No checkpoint") }
 line 8
-  Reverted { what: Files, failed: Some("File changed"), target: None, prefill: None }
+  Reverted { what: Files, failed: Some("File changed"), busy: false, target: None, prefill: None }
 line 9
-  Reverted { what: Conversation, failed: None, target: Some("u1"), prefill: Some("again") }
+  Reverted { what: Conversation, failed: None, busy: false, target: Some("u1"), prefill: Some("again") }
 line 10
   Renamed { request: 1, failed: None }
 line 11

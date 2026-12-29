@@ -149,8 +149,9 @@ pub enum Event<'a> {
     /// What restoring the code before your message `uuid` would change, from the dry run, or why it can't.
     RevertCheck { uuid: String, check: Result<Check, String> },
     /// The rewind dialog's request to restore `what` came back: `failed` with why, or it worked. `target` is the message
-    /// the conversation was cut before and `prefill` its text to send again, when the agent says.
-    Reverted { what: Revert, failed: Option<String>, target: Option<String>, prefill: Option<String> },
+    /// the conversation was cut before and `prefill` its text to send again, when the agent says. `busy` when it failed only
+    /// because the turn isn't over yet, so asking again soon can work.
+    Reverted { what: Revert, failed: Option<String>, busy: bool, target: Option<String>, prefill: Option<String> },
     /// The agent took or refused (`failed`, with why) the name asked for by the rename request `request`.
     Renamed { request: u32, failed: Option<String> },
     /// The answer to a request only Claude Code has, which the parts of the chat that made it read for themselves: its

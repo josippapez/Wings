@@ -23,6 +23,8 @@ pub struct Heard {
     pub renamed: bool,
     /// A rewound conversation gives this message back to the message box.
     pub restored: Option<String>,
+    /// Claude Code hadn't finished the turn when asked to take the refused message out: ask again soon (`refusal.rs`).
+    pub take_back_again: bool,
     /// The conversation was cleared, so the page drops what it kept of it.
     pub cleared: bool,
     /// Claude Code moved the session into a worktree or back out of it: the folder it works in now.

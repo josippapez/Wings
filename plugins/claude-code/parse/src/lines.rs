@@ -265,7 +265,7 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
             events
         }
         "result" => vec![Event::TurnDone {
-            failed: line["is_error"] == true || line["subtype"].as_str().is_some_and(|subtype| subtype != "success"),
+            failed: !only_declined(line) && (line["is_error"] == true || line["subtype"].as_str().is_some_and(|subtype| subtype != "success")),
             said: line["result"].as_str().map(str::to_owned).or_else(|| line["errors"].as_array().map(|errors| texts(errors).join("\n"))),
             retryable: crate::retry::retryable(line),
             credential_ends: line["credential_expires_at"].as_str().and_then(parse_time),
@@ -276,6 +276,13 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         }],
         _ => Vec::new(),
     }
+}
+
+/// Whether the `result` line's only error is Claude Code's own diagnostic that the model declined, which it prints when you
+/// chose to edit the message. The refusal has its own card and note by then.
+fn only_declined(line: &Value) -> bool {
+    let errors = texts(line["errors"].as_array().map(Vec::as_slice).unwrap_or_default());
+    !errors.is_empty() && errors.iter().all(|error| error.starts_with("[ede_diagnostic]") && error.contains("stop_reason=refusal"))
 }
 
 /// The reply Claude Code writes in Claude's name when a turn ends with none.
@@ -391,11 +398,12 @@ fn reply(response: &Value) -> Vec<Event<'_>> {
         CONTEXT => return answer["totalTokens"].as_u64().zip(answer["maxTokens"].as_u64()).map(|(used, most)| Event::ContextRead { used, most }).into_iter().collect(),
         USAGE_VIEW => return vec![Event::UsageView(view().map(|answer| (Usage::parse(answer), windows(&answer["rate_limits"]))))],
         CONTEXT_VIEW => return vec![Event::ContextView(view().map(ContextDetail::parse))],
-        REWIND_FILES => return vec![Event::Reverted { what: Revert::Files, failed: (answer["canRewind"] != true).then(why), target: None, prefill: None }],
+        REWIND_FILES => return vec![Event::Reverted { what: Revert::Files, failed: (answer["canRewind"] != true).then(why), busy: false, target: None, prefill: None }],
         REWIND_CONVERSATION => {
             return vec![Event::Reverted {
                 what: Revert::Conversation,
                 failed: (answer["rewound"] != true).then(why),
+                busy: answer["reason"] == "turn_running",
                 target: answer["targetMessageUuid"].as_str().map(str::to_owned),
                 prefill: answer["prefillText"].as_str().map(str::to_owned),
             }];

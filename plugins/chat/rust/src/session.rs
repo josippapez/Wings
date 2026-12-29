@@ -482,6 +482,9 @@ pub struct Session {
     pub restored: Option<String>,
     /// The uuid of the refused message you chose to edit, until its turn is over (`refusal.rs`).
     pub(crate) refused: Option<String>,
+    /// The refused message Claude Code was asked to take out, until it answers, and how often it was asked.
+    pub(crate) taking_back: Option<(String, u32)>,
+    pub(crate) take_back_again: bool,
     /// The background tasks heard of, running or ended, in the order they started.
     pub tasks: Vec<Task>,
     /// The ids of the calls in the transcript read back as the page opened: made before it, maybe before Wings last
@@ -593,6 +596,8 @@ impl Session {
         self.rewind = None;
         self.restored = None;
         self.refused = None;
+        self.taking_back = None;
+        self.take_back_again = false;
         self.todos.clear();
         self.creating.clear();
         self.subagents.clear();

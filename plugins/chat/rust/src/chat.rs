@@ -1429,7 +1429,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         crate::live_output::follow();
     }
     // A line of a run replaced since is heard for what it says of the plan and the transcript only.
-    let Heard { named, ended, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, moved, .. } =
+    let Heard { named, ended, take_back_again, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, moved, .. } =
         heard.unwrap_or_else(|| Heard::of_line(line, host::now() as u64));
     if let Some(folder) = moved {
         move_to(run, folder);
@@ -1538,6 +1538,13 @@ pub(crate) fn hear(run: u32, line: &Value) {
         crate::thread_mail::drain();
         read_handbacks(run);
         read_title(run);
+    }
+    if take_back_again {
+        task::spawn(async move {
+            host::sleep(crate::refusal::TAKE_BACK_WAIT).await;
+            // While another turn runs, its end asks.
+            write_commands(move |c, _| if c.run == run && !c.session.working { c.session.take_back().into_iter().collect() } else { Vec::new() });
+        });
     }
     // Files change in a turn, as each edit, command or subagent ends, and when the code is rewound.
     if files {

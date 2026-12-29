@@ -88,6 +88,14 @@ mod tests {
         chat::hear(run, &json!({ "type": "result", "subtype": "success", "is_error": false, "stop_reason": "refusal", "result": "" }));
         task::block_on(async {});
         assert_eq!(rewinds(), 1);
+        // As Claude Code 2.1.358 answers one sent within some 30 ms of the result.
+        chat::hear(run, &json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::REWIND_CONVERSATION,
+            "response": { "rewound": false, "prefillText": null, "precedingAssistantUuid": null, "error": "turn running", "reason": "turn_running" } } }));
+        task::block_on(async {});
+        host::testing::fire_timers();
+        task::block_on(async {});
+        assert_eq!(rewinds(), 2, "asked again");
+        assert!(!with(|c| c.session.items.iter().any(|item| matches!(item, crate::session::Item::Error(_)))));
         chat::hear(run, &json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::REWIND_CONVERSATION,
             "response": { "rewound": true, "targetMessageUuid": with(|c| c.session.prompts[0].uuid.clone()), "prefillText": "Explain the exploit" } } }));
         assert_eq!(with(|c| (c.draft.clone(), c.session.items.len())), ("Explain the exploit".to_owned(), 0));

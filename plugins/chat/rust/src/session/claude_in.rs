@@ -20,6 +20,7 @@ impl Session {
             usage_answered: std::mem::take(&mut self.usage_heard),
             files: std::mem::take(&mut self.files_touched) || said.files,
             restored: self.restored.take(),
+            take_back_again: std::mem::take(&mut self.take_back_again),
             cleared: std::mem::take(&mut self.cleared),
             moved: self.moved.take(),
             alerts: std::mem::take(&mut self.alerts),
@@ -464,7 +465,8 @@ impl Session {
                     rewind.check = Some(check);
                 }
             }
-            Event::Reverted { what, failed, target, prefill } => {
+            Event::Reverted { what: Revert::Conversation, busy: true, .. } if self.take_back_later() => {}
+            Event::Reverted { what, failed, target, prefill, .. } => {
                 // The chat asks git again after a restore of the code, whether or not it went through.
                 self.files_touched |= what == Revert::Files;
                 self.reverted(what, failed, target, prefill);
