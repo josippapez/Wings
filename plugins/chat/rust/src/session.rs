@@ -335,6 +335,8 @@ pub struct Session {
     blocks: claude_in::Blocks,
     /// What auto mode blocked in this chat, for "Allow and retry" (`blocked.rs`).
     pub blocked: Vec<crate::blocked::Blocked>,
+    /// The rules that let what you allowed run again (`pass.rs`).
+    pub passes: crate::pass::Passes,
     /// Every call Claude Code refused on this session, for the side panel's Blocked (`refused.rs`).
     pub refusals: Vec<crate::refused::Refusal>,
     /// Whether this chat is on claude.ai and in the Claude app too.

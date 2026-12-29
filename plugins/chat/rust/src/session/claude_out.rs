@@ -437,6 +437,11 @@ fn asked_of(asked: &Request) -> Value {
         Request::Flag(Flag::Ultracode(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "ultracode": on } }),
         Request::Flag(Flag::Fast(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } }),
         Request::Flag(Flag::OutputStyle(name)) => json!({ "subtype": "apply_flag_settings", "settings": { "outputStyle": name } }),
+        // `null` takes the key out of these settings again.
+        Request::Flag(Flag::Allow(rules)) => {
+            let permissions = if rules.is_empty() { Value::Null } else { json!({ "allow": rules }) };
+            json!({ "subtype": "apply_flag_settings", "settings": { "permissions": permissions } })
+        }
         Request::Server { name, act: Mcp::Toggle(on) } => json!({ "subtype": "mcp_toggle", "serverName": name, "enabled": on }),
         Request::Server { name, act: Mcp::Reconnect } => json!({ "subtype": "mcp_reconnect", "serverName": name }),
         Request::Server { name, act: Mcp::SignIn } => json!({ "subtype": "mcp_authenticate", "serverName": name }),

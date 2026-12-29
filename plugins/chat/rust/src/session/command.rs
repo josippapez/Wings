@@ -36,6 +36,8 @@ pub enum Flag {
     Ultracode(bool),
     Fast(bool),
     OutputStyle(String),
+    /// The allow rules set for this session alone, all of them: none takes them away.
+    Allow(Vec<String>),
 }
 
 /// What the chat does to an MCP server.

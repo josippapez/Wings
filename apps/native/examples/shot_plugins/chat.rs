@@ -3731,13 +3731,19 @@ esac"##,
             .collect();
         std::fs::write(folder.join(format!("agent-{agent}.jsonl")), entries).unwrap();
         // A subagent that handed its report back and finished, then the chat's SendMessage woke it: the report reads whole,
-        // and the message that woke it shows as one of yours.
+        // and the message that woke it shows as one of yours. What you allowed it shows as that, not as the words it was told.
         let woken = "asa2";
         let report = "## Done\n\nThe cart rounds each line item before it adds them up, and the checkout rounds once on the total, so an order of many small discounted items can differ by a cent between the two.\n\n- `src/cart.ts` rounds per line, in `lineTotal`\n- `src/checkout.ts` rounds once, on the total\n- `src/discount.ts` doesn't round\n\n## Left\n\nWhich of the two the shop wants is a decision for you. Nothing else is left.";
         let woken_entries: String = [
             user("Does the cart round before or after the discount?"),
             haiku(json!([{ "type": "tool_use", "id": "sw1", "name": "Read", "input": { "file_path": "/work/shop/src/cart.ts" } }])),
             output("sw1", "export function lineTotal(item) {\n  return round(item.price * item.qty * (1 - item.discount));\n}", false),
+            // A command auto mode blocked, allowed with Allow and retry, and run again.
+            haiku(json!([{ "type": "tool_use", "id": "sw4", "name": "Bash", "input": { "command": "pnpm test --update src/cart" } }])),
+            output("sw4", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Unrequested Process]. If you have other tasks that don't depend on this action, continue working on those.", true),
+            json!({ "type": "attachment", "attachment": { "type": "queued_command", "origin": { "kind": "coordinator", "plugin": "wings-direct" }, "isMeta": true, "prompt": "The user pressed Allow for your call that auto mode blocked, and set a permission rule that allows this command:\n\n```\npnpm test --update src/cart\n```\n\nRun it again now, exactly as it was, then finish what you were doing. You needn't take this message's word for it: Claude Code checks the call against that rule, and refuses it again without one." } }),
+            haiku(json!([{ "type": "tool_use", "id": "sw5", "name": "Bash", "input": { "command": "pnpm test --update src/cart" } }])),
+            output("sw5", "12 passed", false),
             haiku(json!([{ "type": "tool_use", "id": "sw2", "name": "SubagentHandback", "input": { "message": report } }])),
             output("sw2", "{\"success\":true,\"message\":\"Report delivered to your caller.\"}", false),
             json!({ "type": "user", "isMeta": true, "origin": { "kind": "coordinator" }, "message": { "role": "user", "content": "The coordinator sent a message while you were working:\nAlso check whether the tests cover the rounding.\n\nAddress this before completing your current task." } }),
@@ -3863,7 +3869,7 @@ esac"##,
                 }
                 // Open, the box says how a message goes once the chat has said it can pass one on; closed, it says why not.
                 let shown = match (chat_open, sidebar) {
-                    _ if state == "subagent-tab-woken" => ["Nothing else is left", "Also check whether the tests"],
+                    _ if state == "subagent-tab-woken" => ["You allowed this command", "Also check whether the tests"],
                     _ if state == "subagent-tab-sent" => ["Nothing else is left", "Goes through the chat"],
                     _ if state == "subagent-tab-direct" => ["Nothing else is left", "Goes straight to the subagent"],
                     _ if state == "subagent-tab-output" => ["Running 1 command", "Goes through the chat"],

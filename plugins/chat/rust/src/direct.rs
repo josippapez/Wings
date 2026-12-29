@@ -2,7 +2,8 @@
 //! a chat, but a mod may send to a subagent, one that runs or one that has finished, which the message wakes. The Claude Code
 //! plugin ships that mod (`claude-code/mod`) and has Claude Code load it. The chat asks for the mod's pane, which it never
 //! shows, and submits its field with the message (`ui_input`), which Claude Code takes while the main agent works. A
-//! session without the mod has the main agent pass the message on instead (`subagents::relay_write`).
+//! session without the mod has the main agent pass the message on instead (`subagents::relay_write`). Your approval of a call
+//! auto mode blocked goes the same way (`pass.rs`).
 
 use serde_json::{Value, json};
 
@@ -21,6 +22,8 @@ pub struct Told {
     pub agent: String,
     pub name: String,
     pub text: String,
+    /// The blocked call it allows, by its id, when it is that and not a message of yours.
+    pub allows: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -44,13 +47,23 @@ impl Mods {
     /// The request that sends `text` to the subagent `agent`, which `name` says what it is for, numbered `n`. None without
     /// the mod.
     pub fn tell(&mut self, agent: &str, name: &str, text: &str, n: u32) -> Option<String> {
+        self.hand_over(json!({ "to": agent, "name": name, "text": text }), None, n)
+    }
+
+    /// `tell`, for `text` that allows a call auto mode blocked: its id, and the `tool` and `input` that must be allowed by now,
+    /// which the mod asks Claude Code first. An error, sending nothing, when they aren't.
+    pub fn tell_allowed(&mut self, agent: &str, name: &str, text: &str, (id, call): (&str, Value), n: u32) -> Option<String> {
+        self.hand_over(json!({ "to": agent, "name": name, "text": text, "call": call }), Some(id.to_owned()), n)
+    }
+
+    fn hand_over(&mut self, message: Value, allows: Option<String>, n: u32) -> Option<String> {
         let field = self.direct_field()?;
         let (handle, key) = (field["press"]["handle"].as_u64()?, field["props"]["key"].as_str()?.to_owned());
         let request = format!("{INPUT}{PANE}-{n}");
-        let value = json!({ "to": agent, "name": name, "text": text }).to_string();
+        let said = |key: &str| message[key].as_str().unwrap_or_default().to_owned();
         let again = Some(("Pane".to_owned(), PANE.to_owned()));
-        self.direct.waiting.push(Told { request: request.clone(), agent: agent.to_owned(), name: name.to_owned(), text: text.to_owned() });
-        Some(ui(&request, Ui::Submit { plugin: PANE.to_owned(), handle, value, key, again }))
+        self.direct.waiting.push(Told { request: request.clone(), agent: said("to"), name: said("name"), text: said("text"), allows });
+        Some(ui(&request, Ui::Submit { plugin: PANE.to_owned(), handle, value: message.to_string(), key, again }))
     }
 
     /// Takes in Claude Code's answer to the request `id` of `tell`: an error is why the mod couldn't send.

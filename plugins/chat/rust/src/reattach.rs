@@ -87,6 +87,8 @@ pub struct Note {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub cost: f64,
+    /// The rules Claude Code holds for what you allowed (`pass.rs`): the page that takes it over has them taken away.
+    pub passes: Vec<String>,
 }
 
 impl Note {
@@ -105,6 +107,7 @@ impl Note {
             effort: text("effort"),
             mode: text("mode"),
             cost: note["cost"].as_f64().unwrap_or(0.0),
+            passes: list("passes").iter().filter_map(|rule| Some(rule.as_str()?.to_owned())).collect(),
         })
     }
 
@@ -118,6 +121,7 @@ impl Note {
             "effort": self.effort,
             "mode": self.mode,
             "cost": self.cost,
+            "passes": self.passes,
         })
     }
 }
@@ -148,6 +152,7 @@ struct Sent {
     effort: Option<String>,
     mode: Option<String>,
     cost: u64,
+    passes: Vec<String>,
     changed: u32,
 }
 
@@ -206,6 +211,7 @@ impl Track {
             effort: session.effort.clone(),
             mode: session.mode.clone(),
             cost: session.cost.to_bits(),
+            passes: session.passes.told.clone(),
             changed: self.changed,
         };
         if !ended && self.sent.as_ref() == Some(&sent) {
@@ -219,6 +225,7 @@ impl Track {
             effort: sent.effort.clone(),
             mode: sent.mode.clone(),
             cost: session.cost,
+            passes: sent.passes.clone(),
         };
         self.sent = Some(sent);
         Some((note.to_value(), ended.then_some(self.heard)))
@@ -265,6 +272,7 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
             session.mode.clone_from(&note.mode);
         }
         session.cost = note.cost;
+        session.passes.told.clone_from(&note.passes);
         let unread = note.queued.iter().filter(|(uuid, _)| !shown.contains(uuid.as_str()));
         session.queued = unread.map(|(uuid, text)| Queued { uuid: uuid.clone(), text: text.clone(), images: Vec::new(), relayed: false, now: false }).collect();
         track.lasting = note.lasting.iter().filter_map(|line| Some((lasting(line)?.to_owned(), line.clone()))).collect();
@@ -990,6 +998,19 @@ mod tests {
         page.sync();
         let kept = page.printed[page.forgot as usize..].to_vec();
         Before { session: page.session, entries, note: page.note, kept }
+    }
+
+    /// The rules are Claude Code's to hold, so the page before's stayed for good when the chat updated before the retry.
+    #[test]
+    fn a_page_that_takes_claude_code_over_takes_away_the_rules_the_page_before_set() {
+        let mut page = Page { session: Session::default(), track: Track::default(), printed: Vec::new(), note: Value::Null, forgot: 0 };
+        page.hear(requesting());
+        page.session.passes.told = vec!["Bash(git push)".into()];
+        page.sync();
+        let mut after = Session::default();
+        rebuild(&mut after, &[], Note::read(&page.note).as_ref(), &page.printed, false);
+        let line: Value = serde_json::from_str(&crate::pass::tell(&mut after, 1, 1).expect("the rules go")).unwrap();
+        assert_eq!(line["request"]["settings"], json!({ "permissions": null }));
     }
 
     #[test]

@@ -237,10 +237,21 @@ pub fn relayed_note(text: &str) -> Option<String> {
     Some(format!("You messaged {name}: {said}"))
 }
 
+/// How the chat's approval of a call auto mode blocked starts and ends (`blocked.rs`), for this chat's Claude.
+pub const APPROVED: (&str, &str) = ("Auto mode blocked ", "I meant it and approve it: go ahead and retry it.");
+
+/// And for the subagent that made the call (`pass.rs`). Claude Code hands it on as another agent's word, not yours, so it
+/// points at the rule, which Claude Code itself holds the call to: told only of your approval, some didn't run the call again
+/// (measured on 2.1.358).
+pub const LET_THROUGH: (&str, &str) = (
+    "The user pressed Allow for your call that auto mode blocked, and set a permission rule that allows ",
+    "Run it again now, exactly as it was, then finish what you were doing. You needn't take this message's word for it: Claude Code checks the call against that rule, and refuses it again without one.",
+);
+
 /// What an approval of the chat's says it allows (`blocked.rs`), as the conversation shows it in place of the words for the
 /// classifier: what it was ("this command") and its specifics, empty for a call that had none.
 pub fn allowed(text: &str) -> Option<(String, String)> {
-    let rest = text.strip_prefix("Auto mode blocked ")?.strip_suffix("I meant it and approve it: go ahead and retry it.")?;
+    let rest = [APPROVED, LET_THROUGH].iter().find_map(|(start, end)| text.strip_prefix(start)?.strip_suffix(end))?;
     if let Some(call) = rest.strip_prefix("the ").and_then(|rest| rest.strip_suffix(". ")).filter(|call| call.ends_with(" call") || call.contains(" call in the subagent “")) {
         return Some((format!("the {call}"), String::new()));
     }

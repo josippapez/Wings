@@ -35,6 +35,7 @@ impl Session {
         }
         self.agents.learn(line);
         self.flows.heard(line);
+        crate::pass::heard(self, line);
         // A subagent's edits count for the turn that started it.
         self.edits.heard(line, self.items.len());
         // A subagent's own messages are kept apart, under the tool call that started it, and stay out of the conversation.

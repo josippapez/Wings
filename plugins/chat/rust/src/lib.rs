@@ -120,6 +120,7 @@ mod signin;
 mod scheduled_view;
 #[cfg(feature = "chat")]
 mod pictures_view;
+mod pass;
 mod plan_doc;
 #[cfg(feature = "chat")]
 mod plan_doc_view;

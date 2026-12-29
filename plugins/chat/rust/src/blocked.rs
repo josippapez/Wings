@@ -1,10 +1,10 @@
-//! What auto mode blocked, and "Allow and retry". Claude Code's stream-json has no way to approve an entry of
-//! `/permissions`' Recently blocked tab, so the chat does what its docs give the desktop app, which lacks that tab too: it
-//! sends a message that names the action and its specifics, which the classifier reads as your approval
-//! (https://code.claude.com/docs/en/permission-modes#approvals-you-state-in-conversation). The approval covers that one
-//! action, and the retry is checked again. A subagent's block is listed here too, as Claude Code's own tab lists it
-//! (its approval goes to this chat's Claude, which decides how to retry, since nothing can reach the subagent): its
-//! message names the subagent, so the right Claude knows what you meant.
+//! What auto mode blocked, and "Allow and retry". Claude Code answers no request that approves an entry of `/permissions`'
+//! Recently blocked tab in a session a program runs (2.1.358 says it can never be asked), so the chat does it with what it
+//! has: a rule for exactly that call, in this Claude Code alone and only until the call has run again (`pass.rs`), and word to
+//! the agent that made it. This chat's own Claude gets what the docs give the desktop app, a message that names the action and
+//! its specifics, which the classifier reads as your approval where no rule covers the call
+//! (https://code.claude.com/docs/en/permission-modes#approvals-you-state-in-conversation). A subagent hears it straight from
+//! the mod (`direct.rs`), and through this chat's Claude, in a message that names the subagent, where that can't be.
 
 #[cfg(feature = "chat")]
 use wings_plugin::{
@@ -20,8 +20,6 @@ use crate::{
 };
 use crate::refused::{Kind, Refusal};
 use crate::session::{Detail, Session, Tool};
-#[cfg(feature = "chat")]
-use crate::session::{Outgoing, Provider, WriteId, lines};
 
 /// One action auto mode blocked in this chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +52,12 @@ pub struct Blocked {
     pub call: String,
     /// The same call ran again after it, as an agent retries one auto mode couldn't judge: it waits for nothing any more.
     pub retried: bool,
+    /// What your hooks made of the command before auto mode judged it.
+    pub hooked: Vec<String>,
+    /// The allow rules that let the call through once you allowed it, until it has run again (`pass.rs`).
+    pub pass: Vec<String>,
+    /// The call that runs it again, until its result.
+    pub again: Option<String>,
 }
 
 impl Blocked {
@@ -83,6 +87,9 @@ pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
         refused: None,
         call: call_of(tool),
         retried: false,
+        hooked: Vec::new(),
+        pass: Vec::new(),
+        again: None,
     }
 }
 
@@ -233,10 +240,11 @@ pub fn title(blocked: &Blocked) -> String {
 /// Keeps `blocked`, unless the same call was blocked already, and tells you the first time: the call waits for your
 /// approval, which a chat in the background has no other way to ask for. One read back from a conversation (`at` 0) was
 /// told when it happened.
-pub fn keep(session: &mut Session, blocked: Blocked) {
+pub fn keep(session: &mut Session, mut blocked: Blocked) {
     if session.blocked.iter().any(|kept| kept.tool_id == blocked.tool_id) {
         return;
     }
+    blocked.hooked = session.passes.hooked(&blocked.tool_id);
     if blocked.at > 0 {
         let title = match &blocked.subagent {
             Some(agent) => format!("{agent} was blocked"),
@@ -259,14 +267,23 @@ fn approval_in(tool: &Tool, agent: Option<&str>) -> String {
     let by = agent.map(|agent| format!(" in the subagent “{agent}”")).unwrap_or_default();
     let (what, said) = match &tool.detail {
         Detail::Command(command) => (format!("this command{by}"), command.as_str()),
-        _ if tool.summary.is_empty() => return format!("Auto mode blocked the {} call{by}. I meant it and approve it: go ahead and retry it.", tool.name),
+        _ if tool.summary.is_empty() => return format!("{}the {} call{by}. {}", APPROVED.0, tool.name, APPROVED.1),
         _ => (format!("this {} call{by}", tool.name), tool.summary.as_str()),
     };
     let fence = "`".repeat(said.split(|ch| ch != '`').map(str::len).max().unwrap_or(0).max(2) + 1);
-    format!("Auto mode blocked {what}:\n\n{fence}\n{said}\n{fence}\n\nI meant it and approve it: go ahead and retry it.")
+    format!("{}{what}:\n\n{fence}\n{said}\n{fence}\n\n{}", APPROVED.0, APPROVED.1)
+}
+
+/// `blocked`'s approval as the subagent that made the call reads it once a rule allows the call: in other words
+/// (`LET_THROUGH`), and without its own name.
+pub fn to_the_subagent(blocked: &Blocked) -> String {
+    let by = blocked.subagent.as_ref().map(|agent| format!(" in the subagent “{agent}”")).unwrap_or_default();
+    let call = blocked.approval.strip_prefix(APPROVED.0).and_then(|rest| rest.strip_suffix(APPROVED.1)).unwrap_or(&blocked.approval);
+    format!("{}{}{}", LET_THROUGH.0, call.replacen(&by, "", 1), LET_THROUGH.1)
 }
 
 pub use claude_code_parse::allowed;
+use claude_code_parse::{APPROVED, LET_THROUGH};
 
 #[cfg(feature = "chat")]
 /// Your approval in the conversation: a check, what you allowed, and the command or address in a chip of its own, cut to
@@ -291,32 +308,30 @@ pub fn allowed_row(what: &str, said: &str) -> Node {
 }
 
 #[cfg(feature = "chat")]
-/// Sends the approval of block `at` and marks it allowed.
-fn allow(at: usize) {
-    settle(at, allow_one);
-}
-
-#[cfg(feature = "chat")]
-/// Marks block `at` allowed and sends the message `said` makes for it.
-fn settle(at: usize, said: fn(&mut Session, usize, u64) -> Option<String>) {
+/// Allows block `at`, whose rule Always allow just `saved` or which you allowed this once, and has the agent that made the
+/// call run it again (`pass::approve`).
+fn allow(at: usize, saved: bool) {
     chat::write(|c, n| {
-        let approval = said(&mut c.session, at, host::now() as u64)?;
-        let line = lines(c.session.provider().send(Outgoing::text(approval), WriteId { stamp: host::now() as u64, n }));
-        c.doing = (c.session.activity(), host::now() as u64);
-        line
+        let now = host::now() as u64;
+        let approved = crate::pass::approve(&mut c.session, at, saved, now, n)?;
+        if approved.to_claude {
+            c.doing = (c.session.activity(), now);
+        }
+        Some(approved.lines)
     });
     chat::report_agent();
-    // It leaves the side panel's list once its time is up: one redraw then.
+    // It leaves the side panel's list once its time is up: one redraw then. Its rule goes too, had the call not run again.
     task::spawn(async {
         host::sleep(LISTED_FOR as u32 + 50).await;
         chat::with(|_| ());
+        host::sleep((crate::pass::KEPT_FOR - LISTED_FOR) as u32).await;
+        crate::pass::settle();
     });
 }
 
 #[cfg(feature = "chat")]
-/// Saves block `at`'s allow rule to your user settings with Claude Code's own command, from your click, then sends its
-/// approval, or for a subagent's block the one line that says the rule is saved (nothing can reach the subagent, so this
-/// chat's Claude resumes it). Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
+/// Saves block `at`'s allow rule to your user settings with Claude Code's own command, from your click, then allows the block.
+/// Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
 fn always(at: usize) {
     let Some((edit, call, account, cwd)) = chat::with(|c| {
         let account = chat::account(c, c.session.id.as_deref());
@@ -334,8 +349,7 @@ fn always(at: usize) {
             return;
         };
         match outcome {
-            Ok(_) if chat::with(|c| c.session.blocked[at].subagent.is_some()) => settle(at, saved_one),
-            Ok(_) => allow(at),
+            Ok(_) => allow(at, true),
             Err(why) => chat::with(|c| c.session.blocked[at].refused = Some(crate::setup::refused(&why))),
         }
     });
@@ -364,7 +378,7 @@ fn action(at: usize, blocked: &Blocked) -> Node {
     if blocked.allowed.is_some() {
         return text("You allowed it").prop("size", "small").prop("tone", "success");
     }
-    let retry = button("Allow and retry", "outline", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
+    let retry = button("Allow and retry", "outline", false, move || allow(at, false)).prop("size", "sm").prop("title", blocked.approval.clone());
     let Some(rule) = &blocked.rule else {
         return retry;
     };
@@ -456,7 +470,7 @@ fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
     let always = blocked.rule.as_ref().map(|rule| {
         button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
     });
-    let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
+    let retry = button("Allow and retry", "default", false, move || allow(at, false)).prop("size", "sm").prop("title", blocked.approval.clone());
     let acts = row().prop("gap", "s").prop("align", "center").prop("grow", true).child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
     (call, lines, acts)
 }
@@ -533,7 +547,7 @@ pub fn foot(c: &Chat) -> Option<Node> {
         .prop("grow", true)
         .child(button("Dismiss", "ghost", false, move || dismissed(at)).prop("label", "Dismiss").prop("title", "Leave it blocked: the agent goes on without it"))
         .maybe(always)
-        .child(button("Allow and retry", "default", false, move || allow(at)).prop("label", "Allow and retry").prop("title", blocked.approval.clone()));
+        .child(button("Allow and retry", "default", false, move || allow(at, false)).prop("label", "Allow and retry").prop("title", blocked.approval.clone()));
     // A permission card's frame and warning edge: it asks the same of you, in the same place.
     Some(
         Node::new("Confirm")

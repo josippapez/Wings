@@ -191,6 +191,16 @@ pub fn settle() {
         return;
     };
     for (told, how) in settled {
+        // Its approval couldn't reach the subagent, or no rule covers its call: this chat's Claude passes it on.
+        if let (Some(call), Err(_)) = (&told.allows, &how) {
+            chat::write(|c, n| {
+                let now = host::now() as u64;
+                let line = crate::pass::through_claude(&mut c.session, call, now, n)?;
+                c.doing = (c.session.activity(), now);
+                Some(line)
+            });
+            continue;
+        }
         let shown = RELAY.with(|relay| subagents::pages_of(&relay.borrow().names, &session, &told.agent));
         let message = match &how {
             // A chat numbers its requests from 1 again after a restart, so the time tells two messages apart.
@@ -200,7 +210,12 @@ pub fn settle() {
         for name in &shown {
             drop(pages::tell(name, &message, false));
         }
+        let allowed = |id: &String| {
+            let approval = chat::with(|c| c.session.blocked.iter().find(|blocked| blocked.tool_id == *id).map(|blocked| blocked.approval.clone()));
+            approval.and_then(|approval| crate::blocked::allowed(&approval)).map(|(what, said)| Item::Allowed(what, said))
+        };
         let said = match how {
+            Ok(()) if told.allows.is_some() => told.allows.as_ref().and_then(allowed),
             Ok(()) => crate::actions::relayed_note(&crate::actions::relayed_message(&told.name, &told.agent, &told.text)).map(Item::Notice),
             Err(why) => shown.is_empty().then(|| Item::Error(format!("{} didn't get your message: {why}", told.name))),
         };
@@ -358,6 +373,45 @@ mod tests {
         names_changed(&[]);
         sent_direct(3, json!({ "subtype": "error", "error": "No transcript found" }));
         assert!(chat::with(|c| c.session.items.last() == Some(&Item::Error("count lines didn't get your message: No transcript found".into()))));
+    }
+
+    /// The first subagent's call `s1`, blocked by auto mode, allowed, and what Claude Code answers the mod's message.
+    fn allowed_direct(answer: Value) {
+        chat::with(|c| {
+            crate::direct::tests::loaded(&mut c.session);
+            c.session.now = 1_000;
+            c.session.hear(&json!({ "type": "assistant", "parent_tool_use_id": "toolu_1", "message": { "content": [{ "type": "tool_use", "id": "s1", "name": "Bash", "input": { "command": "git push" } }] } }));
+            c.session.hear(&json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "s1", "agent_id": "a1b2c3d4e5f60718a", "decision_reason_type": "classifier", "decision_reason": "No" }));
+            crate::pass::approve(&mut c.session, 0, false, 1_000, 1).unwrap();
+            c.session.mods.answered("ui-input-wings-direct-1", &answer);
+        });
+        settle();
+        host::testing::settle();
+    }
+
+    /// Your approval went to the main agent, whose turn passed it on.
+    #[test]
+    fn an_approval_that_reached_its_subagent_shows_as_allowed_and_one_that_didnt_goes_through_claude() {
+        let written = |calls: &Rc<RefCell<Vec<(String, Value)>>>| crate::link::testing::writes(&calls.borrow()).iter().filter(|text| text.contains("I meant it and approve it")).count();
+        for (answer, reached) in [(json!({ "subtype": "success", "response": { "handled": true } }), true), (json!({ "subtype": "error", "error": "No rule lets this call through." }), false)] {
+            let calls = record();
+            chat::with(|c| (c.session, c.input) = (Default::default(), Some(crate::link::testing::input())));
+            two_subagents();
+            names_changed(&[subagents::tab_page("s1", "a1b2c3d4e5f60718a")]);
+            calls.borrow_mut().clear();
+            allowed_direct(answer);
+            assert_eq!(written(&calls), usize::from(!reached));
+            let row = Item::Allowed("this command in the subagent “count lines”".into(), "git push".into());
+            assert_eq!(chat::with(|c| c.session.items.iter().filter(|item| **item == row).count()), 1, "said once either way");
+            let told: Vec<Value> = told_pages(&calls).into_iter().map(|(_, message)| message).filter(|message| message["kind"] != "state").collect();
+            assert_eq!(told.len(), usize::from(reached), "{told:?}");
+            if let Some(message) = told.first() {
+                let (mut page, mut heard) = (crate::session::Session::default(), subagents::Heard::default());
+                heard.load(&[], &mut page, &mut Vec::new());
+                heard.line(message["line"].clone(), &mut page, &mut Vec::new());
+                assert_eq!(page.items, [Item::Allowed("this command".into(), "git push".into())]);
+            }
+        }
     }
 
     #[test]
