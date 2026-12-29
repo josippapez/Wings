@@ -2010,6 +2010,8 @@ esac"##,
         ("pace-on-track", pace_scene(30, 2.5, 20, 3.5), None, Some("press:Account and limits"), "Resets at"),
         ("pace-close", pace_scene(46, 2.5, 30, 3.5), None, Some("press:Account and limits"), "Close: at this rate"),
         ("pace-runs-out", pace_scene(72, 2.5, 80, 3.5), None, Some("press:Account and limits"), "before it resets"),
+        // The same while a usage promotion runs: each bar in two of the usual limit, and until when.
+        ("pace-promotion", pace_scene(42, 4.0, 60, 2.0), None, Some("press:Account and limits"), "Up to 2x usage until"),
         // Claude Code refused the message for want of a sign-in: its error line has a Sign in button, as the banner of a Claude Code that stopped for it does.
         ("not-logged-in", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0.0 })]), None, None, "Please run /login"),
         // A reply that failed on an overloaded API or a lost connection has Try again, which sends the last message again.
@@ -3071,7 +3073,7 @@ esac"##,
             },
         )
         .unwrap();
-        *PROMOTION.lock().unwrap() = (name == "usage-promotion").then(|| wings_spaces::claude_accounts::Promotion {
+        *PROMOTION.lock().unwrap() = matches!(name, "usage-promotion" | "pace-promotion").then(|| wings_spaces::claude_accounts::Promotion {
             label: "2x".into(),
             partial_label: Some("Up to 2x".into()),
             from: "2026-11-01T19:00:00Z".into(),

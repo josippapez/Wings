@@ -21,6 +21,7 @@ use wings_plugin::{
 use crate::{
     chat::{self, Chat},
     usage::Panel,
+    usage_view::{self, Boost},
 };
 
 /// The popover's width, and the floating split's: the card's 300 points and the 12 the app leaves round it.
@@ -310,6 +311,7 @@ fn limits(c: &Chat) -> Vec<Node> {
         bars.push(gauge("This chat", percent as f64, (70, 90), Some(format!("How much {} can keep in mind", crate::link::agent_name(c.provider.as_deref())))).key("limit-chat"));
     }
     let now = host::now();
+    let promotion = usage_view::promotion(c, now);
     for (label, used, resets) in limits_of(c) {
         let (name, note) = match (label == "5h", resets) {
             (true, Some(ms)) => ("Next 5 hours", format!("Resets at {}", clock(ms))),
@@ -317,13 +319,25 @@ fn limits(c: &Chat) -> Vec<Node> {
             (false, Some(ms)) => ("This week", format!("Resets {}", WEEKDAYS[local(ms as i64).weekday as usize % 7])),
             (false, None) => ("This week", "Resets once a week".to_owned()),
         };
+        let boost = promotion.and_then(|promotion| Boost::of(promotion, label == "5h", resets));
+        let note = match boost.as_ref().and_then(|boost| boost.line(used)) {
+            Some(line) => format!("{note}. {line}"),
+            None => note,
+        };
         // Whether the rate so far runs the limit out before the reset, said after when it resets.
         let window = if label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
         let note = match pace::pace(used as f64, resets, window, now).filter(|paced| paced.tone().is_some()) {
             Some(paced) => format!("{note}. {}", paced.say()),
             None => note,
         };
-        bars.push(gauge(name, used as f64, (80, 95), Some(note)).key(format!("limit-{label}")));
+        let bar = gauge(name, used as f64, (80, 95), Some(note)).key(format!("limit-{label}"));
+        bars.push(match boost {
+            Some(boost) => boost.mark(bar),
+            None => bar,
+        });
+    }
+    if let Some(promotion) = promotion.filter(|_| !limits_of(c).is_empty()) {
+        bars.push(muted(usage_view::until(promotion)).prop("size", "small").key("limits-promotion"));
     }
     if bars.is_empty() {
         bars.push(muted(format!("{} hasn't said how much is used yet.", if c.provider.is_some() { crate::link::agent_name(c.provider.as_deref()) } else { "Claude Code".to_owned() })).prop("size", "small").key("limits-wait"));

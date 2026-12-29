@@ -291,6 +291,23 @@ fn a_tab_opened_from_the_sidebar_shows_in_the_dock_with_its_own_title_full_scree
     assert!(asked.borrow().contains(&("closeProjectTab".to_owned(), json!({ "tab": "31" }))), "{:?}", asked.borrow());
 }
 
+/// A new chat, a fork or a chat under another account opens right after this one, and Wings lists it as opened by it: it showed
+/// as a tab beside the Browser, whose Close would have ended that chat.
+#[test]
+fn a_chat_opened_from_this_one_is_not_in_the_dock() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| c.opened.clear());
+    let other = json!({ "tab": "32", "plugin": "chat", "view": "chat", "viewTitle": "Chat", "title": "Fix the cart", "icon": "message", "own": false, "asked": 0 });
+    let browser = json!({ "tab": "33", "plugin": "browser", "view": "browser", "viewTitle": "Browser", "title": "Docs", "icon": "globe", "own": false, "asked": 1 });
+    crate::browsing::heard(&[other.clone()]);
+    assert_eq!(chat::with(|c| (c.pane, items(c))), (None, vec![]));
+    crate::browsing::heard(&[other, browser]);
+    assert_eq!(chat::with(|c| (c.pane, items(c))), (Some(Pane::Tab(33)), vec![Pane::Tab(33)]));
+    let (tree, _) = page();
+    assert!(!said(&tree).contains("Fix the cart"), "{}", said(&tree));
+}
+
 #[test]
 fn a_tab_asked_for_again_comes_to_the_front_of_the_dock() {
     setup(false);

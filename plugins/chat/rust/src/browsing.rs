@@ -55,8 +55,9 @@ pub struct Linked {
 
 impl Opened {
     fn of(listed: &Value) -> Option<Self> {
-        // A linked tab lives in another project and isn't this chat's to dock.
-        if listed["linked"] == true {
+        // Neither is this chat's to dock: a linked tab lives in another project, and a chat (a new one, a fork, a subagent's page) is a
+        // tab of its own that only opened right after this one.
+        if listed["linked"] == true || listed["plugin"] == "chat" {
             return None;
         }
         let text = |key: &str| listed[key].as_str().unwrap_or_default().to_owned();

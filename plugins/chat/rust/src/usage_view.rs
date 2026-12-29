@@ -50,8 +50,11 @@ fn fact(label: &str, value: impl Into<String>) -> Node {
     row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(muted(label))).child(figure(value))
 }
 
-/// The extra usage the chat's account has at `now` (ms).
-fn promotion(c: &Chat, now: f64) -> Option<&Promotion> {
+/// The extra usage the chat's account has at `now` (ms). Another provider's chat runs under none of the Claude accounts.
+pub fn promotion(c: &Chat, now: f64) -> Option<&Promotion> {
+    if c.provider.is_some() {
+        return None;
+    }
     c.accounts.iter().find(|account| account.current)?.promotion.as_ref().filter(|promotion| promotion.is_on(now))
 }
 
@@ -72,28 +75,54 @@ fn limits(usage: &Usage, promotion: Option<&Promotion>) -> Node {
     if usage.windows.is_empty() {
         return section(&title, [muted("Your plan has no usage limits to show here. Claude Code reports them for a claude.ai account.")]);
     }
-    let until = promotion.map(|promotion| {
-        let label = promotion.partial_label.as_ref().unwrap_or(&promotion.label);
-        muted(format!("{label} usage until {}", day_and_time(promotion.to)))
-    });
+    let until = promotion.map(|promotion| muted(until(promotion)));
     // Each limit is one block of label, bar and reset time, so the gap between blocks is wider than any gap inside one.
     section(&title, [stack().prop("gap", "l").maybe(until).children(usage.windows.iter().map(|limit| window(limit, promotion)))])
 }
 
+/// "Up to 2x usage until Jan 4 at 00:00".
+pub fn until(promotion: &Promotion) -> String {
+    let label = promotion.partial_label.as_ref().unwrap_or(&promotion.label);
+    format!("{label} usage until {}", day_and_time(promotion.to))
+}
+
 fn window(window: &Window, promotion: Option<&Promotion>) -> Node {
-    // The Claude app marks these two: the session in full, the week over all models in part.
-    let label = promotion.and_then(|promotion| match window.name.as_str() {
-        "Current session" => Some(promotion.label.as_str()),
-        "Current week (all models)" => promotion.partial_label.as_deref(),
-        _ => None,
-    });
     let today = window.name == "Current session";
-    let sets = promotion.filter(|promotion| label.is_some() && counted_under(promotion, &window.resets, today)).and_then(sets);
-    let note = [resets(&window.resets, today), sets.map(|sets| set_line(window.used, sets))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let bar = gauge(window.name.as_str(), window.used as f64, (80, 95), Some(note)).maybe(label.map(|label| slot("badge", badge(label, Some("info")).prop("size", "sm"))));
-    match sets {
-        Some(sets) => bar.prop("parts", sets),
+    let boost = promotion.filter(|_| today || window.name == "Current week (all models)").and_then(|promotion| Boost::of(promotion, today, parse_time(&window.resets)));
+    let note = [resets(&window.resets, today), boost.as_ref().and_then(|boost| boost.line(window.used))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let bar = gauge(window.name.as_str(), window.used as f64, (80, 95), Some(note));
+    match boost {
+        Some(boost) => boost.mark(bar),
         None => bar,
+    }
+}
+
+/// What a promotion makes of one of the two limits the Claude app marks: the session in full, the week over all models in part.
+pub struct Boost<'a> {
+    label: &'a str,
+    /// How many of the usual limit's worths the limit is, when all that is used of it counted under the promotion.
+    sets: Option<u64>,
+}
+
+impl<'a> Boost<'a> {
+    /// `promotion` on the session (`today`), else on the week, which resets at `resets` (ms).
+    pub fn of(promotion: &'a Promotion, today: bool, resets: Option<f64>) -> Option<Self> {
+        let label = if today { Some(promotion.label.as_str()) } else { promotion.partial_label.as_deref() }?;
+        Some(Self { label, sets: sets(promotion).filter(|_| counted_under(promotion, resets, today)) })
+    }
+
+    /// Which of the usual limits the `used` percent is on.
+    pub fn line(&self, used: u64) -> Option<String> {
+        self.sets.map(|sets| set_line(used, sets))
+    }
+
+    /// The limit's bar with the promotion's badge, in a line for each of the usual limits.
+    pub fn mark(&self, bar: Node) -> Node {
+        let bar = bar.child(slot("badge", badge(self.label, Some("info")).prop("size", "sm")));
+        match self.sets {
+            Some(sets) => bar.prop("parts", sets),
+            None => bar,
+        }
     }
 }
 
@@ -106,9 +135,9 @@ fn sets(promotion: &Promotion) -> Option<u64> {
 
 /// Whether all that is used of a window counted under the promotion. In one that began before it, a part of the bar isn't
 /// the usual limit's worth.
-fn counted_under(promotion: &Promotion, resets: &str, today: bool) -> bool {
+fn counted_under(promotion: &Promotion, resets: Option<f64>, today: bool) -> bool {
     let length = if today { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
-    parse_time(resets).is_none_or(|at| at - length >= promotion.from)
+    resets.is_none_or(|at| at - length >= promotion.from)
 }
 
 /// "On the first 1x, 84% used", of the usual limit's worths a promotion makes a limit of, the one in use.
@@ -292,9 +321,10 @@ mod tests {
         let promotion = |label: &str| Promotion { label: label.into(), partial_label: None, from: parse_time("2026-12-21T19:00:00Z").unwrap(), to: parse_time("2027-01-04T00:00:00Z").unwrap() };
         assert_eq!(["2x", "3x", "1x", "1.5x", "50% more"].map(|label| sets(&promotion(label))), [Some(2), Some(3), None, None, None]);
         // A week that began before the promotion has use in it that counted in full, so its bar isn't cut in sets.
-        assert!(counted_under(&promotion("2x"), "2026-12-29T00:00:00Z", false) && !counted_under(&promotion("2x"), "2026-12-27T00:00:00Z", false));
-        assert!(counted_under(&promotion("2x"), "2026-12-22T00:00:00Z", true) && !counted_under(&promotion("2x"), "2026-12-21T23:59:59Z", true));
-        assert!(counted_under(&promotion("2x"), "", true), "a session that hasn't started has no use in it");
+        let counted = |resets: &str, today: bool| counted_under(&promotion("2x"), parse_time(resets), today);
+        assert!(counted("2026-12-29T00:00:00Z", false) && !counted("2026-12-27T00:00:00Z", false));
+        assert!(counted("2026-12-22T00:00:00Z", true) && !counted("2026-12-21T23:59:59Z", true));
+        assert!(counted("", true), "a session that hasn't started has no use in it");
     }
 
     #[test]

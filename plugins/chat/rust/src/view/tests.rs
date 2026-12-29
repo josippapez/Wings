@@ -2231,6 +2231,36 @@ mod panes {
         }
     }
 
+    /// The usage dialog said it, and the card one click away didn't.
+    #[test]
+    fn the_rings_popover_shows_a_usage_promotion_on_both_limits_and_until_when() {
+        let at = |iso: &str| wings_plugin::format::parse_time(iso).unwrap();
+        let shown = |now: &str, week: &str, provider: Option<&str>| {
+            reset();
+            wings_plugin::host::testing::set_now(at(now));
+            chat::with(|c| {
+                let holidays = wings_plugin::host::Promotion { label: "2x".into(), partial_label: Some("Up to 2x".into()), from: at("2026-12-21T19:00:00Z"), to: at("2027-01-04T00:00:00Z") };
+                c.accounts = vec![AccountChoice { promotion: Some(holidays), ..account(None, "me@work.test", true) }];
+                c.session.conversation.set_usage(Some((34_000, 100_000)), &[("5h", 42, Some(at("2026-12-29T13:50:00Z") as u64)), ("7d", 60, Some(at(week) as u64))]);
+                (c.usage_open, c.provider) = (true, provider.map(str::to_owned));
+            });
+            let page = chat::with(|c| page_text(c));
+            chat::with(|c| (c.usage_open, c.provider) = (false, None));
+            page
+        };
+        let on = shown("2026-12-29T12:45:00Z", "2027-01-03T12:00:00Z", None);
+        for want in ["On the first 1x, 84% used", "On the second 1x, 20% used", "\"2x\"", "\"Up to 2x\"", "Up to 2x usage until Jan 4 at 00:00"] {
+            assert!(on.contains(want), "the popover says {want}: {on}");
+        }
+        assert_eq!(on.matches("\"parts\":2").count(), 2, "{on}");
+        // A week that began before the promotion keeps one line, and its badge.
+        let early = shown("2026-12-22T12:45:00Z", "2026-12-27T12:00:00Z", None);
+        assert_eq!((early.matches("\"parts\":2").count(), early.matches("\"Up to 2x\"").count()), (1, 1), "{early}");
+        for none in [shown("2027-01-04T00:00:00Z", "2027-01-10T12:00:00Z", None), shown("2026-12-29T12:45:00Z", "2027-01-03T12:00:00Z", Some("opencode/opencode"))] {
+            assert!(none.contains("Next 5 hours") && !none.contains("2x"), "{none}");
+        }
+    }
+
     fn ring_text() -> String {
         let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
         find(&tree[0], "Account and limits").expect("the ring").to_string()
