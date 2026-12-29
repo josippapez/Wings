@@ -61,7 +61,8 @@ other_running() {
   return 1
 }
 
-# The build output nothing uses any more: old builds, old caches and unlinked object files (`scripts/prune-builds.py`).
+# The build output nothing uses any more: old builds, the library copies only they used, old caches and leftover object
+# files (`scripts/prune-builds.py`).
 prune() {
   (cd "$root" && python3 -I scripts/prune-builds.py "$@" apps/native/target plugins/target) ||
     echo "build.sh: couldn't remove the old build output" >&2

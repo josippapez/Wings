@@ -1,6 +1,8 @@
 """Tests for prune-builds.py: `python3 -I scripts/prune-builds.test.py`."""
 
+import fcntl
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -14,6 +16,7 @@ prune_builds = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prune_builds)
 
 HOUR = 60 * 60
+OUTSIDE = os.path.expanduser("~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/some-0.3.15/src/lib.rs")
 
 
 class PruneBuilds(unittest.TestCase):
@@ -52,6 +55,19 @@ class PruneBuilds(unittest.TestCase):
             name = dep_info.format(f"{crate}-{hash}")
             paths.append(self.put(out, f"{name}.d", hours_ago, f"{out}/{name}.d: {source}\n"))
         return os.path.dirname(out), paths
+
+    def record(self, unit, hash, built_with, hours_ago, kind="lib"):
+        """Cargo's record of `unit`, whose own hash is the number `hash`: `built_with` is (name, hash) of each unit it used."""
+        folder = os.path.join(unit, "fingerprint")
+        name = f"{kind}-{os.path.basename(os.path.dirname(unit))}"
+        self.put(folder, name, hours_ago, hash.to_bytes(8, "little").hex())
+        self.put(folder, f"{name}.json", hours_ago, json.dumps({"deps": [[1, dep, False, dep_hash] for dep, dep_hash in built_with]}))
+
+    def library(self, package, id, hash, hours_ago, built_with=()):
+        """An outside library's unit, with cargo's record of it."""
+        unit, _ = self.unit(package, id * 16, hours_ago, ["lib{}.rlib"], source=OUTSIDE)
+        self.record(unit, hash, built_with, hours_ago)
+        return unit
 
     def run_prune(self):
         return prune_builds.prune(self.target, self.root, self.now)
@@ -147,24 +163,91 @@ class PruneBuilds(unittest.TestCase):
         self.assertTrue(os.path.exists(run))
         self.assertTrue(os.path.exists(dependency))
 
-    def test_an_object_made_before_its_binarys_or_rlibs_last_build_goes_in_the_new_layout(self):
-        # Each binary or rlib was made an hour after its object.
-        _, (binary, unlinked, _) = self.unit("wings-native", "4" * 16, 0, ["{}", "{}.a.rcgu.o"])
-        os.utime(binary, (self.now + HOUR,) * 2)
-        _, (rlib, stale, _) = self.unit("wings-native", "5" * 16, 0, ["lib{}.rlib", "{}.c.rcgu.o"])
-        os.utime(rlib, (self.now + HOUR,) * 2)
-        _, (shot, shot_stale, _) = self.unit("wings-native", "6" * 16, 0, ["shot", "shot.d1.rcgu.o"], dep_info="shot")
-        os.utime(shot, (self.now + HOUR,) * 2)
-        prune_builds.prune(self.target, self.root, self.now, busy=True)
-        self.assertTrue(all(map(os.path.exists, [unlinked, stale, shot_stale])), "another build may still link them")
+    def test_the_objects_of_a_binarys_earlier_builds_go_however_recent(self):
+        # A cache wiped on a full disk sets the change time of the objects it shared with the earlier builds.
+        _, (binary, first, second, last, whole, _) = self.unit(
+            "chat", "4" * 16, 0, ["{}", "{}.a.1bpy9gf.rcgu.o", "{}.a.1b43f7m.rcgu.o", "{}.a.0b9aq0r.rcgu.o", "{}.chat.84f9cc9031f94b32-cgu.0.rcgu.o"]
+        )
+        self.put(os.path.dirname(binary), os.path.basename(binary), 0, f"code {last} more code")
         self.run_prune()
-        self.assertFalse(any(map(os.path.exists, [unlinked, stale, shot_stale])))
-        self.assertTrue(all(map(os.path.exists, [binary, rlib, shot])))
+        self.assertFalse(any(map(os.path.exists, [first, second])))
+        self.assertTrue(all(map(os.path.exists, [binary, last, whole])))
 
-    def test_a_recent_object_of_its_unit_stays_in_the_new_layout(self):
-        _, (_, linked, _) = self.unit("wings-native", "7" * 16, 0, ["{}", "{}.a.rcgu.o"])
+    def test_the_objects_of_a_binary_that_names_none_stay(self):
+        _, paths = self.unit("chat", "5" * 16, 0, ["{}", "{}.a.1bpy9gf.rcgu.o", "{}.a.1b43f7m.rcgu.o"])
         self.run_prune()
-        self.assertTrue(os.path.exists(linked))
+        self.assertTrue(all(map(os.path.exists, paths)))
+
+    def test_the_objects_beside_a_library_go(self):
+        _, (rlib, ours, _) = self.unit("wings-native", "6" * 16, 0, ["lib{}.rlib", "{}.a.1bpy9gf.rcgu.o"])
+        _, (library, outside, _) = self.unit("diffy", "7" * 16, 90, ["lib{}.rlib", "{}.diffy.84f9cc9031f94b32-cgu.0.rcgu.o"], source=OUTSIDE)
+        self.run_prune()
+        self.assertFalse(any(map(os.path.exists, [ours, outside])))
+        self.assertTrue(all(map(os.path.exists, [rlib, library])))
+
+    def test_a_quick_plugin_builds_old_cache_goes_too(self):
+        caches = os.path.join(self.target, "wasm32-unknown-unknown", "quick", "incremental")
+        for name, hours in (("chat-0old", 30), ("chat-1new", 28)):
+            os.makedirs(os.path.join(caches, name))
+            os.utime(os.path.join(caches, name), (self.now - hours * HOUR,) * 2)
+        self.run_prune()
+        self.assertEqual(os.listdir(caches), ["chat-1new"])
+
+    def test_a_librarys_copy_no_build_of_ours_was_made_with_goes(self):
+        app, _ = self.unit("wings-native", "a" * 16, 1, ["lib{}.rlib"])
+        self.record(app, 1, [("gpui", 2)], 1)
+        gpui = self.library("gpui-pre", "b", 2, 90, [("syn", 3)])
+        syn = self.library("syn", "c", 3, 90)
+        old_gpui = self.library("gpui-pre", "d", 4, 90, [("syn", 5)])
+        old_syn = self.library("syn", "e", 5, 90)
+        # Just built, for a build of ours that failed or isn't done.
+        recent = self.library("gpui-pre", "f", 6, 1)
+        self.run_prune()
+        self.assertTrue(all(map(os.path.exists, [app, gpui, syn, recent])))
+        self.assertFalse(any(map(os.path.exists, [old_gpui, old_syn])))
+
+    def test_an_old_build_of_ours_takes_the_library_copies_only_it_used_with_it(self):
+        old, _ = self.unit("wings-native", "a" * 16, 10, ["lib{}.rlib"])
+        self.record(old, 1, [("gpui", 3), ("syn", 5)], 10)
+        newest, _ = self.unit("wings-native", "b" * 16, 9, ["lib{}.rlib"])
+        self.record(newest, 2, [("gpui", 4), ("syn", 5)], 9)
+        old_gpui = self.library("gpui-pre", "c", 3, 90)
+        gpui = self.library("gpui-pre", "d", 4, 90)
+        syn = self.library("syn", "e", 5, 90)
+        self.run_prune()
+        self.assertFalse(any(map(os.path.exists, [old, old_gpui])))
+        self.assertTrue(all(map(os.path.exists, [newest, gpui, syn])))
+
+    def test_a_macro_a_wasm_build_uses_stays(self):
+        macro = self.library("serde-derive", "a", 1, 90)
+        self.library("serde", "b", 2, 90)
+        host = self.target
+        self.target = os.path.join(host, "wasm32-unknown-unknown")
+        plugin, _ = self.unit("chat", "c" * 16, 90, ["lib{}.rlib"])
+        self.target = host
+        self.record(plugin, 3, [("serde_derive", 1)], 90)
+        self.run_prune()
+        self.assertTrue(os.path.exists(macro))
+        self.assertEqual(sorted(os.listdir(os.path.join(host, "debug", "build", "serde"))), [])
+
+    def test_a_build_script_that_ran_again_keeps_its_runs_and_what_they_used(self):
+        app, _ = self.unit("wings-native", "a" * 16, 1, ["lib{}.rlib"])
+        self.record(app, 1, [("build_script_build", 99)], 1)
+        run, _ = self.unit("wings-native", "b" * 16, 90, ["bindings.rs"], dep_info=None)
+        self.record(run, 2, [("cc", 3)], 90, kind="run-build-script-build-script-build")
+        cc = self.library("cc", "c", 3, 90)
+        self.run_prune()
+        self.assertTrue(all(map(os.path.exists, [app, run, cc])))
+
+    def test_while_cargo_builds_the_library_copies_and_objects_stay(self):
+        unused = self.library("gpui-pre", "a", 1, 90)
+        _, (_, object, _) = self.unit("chat", "b" * 16, 0, ["lib{}.rlib", "{}.a.1bpy9gf.rcgu.o"])
+        with open(self.put(os.path.join(self.target, "debug"), ".cargo-build-lock", 0)) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.run_prune()
+            self.assertTrue(all(map(os.path.exists, [unused, object])))
+        self.run_prune()
+        self.assertFalse(any(map(os.path.exists, [unused, object])))
 
 
 if __name__ == "__main__":
