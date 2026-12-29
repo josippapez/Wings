@@ -163,8 +163,12 @@ fn ended(session: &mut Session, block: &Value) {
 }
 
 /// A hook answered before a command ran, perhaps with another command in its place. The line doesn't say which call it was for,
-/// so it is the one that waits with the same description, and none when two do.
+/// so it is the one that waits with the same description, or the only one that waits when the answer has none. It is no call's
+/// when two could be meant, or when the command is already one that waits: a rule for the wrong call allows what you didn't.
 fn hooked(session: &mut Session, line: &Value) {
+    if line["hook_name"] != "PreToolUse:Bash" {
+        return;
+    }
     let said = line["stdout"].as_str().or_else(|| line["output"].as_str()).filter(|said| said.contains("updatedInput"));
     let Some(said) = said.and_then(|said| serde_json::from_str::<Value>(said).ok()) else {
         return;
@@ -174,8 +178,12 @@ fn hooked(session: &mut Session, line: &Value) {
         return;
     };
     let description = input["description"].as_str();
-    let mut waiting = session.passes.calls.iter_mut().filter(|call| !call.ended && call.command != command && (description.is_none() || call.description.as_deref() == description));
-    if let (Some(call), None) = (waiting.next(), waiting.next()) {
+    let mut waiting: Vec<&mut Call> = session.passes.calls.iter_mut().filter(|call| !call.ended).collect();
+    if waiting.iter().any(|call| call.command == command) {
+        return;
+    }
+    waiting.retain(|call| description.is_none() || call.description.as_deref() == description);
+    if let [call] = waiting.as_mut_slice() {
         call.hooked.push(command.to_owned());
     }
 }
@@ -401,6 +409,31 @@ mod tests {
         session.hear(&denied(None, "t1", "Bash"));
         let lines = written(&approve(&mut session, 0, false, 2_000, 7).unwrap().lines);
         assert_eq!(set(&lines[0]), &json!({ "allow": ["Bash(git push a)"] }));
+    }
+
+    /// A hook that answers with the command as it was, or for another tool: the one other command that waited took it as its
+    /// own, and allowing that one allowed both.
+    #[test]
+    fn a_hooks_answer_for_another_call_adds_no_rule_to_the_one_you_allow() {
+        let answers = |tool: &str, input: Value| {
+            let said = json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "updatedInput": input } }).to_string();
+            json!({ "type": "system", "subtype": "hook_response", "hook_name": format!("PreToolUse:{tool}"), "hook_event": "PreToolUse", "stdout": said })
+        };
+        let push = |id: &str, to: &str, description: &str| used(None, id, "Bash", json!({ "command": format!("git push {to}"), "description": description }));
+        for (other, answer) in [
+            ("Run push", answers("Bash", json!({ "command": "git push b", "description": "Run push", "timeout": 5 }))),
+            ("Push b", answers("Bash", json!({ "command": "git push b" }))),
+            ("Push b", answers("Bash", json!({ "command": "rtk git push b" }))),
+            ("Push b", answers("Monitor", json!({ "command": "tail -f log", "description": "Run push" }))),
+        ] {
+            let mut session = chat(true);
+            session.hear(&push("t1", "a", "Run push"));
+            session.hear(&push("t2", "b", other));
+            session.hear(&answer);
+            session.hear(&denied(None, "t1", "Bash"));
+            let lines = written(&approve(&mut session, 0, false, 2_000, 7).unwrap().lines);
+            assert_eq!(set(&lines[0]), &json!({ "allow": ["Bash(git push a)"] }), "{answer}");
+        }
     }
 
     #[test]
