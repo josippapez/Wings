@@ -65,9 +65,9 @@ fn message_box(tree: &Value) -> u64 {
     all(tree, &|n| n["type"] == "Textarea" && n["props"]["label"] == "Message")[0]["id"].as_u64().unwrap()
 }
 
-/// The pane split: the one that docks the pane, with `insetColumn`.
+/// The pane split: the one that docks the pane.
 fn pane_split(tree: &Value) -> &Value {
-    all(tree, &|n| n["type"] == "Split" && !n["props"]["insetColumn"].is_null())[0]
+    all(tree, &|n| n["type"] == "Split" && n["props"]["dock"] == true)[0]
 }
 
 fn slot<'a>(split: &'a Value, name: &str) -> &'a Value {
@@ -242,9 +242,9 @@ fn a_terminal_claude_opened_before_the_page_measured_comes_in_once_it_has_room()
 fn a_terminal_claude_opens_leaves_a_pane_you_opened_alone() {
     setup(false);
     calls(|_| Value::Null);
-    chat::with(|c| c.pane = Some(Pane::Tasks));
+    chat::with(|c| c.pane = Some(Pane::Blocked));
     chat::with(|c| heard(c, vec![claudes(8, false)]));
-    assert_eq!(chat::with(|c| c.pane), Some(Pane::Tasks));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Blocked));
 }
 
 #[test]

@@ -439,6 +439,8 @@ pub struct Session {
     frames: frames::Frames,
     #[cfg(any(feature = "chat", test))]
     pub conversation: crate::conversation::Conversation,
+    #[cfg(any(feature = "chat", test))]
+    pub checklist: crate::checklist::Checklist,
     /// The rows and calls the page draws from the conversation, and the places in `items` they keep (`drawn.rs`).
     drawn: drawn::Drawn,
     /// One of the session's own lines is being heard: the rows it adds are paired with the entries its frames make when

@@ -1271,6 +1271,30 @@ esac"##,
         lines.splice(at..at, more);
         lines
     };
+    // Claude's checklist under its latest message, `done` of five tasks in: the times come from when each list was written.
+    let checklist = |done: usize, over: bool| {
+        let todos = |done: usize| {
+            let names = [("Find where totals are worked out", "Finding where totals are worked out"), ("Add the discount to the cart", "Adding the discount to the cart"), ("Build the discount field", "Building the discount field"), ("Write the tests", "Writing the tests"), ("Update the checkout docs", "Updating the checkout docs")];
+            let list: Vec<serde_json::Value> = names.iter().enumerate().map(|(n, (text, active))| json!({ "content": text, "activeForm": active, "status": if n < done { "completed" } else if n == done { "in_progress" } else { "pending" } })).collect();
+            let mut line = tool(&format!("ck{done}"), "TodoWrite", json!({ "todos": list }));
+            line["timestamp"] = super::iso(192_000 - [0, 48_000, 128_000, 152_000, 171_000, 190_000][done]).into();
+            line
+        };
+        let mut lines = vec![init.clone(), user("Add discount codes to the checkout."), turn_start.clone(), text("I'll look at how the totals are worked out first, then add the field."), todos(0), output("ck0", "Todos have been modified successfully.", false)];
+        for n in 1..=done {
+            lines.extend([
+                tool(&format!("cr{n}"), "Read", json!({ "file_path": format!("/work/shop/src/part{n}.ts") })),
+                output(&format!("cr{n}"), "1\texport const cents = 1;", false),
+                todos(n),
+                output(&format!("ck{n}"), "Todos have been modified successfully.", false),
+            ]);
+        }
+        lines.push(text(if done == 5 { "Discount codes work at the checkout, and a wrong one says so under the field." } else { "Totals are rounded once, in `cart/total.ts`, so the discount goes in before that." }));
+        if over {
+            lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 192_000, "num_turns": 6, "result": "", "total_cost_usd": 0.02 }));
+        }
+        opened(lines)
+    };
     // Every button the header can hold at once, on a long branch, with a plugin's status line and the usage numbers: the
     // buttons drew over each other in a page 1,100 points wide.
     let crowded = {
@@ -2103,11 +2127,18 @@ esac"##,
         // The More menu's Session details row, which opens the session panel as a pane.
         ("pane-session", tasks.clone(), None, Some("press:Where this chat works;wait:1500"), "Background tasks"),
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
-        ("pane-shut", panes_session.clone(), None, Some("press:Tasks;press:Close"), "Review"),
-        ("pane-drag", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider;wait:800;dragedge:1176,160"), "Writing the test"),
-        ("pane-wide", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider"), "Writing the test"),
-        ("pane-split", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
-        ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
+        ("pane-shut", live_mid.clone(), None, Some("press:Blocked;press:Close"), "Review"),
+        ("pane-drag", live_mid.clone(), None, Some("press:Blocked;wait:500;press:Make the pane wider;wait:800;dragedge:1176,160"), "by auto mode"),
+        ("pane-wide", live_mid.clone(), None, Some("press:Blocked;wait:500;press:Make the pane wider"), "by auto mode"),
+        ("pane-open", live_mid.clone(), None, Some("press:Blocked"), "by auto mode"),
+        // The card of where the chat works, open when a pane opens: beside it where both fit, else out of its way.
+        ("pane-card", live_mid.clone(), None, Some("press:Where this chat works;wait:1500;press:Blocked;wait:1500"), "by auto mode"),
+        // Claude's checklist under the latest message: at work on it, the turn over with some left, and all of it done, in the
+        // "Worked for" line, shut and open.
+        ("checklist", checklist(2, false), None, None, "Building the discount field"),
+        ("checklist-left", checklist(2, true), None, None, "2 of 5 done"),
+        ("checklist-done", checklist(5, true), None, None, "5 tasks done"),
+        ("checklist-done-open", checklist(5, true), None, Some("row:Worked for"), "Update the checkout docs"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers;row:Finished · 1"), "Check the rounding in the cart"),
         // The title as the menu of the project's tabs: open, filtered by what is typed, typed past every tab (only Search
         // everything is left); the title's dot for another tab that runs something; and a narrow tab, where the title is cut short.
@@ -2185,8 +2216,8 @@ esac"##,
         ("forge-flow", opened(forge_flow), None, None, "Checked"),
         ("forge-states", opened(forge_states), None, None, "Couldn't open"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
-        // The popover over the docked Tasks pane: the pane's text must not show through the card.
-        ("pane-tasks-usage", live_mid.clone(), None, Some("press:Tasks;press:Account and limits"), "Where it goes"),
+        // The popover over the docked pane: the pane's text must not show through the card.
+        ("pane-usage-over", live_mid.clone(), None, Some("press:Blocked;press:Account and limits"), "Where it goes"),
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
         ("header-crowded", crowded.clone(), None, None, "Review"),
@@ -2866,7 +2897,7 @@ esac"##,
             "chat-report" | "chat-asks" | "thread-stopped" => &coordinator_host,
             "chat-threads" | "chat-threads-second" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
-            "ask-edit-split" | "edits-split" | "pane-split" => &split,
+            "ask-edit-split" | "edits-split" => &split,
             _ => &host,
         };
         let fixture = root.join(format!("{name}.jsonl"));
@@ -3113,9 +3144,9 @@ esac"##,
         } else if name.starts_with("header-crowded") {
             &[1500.0, 1300.0, 1100.0, 1000.0, 900.0, 640.0]
         } else if name == "pane-shut" {
-            // Tasks opened and put away with the close button.
+            // Blocked opened and put away with the close button.
             &[1280.0]
-        } else if ["pane-closed", "pane-tasks"].contains(&name) {
+        } else if ["pane-closed", "pane-open", "pane-card"].contains(&name) {
             // The chat stays where it was as the pane opens, down to 1,150; the widths in between show it narrowing.
             &[1600.0, 1440.0, 1280.0, 1150.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full"].contains(&name) {
@@ -3131,8 +3162,6 @@ esac"##,
         } else if ["browser-two", "browser-pointer"].contains(&name) {
             // The menu opens from the top row, which a narrow page folds to icons.
             &[1280.0, 1000.0]
-        } else if name == "pane-split" {
-            &[1280.0, 1000.0, 640.0]
         } else if name == "pane-wide" {
             // The pane's button widens it. It is there only where the pane and the conversation both fit, so 640 has none
             // to press.
@@ -3216,7 +3245,7 @@ esac"##,
                 .unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            if name == "mentioned-cue" || name == "pane-tasks-usage" || name.starts_with("picture-") || name.starts_with("tabs-menu") || name.starts_with("agent-choose") {
+            if name == "mentioned-cue" || name == "pane-usage-over" || name.starts_with("picture-") || name.starts_with("tabs-menu") || name.starts_with("agent-choose") {
                 // The cue of a hover card, and a searchable menu, draw in the window's layer for them, which the workspace draws
                 // over the page.
                 handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();

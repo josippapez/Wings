@@ -1,4 +1,4 @@
-//! The pane docked beside the conversation: Tasks, Blocked calls and the rest. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
+//! The pane docked beside the conversation: Blocked calls and the rest. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
 //! the message box are never under one: where the page has no room for both the pane takes the page's place, and its close
 //! button brings the conversation back (`view::chat_page`).
 //!
@@ -6,7 +6,6 @@
 
 use wings_plugin::{
     format::plural,
-    session_provider::TaskStatus,
     ui::{Node, button, card, icon, icon_button, icons, muted, row, stack, tab_view, text},
 };
 
@@ -20,8 +19,6 @@ use crate::{
 /// What the docked pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
-    /// Claude's checklist.
-    Tasks,
     /// The calls auto mode blocked lately, each with the button that allows it and retries.
     Blocked,
     /// A tab opened for this chat, by its id, drawn live in the pane (`browsing.rs`): Claude's browser, or a page opened from the
@@ -50,8 +47,6 @@ pub const CHAT_LEAST: u32 = 360;
 /// The widest and narrowest the pane's dragged edge can set it.
 pub const MAX: u32 = 1000;
 pub const MIN: u32 = 280;
-/// The most checklist lines the Tasks pane draws.
-const TODOS_LISTED: usize = 60;
 
 /// A page with a plus (the board's changes icon), `list-checks`' check in a circle, `maximize-2` and `undo-2`.
 pub(crate) const DIFF: [&str; 4] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z", "M14 2v4a2 2 0 0 0 2 2h4", "M9 14h6", "M12 11v6"];
@@ -69,7 +64,6 @@ pub fn open(c: &Chat) -> Option<Pane> {
 /// Whether `pane` has anything to show.
 pub fn has(c: &Chat, pane: Pane) -> bool {
     match pane {
-        Pane::Tasks => !c.session.conversation.tasks.is_empty(),
         Pane::Blocked => crate::blocked::any(c),
         Pane::Tab(id) => c.opened.iter().any(|tab| tab.id == id),
         Pane::Terminal(tab) => c.lent.iter().any(|lent| lent.tab == tab),
@@ -124,6 +118,17 @@ pub fn widened(c: &Chat) -> bool {
 /// Whether the page has no room for the pane and the conversation both, so the pane takes the page's place.
 pub fn replaces_chat(c: &Chat) -> bool {
     open(c).is_some() && c.pane_narrow == Some(true)
+}
+
+/// The width of the open pane the place card sits beside. None with no pane, and with one that gives way, which starts as wide
+/// as the page: the card floats over that one, and Wings keeps its web page clear of it.
+pub fn beside_card(c: &Chat) -> Option<u32> {
+    open(c).filter(|_| !gives_way(c)).map(|_| width_of(c))
+}
+
+/// Whether the open pane keeps the place card away: the page has no room for both, and the card hid the pane.
+pub fn hides_card(c: &Chat) -> bool {
+    beside_card(c).is_some() && !c.card_fits
 }
 
 /// A header button: opens `pane`, or shuts it when it is the one open. Only one pane is ever open.
@@ -203,8 +208,8 @@ pub fn set_narrow(narrow: bool) {
     });
 }
 
-/// The three buttons that open the panes, each only when it has something: what changed, how far the checklist is, how many
-/// helpers there are. A ghost button 28 points tall, lit while its pane is open. `tight` keeps to icons and counts. None
+/// The header's buttons, each only when it has something: what changed, how far the checklist in the conversation is, how many
+/// helpers there are, and the panes. A ghost button 28 points tall, lit while its pane is open. `tight` keeps to icons and counts. None
 /// when none has anything.
 pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     let mut buttons: Vec<Node> = Vec::new();
@@ -227,12 +232,19 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     }
     let todos = &c.session.conversation.tasks;
     if !todos.is_empty() {
-        let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
-        let said = if tight { format!("{done}/{}", todos.len()) } else { format!("{done} of {}", todos.len()) };
+        let (done, said) = crate::checklist::count(todos);
+        let said = if tight { format!("{done}/{}", todos.len()) } else { said };
         let all_done = done == todos.len();
         let check = icon(24, 2.0, &TASKS).prop("size", 14);
         let face = vec![if all_done { check.prop("tone", "success") } else { check }, text(said).prop("size", "small").prop("weight", "medium")];
-        buttons.push(pane_button(c, Pane::Tasks, "pane-tasks", "Tasks", &format!("The checklist: {done} of {} done", todos.len()), face));
+        buttons.push(
+            button("", "ghost", false, crate::checklist::show)
+                .prop("size", "sm")
+                .prop("label", "Tasks")
+                .prop("title", format!("Show the tasks in the conversation: {done} of {} done", todos.len()))
+                .child(row().prop("gap", "s").prop("align", "center").children(face))
+                .key("tasks-button"),
+        );
     }
     let listed = helpers(c);
     if !listed.is_empty() {
@@ -331,7 +343,6 @@ pub(crate) fn pane_button(c: &Chat, pane: Pane, key: &str, label: &str, title: &
 pub fn panel(c: &Chat) -> Option<Node> {
     let pane = open(c)?;
     let (title, subtitle, body, tools) = match pane {
-        Pane::Tasks => tasks_body(c),
         Pane::Blocked => ("Blocked".to_owned(), "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
         Pane::Tab(id) => tab_body(c, id),
         Pane::Terminal(tab) => crate::dock::body(c, tab),
@@ -399,7 +410,7 @@ fn add_menu(c: &Chat, front: Pane) -> Node {
     })
     .map(|url| view::menu_item("Pull request", move || crate::chat::open_in_plugin_or_browser(&url)).prop("title", "The branch's pull request, in its own tab"));
     let side = c.home.is_none().then(|| view::menu_item("Side chat", chat::side_chat).prop("title", "A new chat in this folder, in a tab beside this one"));
-    let panes = [(Pane::Tasks, "Tasks"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
+    let panes = [(Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
         .into_iter()
         .filter(|(pane, _)| *pane != front && has(c, *pane))
         .map(|(pane, label)| view::menu_item(label, move || show(pane)));
@@ -415,19 +426,6 @@ fn add_menu(c: &Chat, front: Pane) -> Node {
 
 /// What each pane holds: its title, its muted subtitle, its body and what more its head has.
 type Parts = (String, String, Vec<Node>, Option<Node>);
-
-fn tasks_body(c: &Chat) -> Parts {
-    let todos = &c.session.conversation.tasks;
-    let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
-    let working = c.session.working;
-    // What is left comes first in a long list, as the checklist above the message box did; the header counts what is done.
-    let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
-    let rows: Vec<Node> = shown.iter().take(TODOS_LISTED).map(|todo| view::todo_line(todo, working)).collect();
-    let more = (shown.len() > TODOS_LISTED).then(|| muted(format!("{} more", plural(shown.len() - TODOS_LISTED, "item"))).prop("size", "small"));
-    // Plain rows: the pane is already the raised card, and a second one inside it drew a second border.
-    let list = stack().prop("gap", "s").children(rows).maybe(more).key("pane-todos");
-    ("Tasks".to_owned(), format!("{done} of {} done", todos.len()), vec![list], None)
-}
 
 /// Claude's browser: the tab, drawn live in all the room the pane leaves.
 /// Claude's tab, drawn live; or, while it is in a tab of its own, what points at it there.

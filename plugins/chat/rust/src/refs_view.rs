@@ -202,19 +202,19 @@ fn row_of(found: &Ref, detail: Option<&Detail>) -> Node {
         Some(failed @ (Detail::Missing | Detail::SignedOut)) => (found.noun().to_owned(), None, link_card::card(found, failed, now)),
         Some(Detail::Loading) | None => ("…".to_owned(), None, link_card::card(found, &Detail::Loading, now)),
     };
+    // The title over what it is a title of: beside a long repo's name it had room for a word or two.
     // `grow`: a list button lays out its content as it is wide, so a row that doesn't grow ends right after its pill.
     let line = |label: Node| {
         row()
             .prop("grow", true)
             .prop("gap", "s")
             .prop("align", "center")
-            .child(label)
-            .child(stack().prop("grow", true).child(small(title.as_str()).prop("tone", "muted").prop("truncate", true)))
+            .child(stack().prop("gap", "none").prop("grow", true).child(small(title.as_str()).prop("truncate", true).prop("title", title.as_str())).child(label))
             .maybe(state.as_ref().map(|(said, tone)| badge(said.as_str(), *tone)))
     };
     let trigger = match found {
         // The key is a link Wings opens in Issues.
-        Ref::Issue(key) => crate::view::inset(line(small(key.as_str()).prop("mono", true).prop("links", true))),
+        Ref::Issue(key) => crate::view::inset(line(small(key.as_str()).prop("tone", "muted").prop("links", true))),
         _ => {
             let url = found.url().unwrap_or_default().to_owned();
             let (mut name, number) = found.parts();
@@ -227,9 +227,8 @@ fn row_of(found: &Ref, detail: Option<&Detail>) -> Node {
             let both = row()
                 .prop("gap", "none")
                 .prop("align", "center")
-                .prop("grow", true)
-                .child(small(name).prop("mono", true).prop("truncate", true).prop("title", label))
-                .child(small(number).prop("mono", true));
+                .child(muted(name).prop("size", "small").prop("truncate", true).prop("title", label))
+                .child(muted(number).prop("size", "small"));
             list_button([line(both)], move || chat::open_in_plugin_or_browser(&url))
         }
     };
@@ -385,6 +384,11 @@ mod tests {
         assert_eq!(name_node["props"]["truncate"], true, "{tree}");
         assert_eq!(name_node["props"]["title"], label, "{tree}");
         let number_node = text_node(&tree, &number).expect("the PR's number, apart from the name");
+        // The title has a line of its own, over the repo's name, which left it a word or two.
+        let title_node = text_node(&tree, "Use the new service").expect("the title");
+        assert_eq!((title_node["props"]["truncate"].clone(), title_node["props"]["title"].clone()), (json!(true), json!("Use the new service")), "{tree}");
+        let words = tree.to_string();
+        assert!(words.contains("\"gap\":\"none\",\"grow\":true},\"type\":\"Stack\""), "the two lines are a stack that takes the room: {words}");
         assert!(number_node["props"]["truncate"].is_null(), "the number is never cut: {tree}");
         assert!(tree.to_string().contains("\"type\":\"Badge\""), "{tree}");
         assert!(tree.to_string().contains("Merged"), "{tree}");

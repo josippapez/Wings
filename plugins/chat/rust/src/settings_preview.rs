@@ -198,16 +198,16 @@ pub fn remote(on: bool) -> Node {
         .child(small(said))
 }
 
-/// The checklist card over the message box as Claude works through a task, or the note that there is none.
+/// The checklist under Claude's latest message as it works through a task, or the note that there is none.
 pub fn checklist(on: bool) -> Node {
     if !on {
         return muted("Claude works through a task without a checklist.").prop("size", "small").key("checklist-off");
     }
     let line = |mark: &str, tone: &str, said: &str| row().prop("gap", "s").prop("align", "baseline").child(text(mark).prop("tone", tone).prop("size", "small")).child(text(said).prop("size", "small"));
     card()
-        .prop("variant", "raised")
+        .prop("variant", "plain")
         .key("checklist-on")
-        .child(text("1 of 3 done").prop("weight", "medium"))
+        .child(row().prop("gap", "s").prop("align", "center").child(text("Tasks").prop("weight", "medium").prop("size", "small")).child(muted("1 of 3 done").prop("size", "small")))
         .child(
             stack()
                 .prop("gap", "none")

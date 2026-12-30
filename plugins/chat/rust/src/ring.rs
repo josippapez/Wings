@@ -219,7 +219,7 @@ fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
 pub fn floating(c: &Chat, main: Node) -> Node {
     let usage = c.usage_open && has_content(c);
     // The branch list floats here too, under the header, while the usage popover is shut.
-    let branches = (!usage).then(|| crate::branch::panel(c)).flatten();
+    let branches = (!usage && !crate::pane::hides_card(c)).then(|| crate::branch::panel(c)).flatten();
     // The card of where the chat works stays open, as the Live pane it took the place of did, until its button closes it.
     let closes = usage || (branches.is_some() && crate::branch::is_listing());
     // It spans the page, so it also tells the chat when the page is too narrow for the header's words (`view::head_full`):
@@ -231,7 +231,13 @@ pub fn floating(c: &Chat, main: Node) -> Node {
         .prop("float", true)
         .prop("pinned", true)
         .prop("collapseBelow", crate::view::head_full(c))
-        .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), false));
+        // From here on the card fits beside a pane and the conversation. The split says so whether or not a pane is open, so
+        // opening one knows at once.
+        .prop("insetBelow", crate::pane::CHAT_LEAST + FRAME + crate::pane::beside_card(c).unwrap_or(crate::pane::NARROW))
+        .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), payload["inset"].as_bool().unwrap_or(false)));
+    // The page is set in by the card's width only for a pane, which the card would hide: the conversation stays where it is
+    // under it, as a column of one point always clears the card.
+    let split = if crate::pane::beside_card(c).is_some() && crate::branch::is_open() { split } else { split.prop("insetColumn", 1) };
     // A press outside and Escape close it, so the handler is only there while it is open: it covers the page.
     let split = if closes { split.on("onClose", move |_| if usage { close() } else { crate::branch::close() }) } else { split };
     split.child(Node::new("Slot").prop("name", "start").child(main)).child(Node::new("Slot").prop("name", "end").children(if usage { Some(popover(c)) } else { branches }))

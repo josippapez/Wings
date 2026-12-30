@@ -213,6 +213,8 @@ mod terminals;
 mod terminal_commands;
 #[cfg(feature = "chat")]
 mod tasks_view;
+#[cfg(any(feature = "chat", test))]
+mod checklist;
 #[cfg(feature = "chat")]
 mod titles_view;
 mod titles;

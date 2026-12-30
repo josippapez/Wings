@@ -68,13 +68,25 @@ fn with<T>(change: impl FnOnce(&mut State) -> T) -> T {
 /// The header's button opens the card, and closes it again; it is lit while the card or the branch list is open. Every
 /// chat keeps the card as you last left it.
 pub fn toggle() {
-    let open = !crate::branch::is_open();
+    let open = !crate::branch::is_open() || make_room();
     show(open);
     drop(prefs::place_card().set(open));
 }
 
+/// Shuts the pane that keeps the open card away, if one does (`pane::hides_card`).
+fn make_room() -> bool {
+    chat::with(|c| {
+        let hidden = crate::pane::hides_card(c);
+        if hidden {
+            c.pane = None;
+        }
+        hidden
+    })
+}
+
 /// Opens the card, as a slash command that lists something does, and keeps it so for every chat.
 pub fn open() {
+    make_room();
     show(true);
     drop(prefs::place_card().set(true));
 }
@@ -101,7 +113,7 @@ pub fn refresh() {
 
 /// The header's button: an icon, with the card's contents in its tooltip.
 pub fn header_button(c: &chat::Chat) -> Node {
-    let open = crate::branch::is_open();
+    let open = crate::branch::is_open() && !crate::pane::hides_card(c);
     let variant = if open { "secondary" } else { "ghost" };
     // A background task running while the card is shut: a working dot after the icon, which the app turns itself.
     let running = !open && crate::tasks_view::background(c) > 0;

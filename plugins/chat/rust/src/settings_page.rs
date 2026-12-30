@@ -231,7 +231,7 @@ fn new_chats() -> Node {
             ), together([
                 setting_toggle(
                     "Claude's checklist",
-                    "Claude can keep a checklist of a longer task, shown over the message box as it works through it. Newer models don't get it unless this is on. It takes about 3,000 tokens of context. Applies to chats you start or open again.",
+                    "Claude can keep a checklist of a longer task, shown under its latest message as it works through it. Newer models don't get it unless this is on. It takes about 3,000 tokens of context. Applies to chats you start or open again.",
                     prefs::checklist().get(),
                     |on| drop(prefs::checklist().set(on)),
                 )

@@ -398,7 +398,11 @@ impl Session {
                 _ => None,
             };
             let cut = matches!(frame.event, wire::Event::ItemsCut { .. });
+            let listed = matches!(frame.event, wire::Event::Tasks(_));
             self.conversation.frame(frame);
+            if listed {
+                self.checklist.heard(self.conversation.entries.last().map(crate::conversation::Entry::id));
+            }
             // The calls cut with their entries go with them; the rest stay drawn.
             if cut {
                 let (conversation, drawn) = (&self.conversation, &mut self.drawn);

@@ -1709,6 +1709,8 @@
             "collapseBelow": 900,
             "defaultSize": 324,
             "float": true,
+            "insetBelow": 1084,
+            "insetColumn": 1,
             "onNarrow": "8284752254318851:onNarrow",
             "pinned": true,
             "side": "end"

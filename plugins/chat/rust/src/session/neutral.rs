@@ -39,6 +39,9 @@ impl Session {
         for id in made {
             self.follow_entry(&id);
         }
+        if self.checklist.take_changed() {
+            self.checklist.time(&self.conversation.tasks, self.now);
+        }
         self.working = self.conversation.working();
         if !self.working {
             self.stopping = false;

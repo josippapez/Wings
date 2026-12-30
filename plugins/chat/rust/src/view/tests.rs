@@ -79,7 +79,7 @@ fn a_browser_tab_in_the_pane_fills_the_page_and_keeps_its_own_width() {
     assert_eq!(chat::with(|c| pane::width_of(c)), 1400);
     pane::resized(700);
     assert_eq!(chat::with(|c| (pane::width_of(c), c.pane_width)), (700, None));
-    chat::with(|c| c.pane = Some(Pane::Tasks));
+    chat::with(|c| c.pane = Some(Pane::Blocked));
     assert_eq!(chat::with(|c| c.tab_width), Some(700));
     chat::with(|c| {
         (c.pane, c.pane_width, c.tab_width) = (None, None, None);
@@ -1778,7 +1778,7 @@ fn bench_a_checklist_page() {
         c.shown = PAGE;
         c.until = None;
     });
-    for pane in [None, Some(crate::pane::Pane::Tasks)] {
+    for pane in [None, Some(crate::pane::Pane::Blocked)] {
         chat::with(|c| c.pane = pane);
         let mut built = std::time::Duration::MAX;
         for _ in 0..150 {
@@ -2100,10 +2100,10 @@ mod panes {
             node["children"].as_array()?.iter().find_map(menu)
         }
         reset();
-        with_todos();
+        with_block();
         with_changes();
         with_helper();
-        pane::show(Pane::Tasks);
+        pane::show(Pane::Blocked);
         let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
         let rows: Vec<&Value> = menu(&tree[0]).expect("the + menu")["children"].as_array().unwrap().iter().skip(1).collect();
         let said: Vec<String> = rows.iter().map(|row| row["children"][0]["text"].as_str().unwrap_or_default().to_owned()).collect();
@@ -2121,42 +2121,43 @@ mod panes {
     #[test]
     fn each_header_button_shows_only_with_something_to_open_and_is_lit_while_its_pane_is_open() {
         reset();
-        for label in ["Changes", "Tasks", "Helpers"] {
+        for label in ["Changes", "Tasks", "Helpers", "Blocked"] {
             assert!(!has(label), "{label} has nothing yet");
         }
         with_changes();
         with_todos();
         with_helper();
-        for label in ["Changes", "Tasks", "Helpers"] {
+        with_block();
+        for label in ["Changes", "Tasks", "Helpers", "Blocked"] {
             assert!(has(label), "{label} has something");
             assert_eq!(variant(label), "ghost");
         }
-        click("Tasks");
-        assert_eq!(variant("Tasks"), "secondary", "lit while its pane is open");
+        click("Blocked");
+        assert_eq!(variant("Blocked"), "secondary", "lit while its pane is open");
         assert_eq!(variant("Changes"), "ghost");
-        click("Tasks");
+        click("Blocked");
         assert_eq!(chat::with(|c| c.pane), None, "a second click shuts it");
-        assert_eq!(variant("Tasks"), "ghost");
+        assert_eq!(variant("Blocked"), "ghost");
     }
 
     #[test]
     fn one_pane_is_open_at_a_time() {
         reset();
         with_changes();
-        with_todos();
+        with_block();
         with_helper();
         click("Changes");
-        click("Tasks");
-        assert_eq!(chat::with(|c| c.pane), Some(Pane::Tasks));
+        click("Blocked");
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Blocked));
         assert_eq!(variant("Changes"), "ghost");
-        assert_eq!(variant("Tasks"), "secondary");
+        assert_eq!(variant("Blocked"), "secondary");
     }
 
     #[test]
     fn the_widen_button_toggles_400_and_640() {
         reset();
-        with_todos();
-        click("Tasks");
+        with_block();
+        click("Blocked");
         assert_eq!(chat::with(|c| pane::width_of(c)), 400);
         click("Make the pane wider");
         assert_eq!(chat::with(|c| pane::width_of(c)), 640);
@@ -2178,11 +2179,11 @@ mod panes {
     #[test]
     fn a_pane_whose_content_went_is_not_drawn() {
         reset();
-        with_todos();
-        click("Tasks");
-        checklist(json!([]));
+        with_block();
+        click("Blocked");
+        chat::with(|c| c.session.blocked.clear());
         assert!(chat::with(|c| pane::open(c)).is_none());
-        assert!(!has("Tasks"));
+        assert!(!has("Blocked"));
     }
 
     /// The checklist is drawn from the session's frames: the one under way reads as its "while running" wording, and
@@ -2191,7 +2192,7 @@ mod panes {
     fn the_checklist_reads_its_running_wording_and_goes_with_a_clear() {
         reset();
         checklist(json!([{ "content": "Write the test", "activeForm": "Writing the test", "status": "in_progress" }, { "content": "Run it", "status": "pending" }]));
-        click("Tasks");
+        chat::with(|c| c.session.working = true);
         let page = chat::with(|c| page_text(c));
         assert!(page.contains("Writing the test") && page.contains("Run it") && !page.contains("\"Write the test\""), "{page}");
         chat::with(|c| c.session.hear(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" })));
@@ -2201,9 +2202,9 @@ mod panes {
     #[test]
     fn a_page_too_narrow_for_both_shows_the_pane_in_place_of_the_chat_and_its_close_brings_the_chat_back() {
         reset();
-        with_todos();
         chat::with(|c| c.session.set_rows(vec![Item::User("Fix the build".into()), Item::Text("A long reply".into())]));
-        click("Tasks");
+        with_block();
+        click("Blocked");
         pane::set_narrow(false);
         assert!(chat::with(|c| page_text(c)).contains("A long reply"));
         pane::set_narrow(true);
@@ -2384,9 +2385,8 @@ mod panes {
         assert!(face.contains("2 helpers") && !face.contains("running"), "{face}");
     }
 
-    #[test]
-    fn a_blocked_call_gets_a_top_row_button_whose_pane_allows_it() {
-        reset();
+    /// A call auto mode blocked, which the Blocked pane lists.
+    fn with_block() {
         chat::with(|c| {
             c.session.blocked.push(crate::blocked::Blocked {
                 tool_id: "b1".into(),
@@ -2406,6 +2406,12 @@ mod panes {
                 again: None,
             })
         });
+    }
+
+    #[test]
+    fn a_blocked_call_gets_a_top_row_button_whose_pane_allows_it() {
+        reset();
+        with_block();
         let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
         assert!(face.contains("1 blocked"), "{face}");
         click("Blocked");
@@ -2417,11 +2423,41 @@ mod panes {
         assert!(!has("Blocked"));
     }
 
+    /// The card of where the chat works floated over the pane and hid most of it. Where both fit beside the conversation the
+    /// page is set in for the card; where they don't, the pane shows and the header's button brings the card in its place.
+    #[test]
+    fn the_place_card_never_covers_the_pane() {
+        const PLACE: &str = "Where this chat works";
+        reset();
+        with_block();
+        crate::branch::show(true);
+        let float = || {
+            let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+            let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["float"] == true).expect("the page's split");
+            let card = split["children"][1]["children"].as_array().is_some_and(|end| !end.is_empty());
+            (split["props"]["insetBelow"].as_u64().unwrap(), split["props"]["insetColumn"].as_u64(), card)
+        };
+        let (from, column, card) = float();
+        assert_eq!((column, card), (Some(1), true), "with no pane the card floats and nothing moves");
+        chat::set_narrow(false, true);
+        click("Blocked");
+        assert_eq!(float(), (from, None, true), "both fit: the page is set in by the card's width");
+        chat::set_narrow(false, false);
+        assert!(!float().2, "no room for both: the pane shows alone");
+        assert_eq!(variant(PLACE), "ghost");
+        click(PLACE);
+        assert_eq!(chat::with(|c| c.pane), None, "the button brings the card in the pane's place");
+        assert!(float().2);
+        assert_eq!(variant(PLACE), "secondary");
+        click(PLACE);
+        assert!(!float().2);
+    }
+
     #[test]
     fn the_pane_docks_with_no_line_beside_its_card() {
         reset();
-        with_todos();
-        click("Tasks");
+        with_block();
+        click("Blocked");
         let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
         let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["minRest"] == crate::pane::CHAT_LEAST).expect("the pane's split");
         assert_eq!(split["props"]["dock"], true);
@@ -2434,8 +2470,8 @@ mod panes {
     #[test]
     fn the_pane_split_keeps_the_centred_column_clear_of_the_pane() {
         reset();
-        with_todos();
-        click("Tasks");
+        with_block();
+        click("Blocked");
         for (width, column) in [("reading", crate::view::COLUMN), ("wide", 1000), ("full", 4000)] {
             chat::with(|c| c.chat_width = width.to_owned());
             let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
@@ -2622,8 +2658,8 @@ mod panes {
         #[test]
         fn every_panes_bar_fills_the_column_so_its_card_scrolls() {
             fresh(Some(false));
-            heard(plan(&[("Find it", "pending")]));
-            chat::with(|c| c.pane = Some(Pane::Tasks));
+            with_block();
+            chat::with(|c| c.pane = Some(Pane::Blocked));
             let tree = chat::with(|c| tree_json(pane::panel(c).expect("the pane")));
             let card = &tree["children"][0];
             assert_eq!((tree["type"].as_str(), tree["props"]["fill"].as_bool()), (Some("Bar"), Some(true)), "{tree}");

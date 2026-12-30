@@ -9,7 +9,7 @@ use wings_plugin::{
     local_time::local,
     markdown::markdown,
     pace,
-    session_provider::{self as wire, TaskStatus},
+    session_provider::{self as wire},
     ui::{
         Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, menu_heading, menu_separator, muted,
         notice, row, rows_card, select, slot, spinner, stack, text, text_input,
@@ -99,7 +99,7 @@ fn budget(c: &Chat) -> usize {
     PAGE_NODES.saturating_sub(outside).clamp(BUDGET_LEAST, BUDGET)
 }
 
-/// How tall a panel section's list is at most, in points: about eight of a pull request's 34-point rows. Past it the list scrolls inside.
+/// How tall a panel section's list is at most, in points: about six of a pull request's two-line rows. Past it the list scrolls inside.
 pub(crate) const LIST_HEIGHT: u32 = 280;
 pub fn view() -> Vec<Node> {
     code_view::start_page();
@@ -125,7 +125,7 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         Some(body) => body,
         None => conversation_column(c),
     };
-    // The conversation and the message box. The pane (Changes, Tasks, the dock's terminals and browser) docks beside
+    // The conversation and the message box. The pane (Blocked, a review, the dock's terminals and browser) docks beside
     // them and never covers them; where the page has no room for both it takes the page's place. The usage popover floats
     // over all of it, under the header.
     let pane = if full.is_some() { None } else { crate::pane::panel(c) };
@@ -197,14 +197,14 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
     page.child(body)
 }
 
-/// The conversation, with the prompt rail's marks over it. Flush, so the conversation scrolls on its own and the checklist
-/// and the message box stay at the foot.
+/// The conversation, with the prompt rail's marks over it. Flush, so the conversation scrolls on its own and the message
+/// box stays at the foot.
 fn conversation_column(c: &Chat) -> Node {
     let (body, built, last) = conversation(c);
     // The prompt rail sits over them against the column's left, where the app has room for it.
     let rail = crate::rail::Rail::of(&c.session.items, &built, crate::rail::state_at());
     let body = crate::rail::watch(body, &rail, last);
-    // The rail goes down to the checklist and the message box, not past them: it is laid over the conversation alone.
+    // The rail goes down to the message box, not past it: it is laid over the conversation alone.
     let marks = crate::rail::marks(c, &rail);
     let body = stack().prop("fill", true).prop("gap", "none").child(body).key("conversation");
     let conversation = stack().prop("fill", true).prop("gap", "none").children(marks).child(body).maybe(latest(c));
@@ -315,7 +315,7 @@ fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, rin
         .maybe(crate::claude_version::pill(true, crate::fork_view::busy(c), c.session.options.version.as_deref()))
         .maybe(crate::mods_view::status_chip(c, drops >= 1))
         .maybe(remote_button(c))
-        // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
+        // What changed, the checklist and the helpers, each going to its own; then the account's ring with the context use.
         .maybe(strip)
         .maybe(between.then(hairline))
         .maybe(switcher)
@@ -556,7 +556,9 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
         let live = crate::edits_view::prose_in("live", &c.session.live, c);
         let live = if live.count() > BUDGET / 4 { long_text(&c.session.live, text) } else { live };
         nodes.push(live.key("live"));
-    } else if c.session.thinking || (c.session.working && !asking(c)) {
+    }
+    nodes.extend(crate::checklist::under_latest(c));
+    if c.session.live.is_empty() && (c.session.thinking || (c.session.working && !asking(c))) {
         // The app adds how long it has been and counts it up: "Calling wings · 16s".
         // The helpers are listed in the strip over the message box, which also has the Stop.
         let status = {
@@ -706,7 +708,7 @@ fn said_to_claude(row: &Row) -> bool {
 
 /// A row a turn starts after: a message Claude answers, how the turn before it ended, or a line across the conversation (a
 /// scheduled run, a compaction).
-fn turn_edge(row: &Row) -> bool {
+pub(crate) fn turn_edge(row: &Row) -> bool {
     said_to_claude(row) || matches!(row, Row::Worked(..) | Row::Stopped | Row::Divider(_))
 }
 
@@ -779,6 +781,11 @@ fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
         Some(Row::Worked(ms, spend)) => crate::spend::worked(&took(ms), &spend, c.session.meter.per_token),
         _ => ("Worked".to_owned(), None),
     };
+    let tasks = crate::checklist::done_in(c, work);
+    let said = match tasks {
+        Some(tasks) => format!("{said} · {} done", plural(crate::checklist::count(tasks).0, "task")),
+        None => said,
+    };
     let words = text(said).prop("tone", "muted").prop("truncate", true);
     let words = match hover {
         Some(hover) => words.prop("title", hover),
@@ -791,7 +798,12 @@ fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
         .child(words)
         .child(icon(24, 2.0, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 14).prop("tone", "muted"));
     let key = work_key(c, work);
-    list_button([head], { let key = key.clone(); move || chat::toggle_work(&key) }).prop("title", if open { "Hide the work" } else { "Show the work" }).key(key)
+    let line = list_button([head], { let key = key.clone(); move || chat::toggle_work(&key) }).prop("title", if open { "Hide the work" } else { "Show the work" });
+    match tasks.filter(|_| open) {
+        Some(tasks) => stack().prop("gap", "xs").child(line).child(crate::checklist::done_rows(c, tasks)),
+        None => line,
+    }
+    .key(key)
 }
 
 /// The blocks of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`, newest first, and
@@ -1422,7 +1434,7 @@ fn describe(tools: &[&Tool], session: &Session) -> String {
         .iter()
         .filter_map(|(names, verb, noun)| {
             let n = tools.iter().filter(|tool| names.contains(&tool.name.as_str())).count();
-            // The checklist shows above the message box: how often it changed says nothing.
+            // The checklist shows under the latest message: how often it changed says nothing.
             // A call that has no result yet still runs: "Running 2 commands" when all do, "2 commands · 1 running" (the total
             // first, then how many of them run) when some are done, so the count never says ran for one that still runs.
             let running = if *verb == "Ran" { tools.iter().filter(|tool| names.contains(&tool.name.as_str()) && session.runs(tool)).count() } else { 0 };
@@ -1655,53 +1667,6 @@ fn body(tool: &Tool, output: Option<(&str, bool)>, ran: Option<u64>, look: crate
         }
         _ => body,
     }
-}
-
-/// The most checklist lines shown at once.
-const TODOS_SHOWN: usize = 12;
-
-/// Claude's checklist, a raised card at the top of the message box's own column, so it keeps the gap the queue card and the
-/// box have between them: how many are done, folded to that line when you fold it.
-fn todo_card(c: &Chat) -> Option<Node> {
-    let todos = &c.session.conversation.tasks;
-    if todos.is_empty() {
-        return None;
-    }
-    let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
-    let folded = c.todos_folded;
-    let working = c.session.working;
-    let active = todos.iter().find(|todo| todo.status == TaskStatus::Running);
-    // Its count on the left, what is under way beside it once folded, and Hide or Show on the right.
-    let mut head = row().prop("gap", "s").prop("align", "center").child(text(format!("{done} of {} done", todos.len())).prop("weight", "medium"));
-    let doing = active.filter(|_| folded).map(|todo| text(running_words(todo)).prop("tone", "muted").prop("size", "small").prop("truncate", true).prop("shimmer", working));
-    head = head.child(stack().prop("grow", true).maybe(doing));
-    head = head.child(button(if folded { "Show" } else { "Hide" }, "ghost", false, chat::toggle_todos).prop("size", "sm"));
-    let mut list = card().prop("variant", "raised").child(head);
-    if !folded {
-        // A long list shows what is left first; the header still counts what is done.
-        let shown: Vec<&wire::Task> = if todos.len() > TODOS_SHOWN { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
-        let rows = shown.iter().take(TODOS_SHOWN).map(|todo| todo_line(todo, working));
-        let more = (shown.len() > TODOS_SHOWN).then(|| muted(format!("{} more", plural(shown.len() - TODOS_SHOWN, "item"))));
-        list = list.child(stack().prop("gap", "none").children(rows).maybe(more));
-    }
-    Some(list.key("todos"))
-}
-
-/// One checklist line: done is muted with a check, the one in progress shimmers while Claude works.
-pub(crate) fn todo_line(todo: &wire::Task, working: bool) -> Node {
-    let line = row().prop("gap", "s").prop("align", "baseline").key(todo.id.as_str());
-    match todo.status {
-        TaskStatus::Done => line.child(text("✓").prop("tone", "success").prop("size", "small")).child(muted(todo.text.as_str()).prop("size", "small")),
-        TaskStatus::Running => line.child(text("●").prop("tone", "info").prop("size", "small")).child(text(running_words(todo)).prop("size", "small").prop("weight", "medium").prop("shimmer", working)),
-        TaskStatus::Pending => line.child(muted("○").prop("size", "small")).child(text(todo.text.as_str()).prop("size", "small")),
-        // Claude Code drops a task rather than cancel it; another agent's cancelled one is muted, with a cross.
-        TaskStatus::Cancelled => line.child(muted("✕").prop("size", "small")).child(muted(todo.text.as_str()).prop("size", "small")),
-    }
-}
-
-/// What a checklist line reads as while it runs: its own wording for that, else its text.
-fn running_words(todo: &wire::Task) -> &str {
-    todo.active.as_deref().unwrap_or(&todo.text)
 }
 
 /// What Claude thought, as a call's row among the calls around it: a bulb, "Thought", its first line, how long it took and a
@@ -2717,10 +2682,9 @@ fn account_menu(c: &Chat) -> Option<Node> {
     let title = format!("Claude account: {shown}. Pick another to start a new chat under it");
     let glyph = icon(24, 2.0, &ACCOUNT).prop("size", 16);
     let trigger = Node::new("Button").prop("variant", "ghost").prop("label", "Claude account").prop("title", title.as_str());
-    // A pill with the account's name, which the person picks by. Only the glyph where the header has no room for it: the
-    // a tab too narrow to set the chat beside the panel (`inset`), where the chat's
-    // name was cut to a few letters. The name is in the tooltip then.
-    let trigger = match c.narrow == Some(true) && !c.inset {
+    // A pill with the account's name, which the person picks by. Only the glyph in a narrow tab, whose header has no room
+    // for it: the chat's name was cut to a few letters. The name is in the tooltip then.
+    let trigger = match c.narrow == Some(true) {
         true => trigger.prop("size", "icon-sm").child(glyph),
         false => trigger.prop("size", "sm").child(glyph).child(text(shown.as_str()).prop("truncate", true)),
     };

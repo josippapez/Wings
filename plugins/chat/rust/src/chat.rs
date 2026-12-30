@@ -108,8 +108,10 @@ pub struct Chat {
     pub issues: crate::issues::Issues,
     /// What you have picked and typed on the cards that wait for an answer, by request.
     pub drafts: HashMap<String, Draft>,
-    /// The checklist above the message box is folded to its summary line.
+    /// You folded the checklist while Claude worked on it.
     pub todos_folded: bool,
+    /// You opened the checklist while no turn was at work on it: what it last changed after, so it folds again once it changes.
+    pub todos_opened: Option<String>,
     /// What Claude is doing, for the status line, and since when (ms).
     pub doing: (String, u64),
     /// The background task whose output is open in a dialog, by its id.
@@ -153,9 +155,9 @@ pub struct Chat {
     /// too (`view::head_at`), as the page's splits say: None until they have measured. Between them the header drops its
     /// least needed words first, and only below both does the strip keep to icons.
     pub head_narrow: [Option<bool>; 2],
-    /// In a narrow tab, whether the tab has room for the open panel beside a readable column (`view::INSET_BELOW`): the
-    /// conversation and the message box then sit left of the panel instead of under it.
-    pub inset: bool,
+    /// Whether the page has room for the pane, the conversation and the place card side by side, as the page's split says
+    /// (`ring::floating`).
+    pub card_fits: bool,
     /// Your choice for every chat of showing diffs side by side (`prefs::diff_split`). A narrow tab keeps one column.
     pub diff_split: bool,
     /// Your choice for every chat of wrapping a reply's long code lines (`prefs::wrap_code`).
@@ -316,6 +318,7 @@ thread_local! {
         issues: Default::default(),
         drafts: HashMap::new(),
         todos_folded: false,
+        todos_opened: None,
         doing: (String::new(), 0),
         task: None,
         dirs: Vec::new(),
@@ -335,7 +338,7 @@ thread_local! {
         forked_from: None,
         narrow: None,
         head_narrow: [None; 2],
-        inset: false,
+        card_fits: false,
         diff_split: false,
         wrap_code: false,
         panel_closed: Vec::new(),
@@ -2904,11 +2907,11 @@ pub fn toggle_output(id: &str) {
 }
 
 /// The page's outer split says whether the page is narrower than `view::head_full`, so the header and the composer's buttons
-/// keep to icons, and whether it has room to set the conversation in beside the panel (`inset`, only while it asked).
-pub fn set_narrow(narrow: bool, inset: bool) {
+/// keep to icons, and whether the place card fits beside the pane (`card_fits`).
+pub fn set_narrow(narrow: bool, card_fits: bool) {
     with(|c| {
         c.narrow = Some(narrow);
-        c.inset = inset;
+        c.card_fits = card_fits;
     });
 }
 
@@ -2964,10 +2967,6 @@ pub fn restore(how: Restore) {
 
 pub fn close_rewind() {
     with(|c| c.session.rewind = None);
-}
-
-pub fn toggle_todos() {
-    with(|c| c.todos_folded = !c.todos_folded);
 }
 
 /// A panel section's fold was clicked: kept for every chat and every restart.

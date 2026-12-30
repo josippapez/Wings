@@ -85,6 +85,12 @@ impl Session {
         let first = self.items.len();
         self.hear_events(line, events);
         self.hearing = false;
+        // A transcript's line says when it was written; a live one is written now.
+        #[cfg(any(feature = "chat", test))]
+        if self.checklist.take_changed() {
+            let written = line["timestamp"].as_str().and_then(wings_plugin::format::parse_time);
+            self.checklist.time(&self.conversation.tasks, written.map_or(self.now, |ms| ms as u64));
+        }
         // A call auto mode blocked, run again (an agent retries one the classifier couldn't judge), was retried without you.
         if self.blocked.iter().any(crate::blocked::Blocked::waits) {
             for item in self.items.get(first..).unwrap_or_default() {
