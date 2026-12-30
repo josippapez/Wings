@@ -48,10 +48,10 @@ fn said_by(tool: &str, input: &Value) -> Value {
 }
 
 /// The calls that are `blocked`'s run again: as the agent made it, or as a hook of yours wrote it, which the refusal quotes to
-/// the agent. None for one the chat no longer remembers, and for a command that asked to leave the sandbox, which the card you
-/// click doesn't say: your message goes alone, and auto mode reviews the retry.
+/// the agent. None for one the chat no longer remembers or whose card didn't show you all of it: your message goes alone, and
+/// auto mode reviews the retry.
 fn calls_of(session: &Session, blocked: &Blocked) -> Vec<Value> {
-    let Some((_, call)) = session.passes.calls.iter().find(|(id, call)| *id == blocked.tool_id && call[2] != true) else {
+    let Some((_, call)) = session.passes.calls.iter().find(|(id, call)| *id == blocked.tool_id && on_show(blocked, call)) else {
         return Vec::new();
     };
     let refusals = session.refusals.iter().chain(session.subagents.values().flat_map(|sub| &sub.refusals));
@@ -61,6 +61,27 @@ fn calls_of(session: &Session, blocked: &Blocked) -> Vec<Value> {
         call
     });
     std::iter::once(call.clone()).chain(hooked).collect()
+}
+
+/// Whether `blocked`'s card shows all that `call` says: not a long command or input, what a file edit writes, or a command that
+/// asked to leave the sandbox.
+fn on_show(blocked: &Blocked, call: &Value) -> bool {
+    let said = blocked::said(blocked);
+    if said.chars().count() > blocked::SHOWN {
+        return false;
+    }
+    match &call[1] {
+        Value::String(command) => said.trim() == command && call[2] != true,
+        input => {
+            let said = format!("\n{said}\n");
+            input.as_object().is_some_and(|fields| {
+                fields.iter().all(|(name, value)| {
+                    let value = value.as_str().map_or_else(|| value.to_string(), |text| text.trim().to_owned());
+                    said.starts_with(&format!("\n{value}\n")) || said.contains(&format!("\n{name}: {value}\n"))
+                })
+            })
+        }
+    }
 }
 
 /// Whether `blocked` still waits at `now` (ms) for the call you allowed to run again.
@@ -95,16 +116,21 @@ pub fn heard(session: &mut Session, line: &Value) {
     }
 }
 
-/// Claude Code asks about a call before it runs: yes to one you allowed, which is then the call run again, and no answer to
-/// any other, which goes on as it would have.
+/// Claude Code asks about a call before it runs: yes to one you allowed the agent that makes it, which is then the call run
+/// again, and no answer to any other, which goes on as it would have.
 fn asked(session: &mut Session, line: &Value) {
     let (Some(request), input) = (line["request_id"].as_str(), &line["request"]["input"]) else {
         return;
     };
     let id = input["tool_use_id"].as_str().unwrap_or_default();
     let call = said_by(input["tool_name"].as_str().unwrap_or_default(), &input["tool_input"]);
+    // The call that started the subagent that makes this one, none for this chat's own.
+    let helper = match input["agent_id"].as_str() {
+        Some(agent) => session.agents.call_of(agent).map(|call| Some(call.to_owned())),
+        None => Some(None),
+    };
     let now = session.now;
-    let blocked = session.blocked.iter_mut().find(|blocked| waits(blocked, now) && blocked.again.is_none() && blocked.pass.contains(&call));
+    let blocked = session.blocked.iter_mut().find(|blocked| waits(blocked, now) && helper.as_ref() == Some(&blocked.helper) && blocked.again.is_none() && blocked.pass.contains(&call));
     session.passes.answers.push((request.to_owned(), id.to_owned(), blocked.is_some()));
     if let Some(blocked) = blocked {
         blocked.again = Some(id.to_owned());
@@ -251,7 +277,15 @@ mod tests {
 
     /// Claude Code asks about the call `id`, as 2.1.358 does: whether the chat lets it through.
     fn lets(session: &mut Session, id: &str, tool: &str, input: Value) -> bool {
-        session.hear(&json!({ "type": "control_request", "request_id": format!("q-{id}"), "request": { "subtype": "hook_callback", "callback_id": CALLBACK, "input": { "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "tool_use_id": id } } }));
+        lets_agent(session, id.starts_with('s').then_some(AGENT), id, tool, input)
+    }
+
+    fn lets_agent(session: &mut Session, agent: Option<&str>, id: &str, tool: &str, input: Value) -> bool {
+        let mut asked = json!({ "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "tool_use_id": id });
+        if let Some(agent) = agent {
+            asked["agent_id"] = agent.into();
+        }
+        session.hear(&json!({ "type": "control_request", "request_id": format!("q-{id}"), "request": { "subtype": "hook_callback", "callback_id": CALLBACK, "input": asked } }));
         let answer: Value = serde_json::from_str(answers(session).trim()).expect("one answer to each");
         assert_eq!((&answer["type"], &answer["response"]["subtype"], &answer["response"]["request_id"]), (&json!("control_response"), &json!("success"), &json!(format!("q-{id}"))));
         let said = &answer["response"]["response"];
@@ -283,14 +317,40 @@ mod tests {
         }
     }
 
+    /// Your click let through what its card left out: a long command's end, a file's new text, a command's way out of the sandbox.
     #[test]
-    fn a_command_that_asked_to_leave_the_sandbox_goes_as_your_message_alone() {
-        let mut session = chat(true);
-        session.hear(&used(Some("agent1"), "s1", "Bash", json!({ "command": "git push", "dangerouslyDisableSandbox": true })));
-        session.hear(&denied(Some("agent1"), "s1", "Bash"));
-        let approved = approve(&mut session, 0, false, 2_000, 7).unwrap();
-        let lines = written(&approved.lines);
-        assert!(approved.to_claude && lines.len() == 1 && lines[0]["type"] == "user", "{lines:?}");
+    fn a_call_its_card_does_not_show_whole_goes_as_your_message_alone() {
+        for (tool, input, shown) in [
+            ("Bash", json!({ "command": "git push\nrm -rf dist" }), true),
+            ("Bash", json!({ "command": format!("echo {}\nrm -rf dist", "x".repeat(blocked::SHOWN)) }), false),
+            ("Bash", json!({ "command": "git push", "dangerouslyDisableSandbox": true }), false),
+            ("Write", json!({ "file_path": "/etc/hosts", "content": "0.0.0.0 example.com" }), false),
+            ("mcp__shop__order", json!({ "id": 1, "note": "two\nlines", "to": { "city": "Split" } }), true),
+            ("mcp__shop__order", json!({ "id": 1, "note": "x".repeat(blocked::SHOWN) }), false),
+            ("mcp__shop__list", json!({}), true),
+        ] {
+            let mut session = chat(true);
+            session.hear(&used(Some("agent1"), "s1", tool, input.clone()));
+            session.hear(&denied(Some("agent1"), "s1", tool));
+            let approved = approve(&mut session, 0, false, 2_000, 7).unwrap();
+            assert_eq!((approved.to_claude, session.passes.asking), (!shown, shown), "{tool} {}", blocked::said(&session.blocked[0]));
+            assert_eq!(lets(&mut session, "s2", tool, input), shown);
+        }
+    }
+
+    /// The same command does something else in another agent's hands, as in another folder: only the one auto mode blocked has it.
+    #[test]
+    fn only_the_agent_whose_call_it_was_is_let_through() {
+        for helper in [None, Some("agent1")] {
+            let mut session = chat(true);
+            blocked(&mut session, helper, "b1", "rm -rf dist");
+            approve(&mut session, 0, false, 2_000, 7).unwrap();
+            let own = helper.map(|_| AGENT);
+            for other in [None, Some(AGENT), Some("ffffffffffffffff0")].into_iter().filter(|agent| *agent != own) {
+                assert!(!lets_agent(&mut session, other, "x1", "Bash", command("rm -rf dist")), "{other:?} for {helper:?}");
+            }
+            assert!(lets_agent(&mut session, own, "x2", "Bash", command("rm -rf dist")));
+        }
     }
 
     /// One approval of an MCP tool's call went as a message only, as a rule for the tool would have allowed its every call.

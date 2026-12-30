@@ -2,6 +2,7 @@
 //! against a fake app and the manifest they declare, so a call a plugin makes meets the permission its manifest grants.
 
 mod chat;
+mod claude_code;
 mod dev_servers_share;
 mod disk;
 mod hud;

@@ -1741,13 +1741,14 @@ esac"##,
         lines.push(json!({ "type": "control_request", "request_id": "hq1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "hc6", "input": { "command": "make deploy-preview", "description": "Deploy the preview" } } }));
         lines
     });
-    // Six helpers that each wait on a blocked command: their cards scroll in the strip, and the message box stays in view.
+    // Six helpers that each wait on a blocked command: their cards scroll in the strip, and the message box stays in view. The last
+    // one's command has three lines, which its card shows whole.
     let helpers_blocked = opened({
         let mut lines = vec![init.clone(), user("Survey every module of the cart."), turn_start.clone(), text("Seven helpers go through the modules.")];
         for (i, title) in ["Survey the cart module", "Survey the checkout module", "Survey the discount module", "Survey the tax module", "Survey the shipping module", "Survey the stock module"].into_iter().enumerate() {
             let (id, call) = (format!("hb{i}"), format!("hbc{i}"));
             lines.push(tool(&id, "Agent", json!({ "description": title, "subagent_type": "Explore", "prompt": "Survey." })));
-            lines.push(within(&id, haiku(json!([{ "type": "tool_use", "id": call, "name": "Bash", "input": { "command": format!("cd src/modules && cat part{i}/README.md; ls part{i}/tests | head -40") } }]))));
+            lines.push(within(&id, haiku(json!([{ "type": "tool_use", "id": call, "name": "Bash", "input": { "command": if i == 5 { "cd src/modules\ncat part5/README.md\nls part5/tests | head -40".to_owned() } else { format!("cd src/modules && cat part{i}/README.md; ls part{i}/tests | head -40") } } }]))));
             lines.push(within(&id, output(&call, "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Unrequested Process]. If you have other tasks that don't depend on this action, continue working on those.", true)));
         }
         lines.push(tool("hb9", "Agent", json!({ "description": "Survey the refund module", "subagent_type": "Explore", "prompt": "Survey." })));

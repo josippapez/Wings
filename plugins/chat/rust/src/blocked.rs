@@ -251,7 +251,8 @@ pub fn keep(session: &mut Session, blocked: Blocked) {
     session.blocked.push(blocked);
 }
 
-/// The message that approves `tool`'s call, naming what makes it what it is: the whole command, or the file or address.
+/// The message that approves `tool`'s call, naming what makes it what it is: the whole command, or the call's whole input but
+/// what a file edit writes.
 /// What Claude wrote goes out in your name, so it sits in a fence longer than any run of backticks in it, where it can't
 /// close the fence and add words of its own.
 pub fn approval(tool: &Tool) -> String {
@@ -262,13 +263,28 @@ pub fn approval(tool: &Tool) -> String {
 fn approval_in(tool: &Tool, agent: Option<&str>) -> String {
     let by = agent.map(|agent| format!(" in the subagent “{agent}”")).unwrap_or_default();
     let (what, said) = match &tool.detail {
-        Detail::Command(command) => (format!("this command{by}"), command.as_str()),
-        _ if tool.summary.is_empty() => return format!("{}the {} call{by}. {}", APPROVED.0, tool.name, APPROVED.1),
-        _ => (format!("this {} call{by}", tool.name), tool.summary.as_str()),
+        Detail::Command(command) => (format!("this command{by}"), command.clone()),
+        _ => {
+            let named = if tool.input.whole.is_empty() { &tool.summary } else { &tool.input.whole };
+            let fields = tool.input.fields.iter().map(|(name, value)| format!("{name}: {}", value.trim()));
+            let said = Some(named.clone()).filter(|named| !named.is_empty()).into_iter().chain(fields).collect::<Vec<_>>().join("\n");
+            if said.is_empty() {
+                return format!("{}the {} call{by}. {}", APPROVED.0, tool.name, APPROVED.1);
+            }
+            (format!("this {} call{by}", tool.name), said)
+        }
     };
     let fence = "`".repeat(said.split(|ch| ch != '`').map(str::len).max().unwrap_or(0).max(2) + 1);
     format!("{}{what}:\n\n{fence}\n{said}\n{fence}\n\n{}", APPROVED.0, APPROVED.1)
 }
+
+/// What `blocked`'s call says, as your approval names it and its card shows it, up to `SHOWN` of it.
+pub fn said(blocked: &Blocked) -> String {
+    allowed(&blocked.approval).map(|(_, said)| said).unwrap_or_default()
+}
+
+/// The most of a call its card shows (characters). Your click lets through only one it shows whole (`pass.rs`).
+pub const SHOWN: usize = 2_000;
 
 /// `blocked`'s approval as the subagent that made the call reads it once the call is let through: in other words
 /// (`LET_THROUGH`), and without its own name.
@@ -455,14 +471,24 @@ pub fn waiting(c: &Chat) -> usize {
 }
 
 #[cfg(feature = "chat")]
+/// `blocked`'s call in a box, where its one line leaves some of it out: what you allow is all on show. Without a box that line
+/// wraps, never cut to fit.
+fn whole(blocked: &Blocked) -> Option<Node> {
+    let said = said(blocked);
+    let line = blocked.summary.split_once(' ').map_or("", |(_, line)| line);
+    (!said.is_empty() && said != line).then(|| crate::view::inset(text(wings_plugin::format::truncate(&said, SHOWN)).prop("mono", true).prop("size", "small").prop("grow", true)))
+}
+
+#[cfg(feature = "chat")]
 /// What block `at`'s card is made of: the call, the lines under it and the buttons that dismiss it, save a rule for it or
 /// allow it and retry.
 fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
     let said = blocked.summary.strip_prefix("Bash ").or_else(|| blocked.summary.strip_prefix("PowerShell ")).unwrap_or(&blocked.summary);
-    let call = text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone());
+    let whole = whole(blocked);
+    let call = text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", whole.is_some()).prop("title", blocked.summary.clone());
     let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
     let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
-    let lines = [Some(muted(why.to_owned()).prop("size", "small")), by, rule_line(blocked), refusal(blocked)].into_iter().flatten().collect();
+    let lines = [whole, Some(muted(why.to_owned()).prop("size", "small")), by, rule_line(blocked), refusal(blocked)].into_iter().flatten().collect();
     let always = blocked.rule.as_ref().map(|rule| {
         button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
     });
@@ -486,10 +512,6 @@ pub fn framed_card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
 }
 
 #[cfg(feature = "chat")]
-/// The most of a call the foot's prompt shows: a command past it is cut, and the approval still names it whole.
-const FOOT_CALL: usize = 2_000;
-
-#[cfg(feature = "chat")]
 /// This chat's own blocks that wait for you, the newest first, by where they are kept. A helper's waits in the Helpers strip.
 fn at_foot(c: &Chat) -> Vec<usize> {
     c.session.blocked.iter().enumerate().rev().filter(|(_, blocked)| blocked.helper.is_none() && blocked.waits()).map(|(at, _)| at).collect()
@@ -505,8 +527,8 @@ pub fn foot(c: &Chat) -> Option<Node> {
     let at = *waiting.get(step)?;
     let blocked = &c.session.blocked[at];
     let title = title(blocked);
-    let (_, said) = allowed(&blocked.approval).unwrap_or_default();
-    let said = if said.is_empty() { blocked.summary.clone() } else { wings_plugin::format::truncate(&said, FOOT_CALL) };
+    let said = said(blocked);
+    let said = if said.is_empty() { blocked.summary.clone() } else { wings_plugin::format::truncate(&said, SHOWN) };
     let call = crate::view::inset(text(said).prop("mono", true).prop("size", "small").prop("grow", true).prop("title", blocked.summary.clone()));
     let why = blocked.notice.split_once(": ").map(|(_, why)| muted(why.to_owned()).prop("size", "small"));
     let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
@@ -560,13 +582,14 @@ pub fn foot(c: &Chat) -> Option<Node> {
 /// it off the list.
 pub fn rows(c: &Chat) -> Vec<Node> {
     listed(&c.session, host::now() as u64).into_iter().rev().map(|(at, blocked)| {
-        let said = text(blocked.summary.clone()).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", format!("{}\n{}", blocked.summary, blocked.notice));
+        let whole = whole(blocked).filter(|_| blocked.allowed.is_none());
+        let said = text(blocked.summary.clone()).prop("size", "small").prop("truncate", whole.is_some() || blocked.allowed.is_some()).prop("grow", true).prop("title", format!("{}\n{}", blocked.summary, blocked.notice));
         // A subagent's block says whose it is, on a line under.
         let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
         // Two buttons beside the call left its name a letter wide: they go on a line of their own under it.
         let two = blocked.rule.is_some() && blocked.allowed.is_none();
         let head = row().prop("gap", "s").prop("align", "center").child(said).maybe((!two).then(|| action(at, blocked))).maybe(blocked.allowed.is_none().then(|| dismiss(at)));
-        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(by).maybe(rule_line(blocked)).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
+        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(whole).maybe(by).maybe(rule_line(blocked)).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
     }).collect()
 }
 
@@ -681,6 +704,25 @@ mod tests {
             let button = tree.as_array().unwrap().iter().find_map(|node| find(node, label)).unwrap_or_else(|| panic!("no {label} in {tree}"));
             assert!(handlers.call(button["props"]["onClick"].as_str().unwrap(), &json!({})));
             task::block_on(async {});
+        }
+
+        /// A long command was cut to fit its card's one line, with its end only in the tooltip, and your click let all of it run.
+        #[test]
+        fn a_card_and_a_row_show_the_whole_call_and_never_cut_it_to_fit() {
+            fn shows(node: &Value, said: &str) -> bool {
+                let children = || node["children"].as_array().into_iter().flatten();
+                node["type"] == "Text" && node["props"]["truncate"] != true && children().any(|child| child["text"].as_str().is_some_and(|text| text.ends_with(said))) || children().any(|child| shows(child, said))
+            }
+            blocked(0, "");
+            for command in [format!("container run {}&& rm -rf dist", "--env NAME=value ".repeat(20)), "git push\nrm -rf dist".to_owned()] {
+                let first = command.lines().next().unwrap().to_owned();
+                let bash = tool("Bash", &first, Detail::Command(command.clone()));
+                chat::with(|c| c.session.blocked = vec![of_subagent("n", &bash, "Probe", 1)]);
+                let drawn = chat::with(|c| [rows(c), vec![framed_card_of(0, &c.session.blocked[0], "card")]].map(|nodes| ui::export(nodes).0));
+                for tree in drawn {
+                    assert!(tree.as_array().unwrap().iter().any(|node| shows(node, &command)), "{command}: {tree}");
+                }
+            }
         }
 
         #[test]

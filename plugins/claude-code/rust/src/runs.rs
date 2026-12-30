@@ -39,6 +39,9 @@ const MAX_FRAMES: usize = 20_000;
 /// The lines kept for a chat that hasn't acknowledged them. Past this the oldest go, as a chat that is this far behind
 /// reads its session's transcript instead.
 const MAX_LINES: usize = 20_000;
+/// The most frames on their way to Wings at once. Wings stops a frame that makes a call while 4,096 of its calls are
+/// unanswered, and the answers wait behind the lines it replays after a restart: a long turn's stopped this main.
+const FRAMES_OUT: usize = 1_000;
 /// How long a program no chat page follows goes on before it is stopped: long enough for the page that opens in place of
 /// a closed one after an update of the chat to follow it again.
 const RELEASE_GRACE_MS: u32 = 60_000;
@@ -104,6 +107,9 @@ impl Run {
 thread_local! {
     static RUNS: RefCell<HashMap<String, Run>> = RefCell::new(HashMap::new());
     static MINTED: Cell<u64> = const { Cell::new(0) };
+    /// The frames waiting for room among the `FRAMES_OUT`, oldest first, and how many are on their way.
+    static WAITING: RefCell<VecDeque<Value>> = const { RefCell::new(VecDeque::new()) };
+    static OUT: Cell<usize> = const { Cell::new(0) };
     /// While this main takes over the programs the main before it left, the calls waiting for that: a chat that asked for
     /// its run in that moment heard it wasn't running, started Claude Code again and was refused.
     static ADOPTING: RefCell<Option<Vec<task::Sender<()>>>> = const { RefCell::new(None) };
@@ -311,7 +317,22 @@ fn emit(key: &str, mut frame: Value) {
             }
         }
     });
-    drop(send_frame(&frame));
+    WAITING.with(|waiting| waiting.borrow_mut().push_back(frame));
+    send_waiting();
+}
+
+/// Sends the frames that wait, in order, as far as there is room: each answer makes room for the next.
+fn send_waiting() {
+    while OUT.get() < FRAMES_OUT {
+        let Some(frame) = WAITING.with(|waiting| waiting.borrow_mut().pop_front()) else { return };
+        OUT.set(OUT.get() + 1);
+        let sent = send_frame(&frame);
+        task::spawn(async move {
+            let _ = sent.await;
+            OUT.set(OUT.get() - 1);
+            send_waiting();
+        });
+    }
 }
 
 /// Tells the chat how the program ended, and forgets it.
@@ -533,6 +554,24 @@ mod tests {
     /// The `x.claude.*` frames, the lines and the end.
     fn claude_frames(calls: &Calls) -> Vec<Value> {
         frames(calls).into_iter().filter(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("x.claude."))).collect()
+    }
+
+    /// Wings replays a long turn's lines faster than it answers, and stopped this main at 4,096 unanswered calls.
+    #[test]
+    fn a_long_replay_waits_for_answers_and_sends_every_line_in_order() {
+        let calls = record(Value::Null);
+        let key = started("");
+        block_on(async {});
+        let before = frames(&calls).len();
+        for n in 0..5_000 {
+            heard(&key, &json!({ "type": "stream_event", "n": n }));
+        }
+        assert_eq!(frames(&calls).len() - before, FRAMES_OUT);
+        block_on(async {});
+        let lines: Vec<u64> = claude_frames(&calls).iter().map(|frame| frame["n"].as_u64().unwrap()).collect();
+        assert_eq!(lines, (0..5_000).collect::<Vec<_>>());
+        let seqs: Vec<u64> = frames(&calls).iter().map(|frame| frame["seq"].as_u64().unwrap()).collect();
+        assert!(seqs.is_sorted_by(|a, b| a < b), "in the order they were made");
     }
 
     #[test]
