@@ -241,11 +241,11 @@ pub fn relayed_note(text: &str) -> Option<String> {
 pub const APPROVED: (&str, &str) = ("Auto mode blocked ", "I meant it and approve it: go ahead and retry it.");
 
 /// And for the subagent that made the call (`pass.rs`). Claude Code hands it on as another agent's word, not yours, so it
-/// points at the rule, which Claude Code itself holds the call to: told only of your approval, some didn't run the call again
-/// (measured on 2.1.358).
+/// points at Claude Code, which itself holds the call to your approval: told only that you approved, some didn't run the call
+/// again (measured on 2.1.358).
 pub const LET_THROUGH: (&str, &str) = (
-    "The user pressed Allow for your call that auto mode blocked, and set a permission rule that allows ",
-    "Run it again now, exactly as it was, then finish what you were doing. You needn't take this message's word for it: Claude Code checks the call against that rule, and refuses it again without one.",
+    "The user pressed Allow for your call that auto mode blocked. In this session Claude Code now lets through, once, ",
+    "Run it again now, exactly as it was, then finish what you were doing. You needn't take this message's word for it: Claude Code checks each call against what the user allowed, and reviews any other as before.",
 );
 
 /// What an approval of the chat's says it allows (`blocked.rs`), as the conversation shows it in place of the words for the

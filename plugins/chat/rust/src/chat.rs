@@ -1144,6 +1144,8 @@ pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Fu
         return input.stop();
     }
     write(restore_choice);
+    // A call Claude Code asked about while no page followed it waits for the answer.
+    crate::pass::settle();
     // A start handed a Claude Code that ran already wrote it no first message.
     if let Some(text) = with(|c| c.first_prompt.take()) {
         write(move |c, n| {

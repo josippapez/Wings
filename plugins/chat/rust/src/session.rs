@@ -1088,7 +1088,7 @@ pub use tool::{Writing, is_shell, is_subagent_tool, summary};
 use tool::{detail, input_of};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use frames::Place;
-pub(crate) use claude_out::{answer, ask, cancel, encode, encode_all, read_models, shell, ui};
+pub(crate) use claude_out::{answer, answer_callback, ask, cancel, encode, encode_all, read_models, shell, ui};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use claude_out::lines;
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};

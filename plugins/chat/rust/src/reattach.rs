@@ -87,8 +87,8 @@ pub struct Note {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub cost: f64,
-    /// The rules Claude Code holds for what you allowed (`pass.rs`): the page that takes it over has them taken away.
-    pub passes: Vec<String>,
+    /// Claude Code asks before each call, for one you allowed (`pass.rs`): the page that takes it over has it stop.
+    pub asking: bool,
 }
 
 impl Note {
@@ -107,7 +107,7 @@ impl Note {
             effort: text("effort"),
             mode: text("mode"),
             cost: note["cost"].as_f64().unwrap_or(0.0),
-            passes: list("passes").iter().filter_map(|rule| Some(rule.as_str()?.to_owned())).collect(),
+            asking: note["asking"] == true,
         })
     }
 
@@ -121,7 +121,7 @@ impl Note {
             "effort": self.effort,
             "mode": self.mode,
             "cost": self.cost,
-            "passes": self.passes,
+            "asking": self.asking,
         })
     }
 }
@@ -152,7 +152,7 @@ struct Sent {
     effort: Option<String>,
     mode: Option<String>,
     cost: u64,
-    passes: Vec<String>,
+    asking: bool,
     changed: u32,
 }
 
@@ -211,7 +211,7 @@ impl Track {
             effort: session.effort.clone(),
             mode: session.mode.clone(),
             cost: session.cost.to_bits(),
-            passes: session.passes.told.clone(),
+            asking: session.passes.asking,
             changed: self.changed,
         };
         if !ended && self.sent.as_ref() == Some(&sent) {
@@ -225,7 +225,7 @@ impl Track {
             effort: sent.effort.clone(),
             mode: sent.mode.clone(),
             cost: session.cost,
-            passes: sent.passes.clone(),
+            asking: sent.asking,
         };
         self.sent = Some(sent);
         Some((note.to_value(), ended.then_some(self.heard)))
@@ -272,7 +272,7 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
             session.mode.clone_from(&note.mode);
         }
         session.cost = note.cost;
-        session.passes.told.clone_from(&note.passes);
+        session.passes.asking = note.asking;
         let unread = note.queued.iter().filter(|(uuid, _)| !shown.contains(uuid.as_str()));
         session.queued = unread.map(|(uuid, text)| Queued { uuid: uuid.clone(), text: text.clone(), images: Vec::new(), relayed: false, now: false }).collect();
         track.lasting = note.lasting.iter().filter_map(|line| Some((lasting(line)?.to_owned(), line.clone()))).collect();
@@ -706,6 +706,23 @@ mod page {
             assert!(chat::with(|c| c.session.working), "the new line was heard");
         }
 
+        /// You allowed a call, and Wings restarted before it ran: Claude Code goes on asking until it is told to stop, and a call
+        /// it asked about with no page there waits, or is refused in the end. One the page before answered isn't answered twice.
+        #[test]
+        fn a_chat_that_follows_again_answers_the_call_that_waits_and_has_claude_code_stop_asking() {
+            let asked = |id: &str| json!({ "type": "control_request", "request_id": format!("q-{id}"), "request": { "subtype": "hook_callback", "callback_id": crate::pass::CALLBACK, "input": { "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } } } });
+            let ran = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "a" }] } });
+            let mut before = crate::session::Session::default();
+            before.passes.asking = true;
+            let (note, _) = super::super::Track::default().note(&before, false).unwrap();
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "claude_session": SESSION, "note": note, "heard": 5, "lines": [init(SESSION), asked("t1"), ran, asked("t2")], "args": ["-p"] }));
+            crate::link::listen();
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            let written = crate::link::testing::writes(&calls.borrow()).join("");
+            assert!(written.contains(r#""hooks":{}"#) && written.contains("q-t2") && !written.contains("q-t1"), "{written}");
+        }
+
         /// A chat that follows its Claude Code again works in the worktree Claude Code moved the session to, though the tab
         /// was saved in the folder it started in.
         #[test]
@@ -998,19 +1015,6 @@ mod tests {
         page.sync();
         let kept = page.printed[page.forgot as usize..].to_vec();
         Before { session: page.session, entries, note: page.note, kept }
-    }
-
-    /// The rules are Claude Code's to hold, so the page before's stayed for good when the chat updated before the retry.
-    #[test]
-    fn a_page_that_takes_claude_code_over_takes_away_the_rules_the_page_before_set() {
-        let mut page = Page { session: Session::default(), track: Track::default(), printed: Vec::new(), note: Value::Null, forgot: 0 };
-        page.hear(requesting());
-        page.session.passes.told = vec!["Bash(git push)".into()];
-        page.sync();
-        let mut after = Session::default();
-        rebuild(&mut after, &[], Note::read(&page.note).as_ref(), &page.printed, false);
-        let line: Value = serde_json::from_str(&crate::pass::tell(&mut after, 1, 1).expect("the rules go")).unwrap();
-        assert_eq!(line["request"]["settings"], json!({ "permissions": null }));
     }
 
     #[test]

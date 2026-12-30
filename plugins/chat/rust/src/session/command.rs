@@ -36,8 +36,6 @@ pub enum Flag {
     Ultracode(bool),
     Fast(bool),
     OutputStyle(String),
-    /// The allow rules set for this session alone, all of them: none takes them away.
-    Allow(Vec<String>),
 }
 
 /// What the chat does to an MCP server.
@@ -83,6 +81,8 @@ pub enum Request {
     DecideHeld { hold: String, deliver: bool, always: Option<Value> },
     /// Turns remote control on, under `name` when given, or off.
     Remote { on: bool, name: Option<String> },
+    /// Has the agent ask the chat before each call it makes, under this callback id, or stop asking (`pass.rs`).
+    AskBeforeCalls(Option<&'static str>),
     /// Puts the code back to before your message `uuid`, under an id of the caller's.
     UndoFiles { uuid: String },
 }

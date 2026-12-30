@@ -2402,7 +2402,6 @@ mod panes {
                 refused: None,
                 call: "Bash\ngit push origin main".into(),
                 retried: false,
-                hooked: Vec::new(),
                 pass: Vec::new(),
                 again: None,
             })

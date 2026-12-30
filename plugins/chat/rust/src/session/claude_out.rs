@@ -437,10 +437,12 @@ fn asked_of(asked: &Request) -> Value {
         Request::Flag(Flag::Ultracode(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "ultracode": on } }),
         Request::Flag(Flag::Fast(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } }),
         Request::Flag(Flag::OutputStyle(name)) => json!({ "subtype": "apply_flag_settings", "settings": { "outputStyle": name } }),
-        // `null` takes the key out of these settings again.
-        Request::Flag(Flag::Allow(rules)) => {
-            let permissions = if rules.is_empty() { Value::Null } else { json!({ "allow": rules }) };
-            json!({ "subtype": "apply_flag_settings", "settings": { "permissions": permissions } })
+        // A second `initialize` without `hooks`, as the model menu's, leaves them as they are. A call whose callback times out is
+        // refused, so it waits a day (s): Claude Code goes on while Wings is closed, and the chat answers as it opens again.
+        Request::AskBeforeCalls(callback) => {
+            let mut initialize = initialize();
+            initialize["hooks"] = callback.map_or(json!({}), |id| json!({ "PreToolUse": [{ "hookCallbackIds": [id], "timeout": 86_400 }] }));
+            initialize
         }
         Request::Server { name, act: Mcp::Toggle(on) } => json!({ "subtype": "mcp_toggle", "serverName": name, "enabled": on }),
         Request::Server { name, act: Mcp::Reconnect } => json!({ "subtype": "mcp_reconnect", "serverName": name }),
@@ -550,6 +552,12 @@ fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, check
     .into_iter()
     .chain(mode)
     .collect()
+}
+
+/// The answer to the callback `request` about a call: let through when `allowed`, or nothing said of it.
+pub(crate) fn answer_callback(request: &str, allowed: bool) -> String {
+    let response = if allowed { json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "You allowed this call in Wings" } }) } else { json!({}) };
+    answer_line(request, response)
 }
 
 /// Claude Code's answer to the question `request`.

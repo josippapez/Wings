@@ -1225,6 +1225,32 @@ fn a_chat_reopened_while_a_permission_and_a_question_wait_draws_both_and_answers
     with(|c| (c.session = crate::session::Session::default(), c.drafts.clear()));
 }
 
+/// The call waits for the chat's word, so it goes as the line is heard, once, and Claude Code stops asking when the call has run.
+#[test]
+fn a_call_you_allowed_is_let_through_as_claude_code_asks_about_it() {
+    let calls = recording();
+    host::testing::set_now(5_000.0);
+    let run = with(|c| {
+        c.session = crate::session::Session::default();
+        c.run
+    });
+    let push = |id: &str| json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "git push | cat" } }] } });
+    super::hear(run, &push("t1"));
+    super::hear(run, &json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "t1", "decision_reason_type": "classifier", "decision_reason": "No" }));
+    super::write(|c, n| crate::pass::approve(&mut c.session, 0, false, 5_000, n).map(|approved| approved.lines));
+    let sent = || written(&calls).join("");
+    assert_eq!((sent().matches("wings-pass").count(), sent().matches("permissionDecision").count()), (1, 0));
+    super::hear(run, &push("t2"));
+    super::hear(run, &json!({ "type": "control_request", "request_id": "q1", "request": { "subtype": "hook_callback", "callback_id": crate::pass::CALLBACK, "input": { "tool_name": "Bash", "tool_use_id": "t2", "tool_input": { "command": "git push | cat" } } } }));
+    assert_eq!(sent().matches(r#""permissionDecision":"allow""#).count(), 1);
+    assert!(!sent().contains(r#""hooks":{}"#), "it hasn't run yet");
+    super::hear(run, &json!({ "type": "user", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": "ok" }] } }));
+    super::hear(run, &json!({ "type": "system", "subtype": "status", "status": "requesting" }));
+    assert_eq!((sent().matches(r#""permissionDecision":"allow""#).count(), sent().matches(r#""hooks":{}"#).count()), (1, 1));
+    host::testing::set_now(0.0);
+    with(|c| c.session = crate::session::Session::default());
+}
+
 /// Each option of each request card, clicked, sends Claude Code what it sent when the cards drew from the session, and
 /// closes the request in the conversation the cards draw from.
 #[test]

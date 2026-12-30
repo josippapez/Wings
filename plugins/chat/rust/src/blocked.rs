@@ -1,8 +1,8 @@
 //! What auto mode blocked, and "Allow and retry". Claude Code answers no request that approves an entry of `/permissions`'
 //! Recently blocked tab in a session a program runs (2.1.358 says it can never be asked), so the chat does it with what it
-//! has: a rule for exactly that call, in this Claude Code alone and only until the call has run again (`pass.rs`), and word to
-//! the agent that made it. This chat's own Claude gets what the docs give the desktop app, a message that names the action and
-//! its specifics, which the classifier reads as your approval where no rule covers the call
+//! has: it lets exactly that call through, once (`pass.rs`), and tells the agent that made it. This chat's own Claude gets
+//! what the docs give the desktop app, a message that names the action and its specifics, which the classifier reads as your
+//! approval where the retry isn't the same call
 //! (https://code.claude.com/docs/en/permission-modes#approvals-you-state-in-conversation). A subagent hears it straight from
 //! the mod (`direct.rs`), and through this chat's Claude, in a message that names the subagent, where that can't be.
 
@@ -52,10 +52,8 @@ pub struct Blocked {
     pub call: String,
     /// The same call ran again after it, as an agent retries one auto mode couldn't judge: it waits for nothing any more.
     pub retried: bool,
-    /// What your hooks made of the command before auto mode judged it.
-    pub hooked: Vec<String>,
-    /// The allow rules that let the call through once you allowed it, until it has run again (`pass.rs`).
-    pub pass: Vec<String>,
+    /// The calls let through once you allowed it, until one has run (`pass.rs`).
+    pub pass: Vec<serde_json::Value>,
     /// The call that runs it again, until its result.
     pub again: Option<String>,
 }
@@ -87,7 +85,6 @@ pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
         refused: None,
         call: call_of(tool),
         retried: false,
-        hooked: Vec::new(),
         pass: Vec::new(),
         again: None,
     }
@@ -240,11 +237,10 @@ pub fn title(blocked: &Blocked) -> String {
 /// Keeps `blocked`, unless the same call was blocked already, and tells you the first time: the call waits for your
 /// approval, which a chat in the background has no other way to ask for. One read back from a conversation (`at` 0) was
 /// told when it happened.
-pub fn keep(session: &mut Session, mut blocked: Blocked) {
+pub fn keep(session: &mut Session, blocked: Blocked) {
     if session.blocked.iter().any(|kept| kept.tool_id == blocked.tool_id) {
         return;
     }
-    blocked.hooked = session.passes.hooked(&blocked.tool_id);
     if blocked.at > 0 {
         let title = match &blocked.subagent {
             Some(agent) => format!("{agent} was blocked"),
@@ -274,7 +270,7 @@ fn approval_in(tool: &Tool, agent: Option<&str>) -> String {
     format!("{}{what}:\n\n{fence}\n{said}\n{fence}\n\n{}", APPROVED.0, APPROVED.1)
 }
 
-/// `blocked`'s approval as the subagent that made the call reads it once a rule allows the call: in other words
+/// `blocked`'s approval as the subagent that made the call reads it once the call is let through: in other words
 /// (`LET_THROUGH`), and without its own name.
 pub fn to_the_subagent(blocked: &Blocked) -> String {
     let by = blocked.subagent.as_ref().map(|agent| format!(" in the subagent “{agent}”")).unwrap_or_default();
@@ -320,7 +316,7 @@ fn allow(at: usize, saved: bool) {
         Some(approved.lines)
     });
     chat::report_agent();
-    // It leaves the side panel's list once its time is up: one redraw then. Its rule goes too, had the call not run again.
+    // It leaves the side panel's list once its time is up: one redraw then. Its call is no longer let through either.
     task::spawn(async {
         host::sleep(LISTED_FOR as u32 + 50).await;
         chat::with(|_| ());

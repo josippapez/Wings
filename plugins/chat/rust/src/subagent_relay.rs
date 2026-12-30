@@ -191,7 +191,7 @@ pub fn settle() {
         return;
     };
     for (told, how) in settled {
-        // Its approval couldn't reach the subagent, or no rule covers its call: this chat's Claude passes it on.
+        // Its approval couldn't reach the subagent: this chat's Claude passes it on.
         if let (Some(call), Err(_)) = (&told.allows, &how) {
             chat::write(|c, n| {
                 let now = host::now() as u64;
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn an_approval_that_reached_its_subagent_shows_as_allowed_and_one_that_didnt_goes_through_claude() {
         let written = |calls: &Rc<RefCell<Vec<(String, Value)>>>| crate::link::testing::writes(&calls.borrow()).iter().filter(|text| text.contains("I meant it and approve it")).count();
-        for (answer, reached) in [(json!({ "subtype": "success", "response": { "handled": true } }), true), (json!({ "subtype": "error", "error": "No rule lets this call through." }), false)] {
+        for (answer, reached) in [(json!({ "subtype": "success", "response": { "handled": true } }), true), (json!({ "subtype": "error", "error": "No transcript found" }), false)] {
             let calls = record();
             chat::with(|c| (c.session, c.input) = (Default::default(), Some(crate::link::testing::input())));
             two_subagents();

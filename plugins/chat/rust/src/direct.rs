@@ -50,10 +50,9 @@ impl Mods {
         self.hand_over(json!({ "to": agent, "name": name, "text": text }), None, n)
     }
 
-    /// `tell`, for `text` that allows a call auto mode blocked: its id, and the `tool` and `input` that must be allowed by now,
-    /// which the mod asks Claude Code first. An error, sending nothing, when they aren't.
-    pub fn tell_allowed(&mut self, agent: &str, name: &str, text: &str, (id, call): (&str, Value), n: u32) -> Option<String> {
-        self.hand_over(json!({ "to": agent, "name": name, "text": text, "call": call }), Some(id.to_owned()), n)
+    /// `tell`, for `text` that says you allowed the call `id`, which auto mode blocked.
+    pub fn tell_allowed(&mut self, agent: &str, name: &str, text: &str, id: &str, n: u32) -> Option<String> {
+        self.hand_over(json!({ "to": agent, "name": name, "text": text, "allowed": true }), Some(id.to_owned()), n)
     }
 
     fn hand_over(&mut self, message: Value, allows: Option<String>, n: u32) -> Option<String> {
