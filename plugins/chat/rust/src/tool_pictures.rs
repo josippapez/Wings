@@ -379,7 +379,7 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
         return None;
     }
     let short = |path: &str| crate::edits::relative(cwd, path).to_owned();
-    let (mut sub, mut computer) = (String::new(), None);
+    let (mut sub, mut there) = (String::new(), None);
     let (kind, target) = match name {
         "Grep" => (Kind::Search, tool.summary.clone()),
         "Glob" => (Kind::Find, tool.summary.clone()),
@@ -394,9 +394,13 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
                 _ => tool.summary.as_str(),
             };
             // On another computer: what ran there.
-            let there = crate::computer_call::of_command(command);
-            let (kind, target, git) = classify_command(there.as_ref().map_or(command, |there| there.command.as_str()));
-            computer = there.map(|there| there.computer);
+            there = crate::computer_call::of_tool(tool);
+            let (kind, target, git) = match &there {
+                Some(there) => classify_command(&there.command),
+                // One that does more than that is never cut to its first part.
+                None if claude_code_parse::runs_elsewhere(command) => (Kind::Command, command.trim().replace('\n', " ⏎ "), String::new()),
+                None => classify_command(command),
+            };
             if kind == Kind::Git {
                 sub = target;
                 (kind, git)
@@ -416,6 +420,7 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
         Kind::Fetch => domain_and_path(&target).0,
         _ => target,
     };
+    let (computer, folder) = there.map(|there| (there.computer, there.folder)).unzip();
     let mut look = Look { kind, name: title, past, target, sub, computer, outcome: Outcome::Pending };
     look.outcome = outcome(&look, tool);
     // Reading an issue or listing them says what it read.
@@ -426,6 +431,10 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
     // A git commit's row names the commit itself once it has a result.
     if let Outcome::Commit { hash, message, .. } = &look.outcome {
         look.target = format!("{hash} {message}");
+    }
+    // Which folder it ran in there decides what it did.
+    if let Some(folder) = folder.flatten() {
+        look.target = format!("{folder}> {}", look.target);
     }
     Some(look)
 }
@@ -1294,6 +1303,14 @@ mod tests {
         assert_eq!(classify_command("python3 -c 'print(1)'").1, "python3 · inline");
         assert_eq!(classify_command("git -C /x commit -m hi").0, Kind::Git);
         assert_eq!(classify_command("git -C /x commit -m hi").1, "commit");
+    }
+
+    #[test]
+    fn a_command_on_another_computer_shows_its_folder_and_one_that_does_more_shows_whole() {
+        let row = |command: &str| look(&bash(command, None), "/w").map(|look| (look.target, look.computer)).unwrap();
+        assert_eq!(row("wings run gaming-pc --in 'C:\\app' 'npm test'"), ("C:\\app> npm test".into(), Some("gaming-pc".into())));
+        assert_eq!(row("wings run gaming-pc 'dir' && touch m"), ("wings run gaming-pc 'dir' && touch m".into(), None));
+        assert_eq!(row("wings run gaming-pc 'dir'\ntouch m"), ("wings run gaming-pc 'dir' ⏎ touch m".into(), None));
     }
 
     #[test]

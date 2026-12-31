@@ -4,6 +4,44 @@ use serde_json::Value;
 
 use crate::{SUMMARY_KEPT, cut};
 
+/// Whether `command` runs or copies something on another of your computers (`wings run`, `wings copy`), whatever is in front
+/// of it. Quotes don't matter, so it is also found in a command given to another shell.
+pub fn runs_elsewhere(command: &str) -> bool {
+    let plain = command.replace(['\'', '"'], "").to_ascii_lowercase();
+    // A backslash is part of a path on Windows and nothing in Bash.
+    [plain.replace('\\', ""), plain.replace('\\', "/")].iter().any(|line| {
+        let there = |words: &[&str]| words.windows(2).any(|pair| program(pair[0]) == "wings" && matches!(pair[1], "run" | "copy"));
+        // Both ways: a quoted `>` is no redirection, and what follows `<` may be a command.
+        there(&line.split(|c| between(c) || matches!(c, '<' | '>')).filter(|word| !word.is_empty()).collect::<Vec<_>>()) || there(&unredirected(line))
+    })
+}
+
+fn between(c: char) -> bool {
+    c.is_whitespace() || ";&|(){}`".contains(c)
+}
+
+/// The words of `line` without its redirections, which may stand between any two.
+fn unredirected(line: &str) -> Vec<&str> {
+    let (mut words, mut target) = (Vec::new(), false);
+    for word in line.split(between).filter(|word| !word.is_empty()) {
+        if std::mem::take(&mut target) {
+            continue;
+        }
+        let (before, after) = word.split_once(['<', '>']).map_or((word, None), |(before, after)| (before, Some(after)));
+        if after.is_none() || !before.bytes().all(|b| b.is_ascii_digit()) {
+            words.push(before);
+        }
+        target = after.is_some_and(|after| after.trim_start_matches(['<', '>']).is_empty());
+    }
+    words
+}
+
+/// The program `word` starts, in lower case and without its folder: `Wings` and `/opt/wings.exe` start `wings`.
+pub fn program(word: &str) -> String {
+    let name = word.rsplit('/').next().unwrap_or(word).to_ascii_lowercase();
+    [".exe", ".cmd", ".bat"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name).to_owned()
+}
+
 /// Whether `name` is a tool that runs a shell command: Bash, and on Windows the PowerShell tool, which takes the same
 /// input (`command`, `description`, `timeout`, `run_in_background`).
 pub fn is_shell(name: &str) -> bool {

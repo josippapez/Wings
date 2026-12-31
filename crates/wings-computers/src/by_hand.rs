@@ -45,7 +45,7 @@ impl ByHand {
     /// What to paste there: in PowerShell opened as administrator on Windows, in a terminal elsewhere.
     pub fn script(&self, family: Family) -> String {
         let script = match family {
-            Family::Windows => include_str!("scripts/by_hand.ps1").replace("{{OPEN}}", include_str!("scripts/open.ps1").trim_end()),
+            Family::Windows => include_str!("scripts/by_hand.ps1").replace("{{OPEN}}", concat!(include_str!("scripts/trust.ps1"), include_str!("scripts/open.ps1")).trim_end()),
             Family::Mac => include_str!("scripts/unix.sh")
                 .replace("{{OFF}}", "Turn on Remote Login in System Settings, General, Sharing.")
                 .replace("{{ADDRESS}}", "ipconfig getifaddr \"$(route -n get default | awk '/interface:/ { print $2 }')\""),

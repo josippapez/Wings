@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.258 · 2026-12-31
+
+- **Connecting a Windows PC checks more before it trusts the PC's SSH server**: another account on the same PC could have put a key of its own among the ones Wings lets in. Wings now stops when anybody but the PC's administrators could have changed the server's files, and says which folder to delete. It also leaves the settings of a server that isn't running alone, and asks you to start it if it's yours.
+- **A PC that takes passwords isn't opened to your network**, also when it takes them only from some people or hasn't been restarted since you turned them off.
+- **No other computer can pose as one you added**: on Windows, another account could have added a key that Wings then took for that computer's.
+- **The chat never leaves out what a command does here**: a line that runs a command on another computer and something on this one shows whole, and the folder a command ran in there shows before it.
+- **"Always allow" isn't offered for commands on another computer**, as it allowed every command there. Each one asks.
+- **Chat 0.129.2** and **Claude Code 0.2.16** bring the last two.
+
 ## 0.2.257 · 2026-12-31
 
 - **Add your other computers, and Claude can run commands on them**: Settings, Environments finds a Windows PC on your network that runs Wings. Turn on "Show this PC to my other computers" there, press Connect here, press Allow on the PC when both show the same number, and confirm it here. Wings sets up Windows' own SSH server on the PC and signs in with a key of its own. From then on Claude can run commands and copy files there from any chat, with the same questions as for commands here, and the chat says which computer each command ran on. You can too: `wings run gaming-pc '<command>'`, `wings copy <file> gaming-pc:<path>` and `wings computers`, also with Wings closed.

@@ -101,8 +101,9 @@ pub fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
                 agent: request["agent_id"].as_str().map(str::to_owned),
                 tool: request["tool_name"].as_str().unwrap_or("a tool").to_owned(),
                 input: request["input"].clone(),
-                // Claude Code says when a rule for this ask would be broader than the ask itself.
-                rules: if request["suppress_always_allow_rule"] == true { Vec::new() } else { request["permission_suggestions"].as_array().cloned().unwrap_or_default() },
+                // Claude Code says when a rule for this ask would be broader than the ask itself. One for `wings run` always is:
+                // it would allow every command on every computer you added.
+                rules: if request["suppress_always_allow_rule"] == true || request["input"]["command"].as_str().is_some_and(crate::runs_elsewhere) { Vec::new() } else { request["permission_suggestions"].as_array().cloned().unwrap_or_default() },
                 reason: reason(request),
                 caution: caution(request),
                 waits: request["non_blocking"] != true,

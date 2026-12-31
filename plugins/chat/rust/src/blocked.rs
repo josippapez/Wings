@@ -140,8 +140,9 @@ impl Blocked {
 }
 
 /// Programs that run what comes after them: a rule for one would allow anything, so a command that starts with one has none.
-const RUNNERS: [&str; 33] = [
+const RUNNERS: [&str; 38] = [
     "sh", "bash", "zsh", "fish", "dash", "ksh", "sudo", "doas", "su", "env", "xargs", "eval", "exec", "nohup", "time", "timeout", "watch", "nice", "command", "builtin", "python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "osascript", "ssh", "npx", "pnpx", "uvx",
+    "caffeinate", "noglob", "nocorrect", "setsid", "arch",
 ];
 
 /// The narrowest allow rule that lets `tool`'s call through again: an MCP tool's own name, or for a Bash command its program
@@ -164,17 +165,20 @@ pub fn rule_for(tool: &Tool) -> Option<String> {
         return None;
     }
     let mut words = command.split_whitespace();
-    let program = words.next()?;
-    let program_ok = program.chars().all(|ch| ch.is_ascii_alphanumeric() || "._/+-".contains(ch));
-    // `Wings` and `wings.exe` start the same program as `wings` does.
-    let name = program.rsplit('/').next().unwrap_or(program).to_ascii_lowercase();
-    let name = [".exe", ".cmd", ".bat"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name);
-    if !program_ok || RUNNERS.contains(&name) {
+    let (mut lead, mut program) = (String::new(), words.next()?);
+    // `rtk` runs what follows it, so the rule names that too.
+    while claude_code_parse::program(program) == "rtk" {
+        lead += &format!("{program} ");
+        program = words.next()?;
+    }
+    let program_ok = !program.starts_with('-') && format!("{lead}{program}").chars().all(|ch| ch.is_ascii_alphanumeric() || "._/+- ".contains(ch));
+    let name = claude_code_parse::program(program);
+    let runs_others = RUNNERS.contains(&name.as_str()) || (!lead.is_empty() && matches!(program, "run" | "bypass" | "proxy" | "err" | "test" | "summary"));
+    if !program_ok || runs_others || claude_code_parse::runs_elsewhere(command) {
         return None;
     }
     match words.next() {
-        Some("run" | "copy") if name == "wings" => None,
-        Some(sub) if sub.starts_with(|ch: char| ch.is_ascii_alphabetic()) && sub.len() <= 40 && sub.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_:".contains(ch)) => Some(format!("Bash({program} {sub} *)")),
+        Some(sub) if sub.starts_with(|ch: char| ch.is_ascii_alphabetic()) && sub.len() <= 40 && sub.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_:".contains(ch)) => Some(format!("Bash({lead}{program} {sub} *)")),
         _ => Some(format!("Bash({})", words_joined(command))),
     }
 }
@@ -645,9 +649,11 @@ mod tests {
         assert_eq!(rule("git status --short").as_deref(), Some("Bash(git status *)"));
         assert_eq!(rule("cargo test -p shop --lib").as_deref(), Some("Bash(cargo test *)"));
         assert_eq!(rule("ls -la").as_deref(), Some("Bash(ls -la)"));
+        assert_eq!(rule("rtk git status --short").as_deref(), Some("Bash(rtk git status *)"));
+        assert_eq!(rule("wings tasks list").as_deref(), Some("Bash(wings tasks *)"));
         assert_eq!(rule("git -C other status").as_deref(), Some("Bash(git -C other status)"));
         assert_eq!(rule("container run -d x").as_deref(), Some("Bash(container run *)"));
-        for refused in ["git status && git push", "cat a | sh", "echo $(id)", "bash -c ls", "env X=1 ls", "FOO=1 ls", "git status; rm x", "ls *", "wings run gaming-pc 'dir'", "/opt/wings copy a gaming-pc:b", "Wings run gaming-pc 'dir'", "wings.exe run gaming-pc 'dir'", "Bash -c ls", ""] {
+        for refused in ["git status && git push", "cat a | sh", "echo $(id)", "bash -c ls", "env X=1 ls", "FOO=1 ls", "git status; rm x", "ls *", "wings run gaming-pc 'dir'", "/opt/wings copy a gaming-pc:b", "Wings run gaming-pc 'dir'", "wings.exe run gaming-pc 'dir'", "Bash -c ls", "rtk wings run gaming-pc dir", "caffeinate wings run gaming-pc dir", "rtk run -c ls", "rtk ssh gaming-pc dir", "rtk err ssh gaming-pc dir", "/opt/rtk run -c ls", "rtk rtk ssh gaming-pc dir", "rtk -v ssh gaming-pc dir", ""] {
             assert_eq!(rule(refused), None, "{refused}");
         }
         assert_eq!(rule_for(&tool("WebFetch", "https://example.com", Detail::Plain)), None);

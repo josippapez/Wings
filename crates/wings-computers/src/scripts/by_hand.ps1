@@ -2,7 +2,7 @@
 & {
 function quit($code,$why){throw $why}
 if(-not([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){quit 1 'Open PowerShell as administrator, then paste this again.'}
-$data=[Environment]::GetFolderPath('CommonApplicationData');$admin=$true
+$data=[Environment]::GetFolderPath('CommonApplicationData');$mark='HKLM:\SOFTWARE\Wings SSH';$admin=$true
 {{OPEN}}
 # Shows Wings that this is the PC you pasted it on
 $hmac=New-Object Security.Cryptography.HMACSHA256 (,[Text.Encoding]::ASCII.GetBytes('{{TOKEN}}'))

@@ -104,6 +104,12 @@ fn a_permission_opens_a_request_and_its_cancel_closes_it() {
     assert_eq!(run.edit.as_ref().map(|edit| (edit.key.as_str(), edit.label.as_str(), edit.lines)), Some(("command", "Command", 3)));
     assert_eq!(effects(&run), [Effect::Deny, Effect::AllowOnce, Effect::AllowAlways]);
     assert_eq!(effects(&opened(ask("Bash", json!({ "command": "ls" }), json!([])))), [Effect::Deny, Effect::AllowOnce]);
+    // Never for a command on another computer: the rule would allow every command there.
+    let odd = ["wings 2>/dev/null run gaming-pc dir", "wings > log 2>&1 run gaming-pc dir", "wings run>/dev/null gaming-pc dir", "\"C:\\Program Files\\Wings\\wings.exe\" run gaming-pc dir", "cat <(wings run gaming-pc dir)", "echo '>' ; wings run gaming-pc dir"];
+    assert!(odd.iter().all(|there| crate::runs_elsewhere(there)) && !crate::runs_elsewhere("wings tasks log text='tests run'"));
+    for there in ["wings run gaming-pc 'dir'", "cd app && rtk Wings copy a gaming-pc:b", "bash -c \"/opt/wings run gaming-pc dir\""] {
+        assert_eq!(effects(&opened(ask("Bash", json!({ "command": there }), json!([{ "rule": 1 }])))), [Effect::Deny, Effect::AllowOnce], "{there}");
+    }
     let question = opened(ask("AskUserQuestion", json!({ "questions": [{ "question": "Which?", "header": "Pick", "multiSelect": true, "options": [{ "label": "A" }] }] }), json!([])));
     assert_eq!((question.kind, question.questions[0].id.as_str(), question.questions[0].multiple), (RequestKind::Question, "Which?", true));
     let plan = opened(ask("ExitPlanMode", json!({ "plan": "# Plan" }), json!([])));

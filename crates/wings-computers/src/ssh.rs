@@ -88,9 +88,13 @@ fn remote(computer: &Computer, command: &str) -> (String, String) {
 fn options(key: &Path, hosts: &Path, computer: &Computer, checking: &str) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-F", "none", "-i"].map(Into::into).into();
     args.push(key.into());
-    let mut known = OsString::from("UserKnownHostsFile=\"");
-    known.push(hosts);
-    known.push("\"");
+    // The one for everybody on the computer too: on Windows others there could put a key of their own in it.
+    let known = ["UserKnownHostsFile", "GlobalKnownHostsFile"].map(|which| {
+        let mut known = OsString::from(format!("{which}=\""));
+        known.push(hosts);
+        known.push("\"");
+        known
+    });
     let set = [
         format!("HostKeyAlias={}", computer.alias()),
         format!("StrictHostKeyChecking={checking}"),
@@ -104,7 +108,7 @@ fn options(key: &Path, hosts: &Path, computer: &Computer, checking: &str) -> Vec
         "ServerAliveInterval=15".into(),
         "LogLevel=ERROR".into(),
     ];
-    for option in std::iter::once(known).chain(set.into_iter().map(Into::into)) {
+    for option in known.into_iter().chain(set.into_iter().map(Into::into)) {
         args.extend(["-o".into(), option]);
     }
     args

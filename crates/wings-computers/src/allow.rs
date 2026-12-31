@@ -1,6 +1,9 @@
 //! Letting another computer run commands on this one: Windows' own SSH server, set up once, and that computer's key in
 //! the file that says who may sign in. Only on Windows so far.
 
+#[cfg(windows)]
+use std::path::Path;
+
 use crate::pair::{Asker, Opened};
 
 /// Whether this computer can let others in.
@@ -45,6 +48,14 @@ pub fn shut_out(_: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What the scripts that run as administrator share.
+#[cfg(windows)]
+const STEPS: &str = concat!("function quit($code,$why){exit $code}\n", include_str!("scripts/trust.ps1"));
+
+#[cfg(windows)]
+const NOT_TRUSTED: &str =
+    "Somebody else on this PC may have changed its SSH folder, C:\\ProgramData\\ssh, so it can't be trusted. Delete that folder, then try again.";
+
 /// Sets this PC up and lets `asker` in, after Windows' own question, and says how it signs in.
 #[cfg(windows)]
 pub fn let_in(asker: &Asker) -> Result<Opened, NotOpened> {
@@ -58,12 +69,11 @@ pub fn let_in(asker: &Asker) -> Result<Opened, NotOpened> {
     }
     let admin = admin();
     let script = include_str!("scripts/open.ps1").replace("{{KEY}}", &line);
-    match elevated(&format!("function quit($code,$why){{exit $code}}\n$admin=${admin}\n{script}"))? {
+    match elevated(&format!("{STEPS}$admin=${admin}\n{script}"))? {
         0 => {}
-        5 => {
-            return Err(
-                "The SSH folder in this PC's ProgramData, or a file in it, isn't owned by its administrators, so it can't be trusted. Delete that folder, then try again.".into(),
-            )
+        5 => return Err(NOT_TRUSTED.into()),
+        7 => {
+            return Err("C:\\ProgramData\\ssh has the settings of an SSH server that isn't running, and Wings didn't make them. If they are yours, start that server. If not, delete the folder. Then try again.".into())
         }
         3 => {
             return Err("Windows couldn't install its SSH server. Add \"OpenSSH Server\" in Windows Settings, System, Optional features, then try again.".into())
@@ -93,10 +103,21 @@ fn opened(line: &str, user: String, computer: &str, admin: bool) -> Result<Opene
     }
     let setting = |name: &str| config.lines().filter_map(|line| line.trim().split_once(char::is_whitespace)).find(|(key, _)| key.eq_ignore_ascii_case(name));
     let port = setting("Port").and_then(|(_, port)| port.trim().parse().ok()).unwrap_or(22);
+    let key = host_key(port)?;
+    // Another program here could answer in the server's place. A key of your own in its settings can't be read from here.
+    let usual = program_data().join("ssh_host_ed25519_key");
+    let named = config.lines().filter_map(|line| line.trim().split_once(char::is_whitespace)).filter(|(name, _)| name.eq_ignore_ascii_case("HostKey"));
+    let named: Vec<String> = named.map(|(_, path)| path.trim().trim_matches('"').to_lowercase().replace("__programdata__/ssh/", "")).collect();
+    if named.is_empty() || named.iter().any(|path| usual.ends_with(path) || Path::new(path) == Path::new(&usual.to_string_lossy().to_lowercase())) {
+        let own = std::fs::read_to_string(usual.with_extension("pub")).ok().and_then(|text| crate::store::plain_key(&text));
+        if own.as_ref() != Some(&key) {
+            return Err("Something other than this PC's SSH server answers in its place.".into());
+        }
+    }
     Ok(Opened {
         user,
         port,
-        host_key: host_key(port)?,
+        host_key: key,
         os: crate::this_os(),
         family: crate::Family::Windows,
         addresses: std::iter::once(format!("{}.local", computer.to_lowercase())).chain(address()).collect(),
@@ -109,8 +130,9 @@ pub fn shut_out(key: &str) -> Result<(), String> {
     let key = crate::store::plain_key(key).ok_or("That computer's key isn't one Windows knows.")?;
     own_keys(|keys| keys.retain(|had| !had.contains(&key)))?;
     // Only the administrators' file: with their rights a file of your own could be a link to one of theirs.
-    match elevated(&include_str!("scripts/shut_out.ps1").replace("{{KEY}}", &key))? {
+    match elevated(&format!("{STEPS}{}", include_str!("scripts/shut_out.ps1").replace("{{KEY}}", &key)))? {
         0 => Ok(()),
+        5 => Err(NOT_TRUSTED.into()),
         code => Err(format!("Windows couldn't take its key off this PC ({code}).")),
     }
 }
@@ -151,9 +173,10 @@ fn own_keys(change: impl FnOnce(&mut Vec<String>)) -> Result<(), String> {
 #[cfg(windows)]
 fn host_key(port: u16) -> Result<String, String> {
     let met = std::env::temp_dir().join(format!("wings-{}", crate::encode(crate::random::<12>())));
-    let hosts = format!("UserKnownHostsFile=\"{}\"", met.display());
+    let [hosts, everybodys] = ["User", "Global"].map(|whose| format!("{whose}KnownHostsFile=\"{}\"", met.display()));
     let options = [
         hosts.as_str(),
+        everybodys.as_str(),
         "StrictHostKeyChecking=accept-new",
         "HostKeyAlgorithms=ssh-ed25519",
         "PreferredAuthentications=none",
@@ -190,18 +213,23 @@ fn address() -> Option<String> {
 #[cfg(windows)]
 fn elevated(script: &str) -> Result<u32, String> {
     // Your own folders and variables are yours to change without being asked, so nothing is taken from them.
-    let script = crate::ssh::encoded(&format!("$env:PSModulePath=\"$PSHOME\\Modules\"\n$data=[Environment]::GetFolderPath('CommonApplicationData')\n{script}"));
+    let script = crate::ssh::encoded(&format!("$env:PSModulePath=\"$PSHOME\\Modules\"\n$data=[Environment]::GetFolderPath('CommonApplicationData')\n$mark='HKLM:\\SOFTWARE\\Wings SSH'\n{script}"));
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED},
-        System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+        System::{
+            SystemInformation::GetSystemDirectoryW,
+            Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+        },
         UI::{
             Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
             WindowsAndMessaging::SW_HIDE,
         },
     };
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-    let (verb, file) = (wide("runas"), wide(&format!("{system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")));
+    let mut system = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32) } as usize;
+    let system = String::from_utf16_lossy(system.get(..length).ok_or("Couldn't find Windows' own folder")?);
+    let (verb, file) = (wide("runas"), wide(&format!("{system}\\WindowsPowerShell\\v1.0\\powershell.exe")));
     let args = wide(&format!("-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {script}"));
     let mut run = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -243,33 +271,59 @@ mod tests {
         let data = folder("allow");
         let ssh = data.join("ssh");
         std::fs::create_dir_all(&ssh).unwrap();
+        let rights = |path: &std::path::Path, change: &[&str]| output("icacls", &[&[path.to_str().unwrap()], change].concat()).unwrap();
+        rights(&ssh, &["/inheritance:r", "/grant", "*S-1-5-18:(OI)(CI)F", "/grant", "*S-1-5-32-544:(OI)(CI)F"]);
         std::fs::write(ssh.join("sshd_config"), "Port 2222\r\nMatch Group administrators\r\n").unwrap();
         // Someone else's key, with no line end after it.
         std::fs::write(ssh.join("administrators_authorized_keys"), "ssh-rsa AAAA someone").unwrap();
-        output("icacls", &[&ssh.join("administrators_authorized_keys").to_string_lossy(), "/grant", "*S-1-5-32-545:R"]).unwrap();
+        let mark = data.file_name().unwrap().to_string_lossy().into_owned();
         let steps = format!(
             "'Management','Utility','Security'|ForEach-Object{{Import-Module Microsoft.PowerShell.$_}}\n$PSModuleAutoLoadingPreference='None'\n\
-             $data={}\n$admin=$true\n$status='Running'\n$passwords='no'\nfunction quit($code,$why){{exit $code}}\nfunction Get-Service{{[pscustomobject]@{{Status=$status}}}}\nfunction Set-Service{{}}\n\
+             $data={}\n$mark='HKCU:\\Software\\{mark}'\n$admin=$true\n$status='Running'\n$answers='PasswordAuthentication no','KbdInteractiveAuthentication no','ChallengeResponseAuthentication no'\n{STEPS}\nfunction Get-Service{{[pscustomobject]@{{Status=$status}}}}\nfunction Set-Service{{}}\n\
              function Start-Service{{}}\nfunction Set-NetFirewallRule{{}}\nfunction Copy-Item($from,$to){{[IO.File]::WriteAllText($to,\"Port 2222`r`n\")}}\n\
              function Get-NetConnectionProfile{{[pscustomobject]@{{NetworkCategory='Public'}}}}\nfunction Get-NetFirewallPortFilter{{}}\n\
-             function Remove-NetFirewallRule{{Remove-Item \"$data\\rule\" -ErrorAction Ignore}}\nfunction sshd.exe{{\"PasswordAuthentication $passwords\",\"KbdInteractiveAuthentication $passwords\"}}\n\
-             function Get-CimInstance($Class){{[pscustomobject]@{{PathName='\"sshd.exe\"';LocalPath=\"$data\\sam\"}}}}\n\
+             function Remove-NetFirewallRule{{Remove-Item \"$data\\rule\" -ErrorAction Ignore}}\nfunction sshd.exe{{$answers}}\n\
+             function Get-CimInstance($Class){{[pscustomobject]@{{PathName='\"sshd.exe\"';ProcessId=$PID;LocalPath=\"$data\\sam\"}}}}\n\
              function New-NetFirewallRule($LocalPort,$RemoteAddress,$Profile){{\"$LocalPort $RemoteAddress $Profile\"|Out-File \"$data\\rule\"}}\n",
             crate::ssh::powershell_quoted(&data.to_string_lossy())
         );
         let line = key_line(KEY, "lap-top_1");
         let open = steps.clone() + &include_str!("scripts/open.ps1").replace("{{KEY}}", &line);
         let keys = || std::fs::read_to_string(ssh.join("administrators_authorized_keys")).unwrap();
-        // One that takes passwords isn't opened to the network, and nobody is let in.
-        assert_eq!(elevated(&(steps.clone() + "$passwords='yes'\n" + &open[steps.len()..])), Ok(6));
+        rights(&ssh, &["/setowner", "*S-1-5-32-544", "/T"]);
+        // One that takes passwords, from anybody or only from some, or did when it started, isn't opened to the network, and
+        // nobody is let in.
+        let first = |step: &str| elevated(&(steps.clone() + step + "\n" + &open[steps.len()..]));
+        let config = "Port 2222\r\nMatch Group administrators\r\n";
+        let set = |text: &str| std::fs::write(ssh.join("sshd_config"), text).unwrap();
+        assert_eq!(first("$answers[0]='PasswordAuthentication yes'"), Ok(6));
+        assert_eq!(first("$answers[1]='KbdInteractiveAuthentication yes'"), Ok(6));
+        assert_eq!(first("$answers=@()"), Ok(6));
+        assert_eq!(first("(Get-Item \"$data\\ssh\\sshd_config\").LastWriteTime=(Get-Date).AddHours(1)"), Ok(6));
+        set(&format!("{config}  PasswordAuthentication  yes\r\n"));
+        assert_eq!(first(""), Ok(6));
+        set(config);
         assert!(keys() == "ssh-rsa AAAA someone" && !data.join("rule").exists());
+        // Nor does a file of keys that somebody else made or could write to pass for the administrators', or one in a folder of
+        // that kind.
+        let file = ssh.join("administrators_authorized_keys");
+        for (path, theirs, ours) in [
+            (&file, ["/setowner", "*S-1-5-32-545"], ["/setowner", "*S-1-5-32-544"]),
+            (&file, ["/grant", "*S-1-5-32-545:M"], ["/remove", "*S-1-5-32-545"]),
+            (&ssh, ["/grant", "*S-1-5-11:(OI)(CI)M"], ["/remove", "*S-1-5-11"]),
+        ] {
+            rights(path, &theirs);
+            assert_eq!((first(""), keys().as_str(), data.join("rule").exists()), (Ok(5), "ssh-rsa AAAA someone", false), "{theirs:?}");
+            rights(path, &ours);
+        }
+        rights(&file, &["/grant", "*S-1-5-32-545:R"]);
         for _ in 0..2 {
             assert_eq!(elevated(&open), Ok(0));
             assert_eq!(keys(), format!("ssh-rsa AAAA someone\r\n{KEY} wings-laptop1\r\n"));
         }
         assert!(output("powershell", &["-Command", &format!("Get-Content '{}'", data.join("rule").display())]).unwrap().contains("2222 LocalSubnet Public"));
-        let rights = output("icacls", &[&ssh.join("administrators_authorized_keys").to_string_lossy()]).unwrap();
-        assert_eq!(rights.matches(":(").count(), 2, "administrators and the system only: {rights}");
+        let left = rights(&file, &[]);
+        assert_eq!(left.matches(":(").count(), 2, "administrators and the system only: {left}");
         assert_eq!(
             std::fs::read_to_string(ssh.join("sshd_config")).unwrap(),
             "Port 2222\r\nMatch Group administrators\r\n",
@@ -288,31 +342,42 @@ mod tests {
         assert_eq!(elevated(&(steps.clone() + "$admin=$false\n" + &open[steps.len()..])), Ok(0));
         assert_eq!(keys(), "ssh-rsa AAAA someone\r\n");
 
-        // One that doesn't run takes no passwords before it first starts.
+        // One that doesn't run and that Wings didn't set up isn't started, whatever its rights are now.
         let stopped = steps.clone() + "$status='Stopped'\n" + &open[steps.len()..];
+        let without = steps.clone() + "function Get-Service{}\nfunction Add-WindowsCapability{throw 'no'}\n" + include_str!("scripts/open.ps1");
         let settings = || std::fs::read_to_string(ssh.join("sshd_config")).unwrap();
+        assert_eq!((elevated(&stopped), elevated(&without), settings().as_str()), (Ok(7), Ok(7), config));
+        // One that does takes no passwords before it first starts, and nobody else can write to its folder, also where an
+        // empty one of somebody else's was.
+        std::fs::remove_dir_all(&ssh).unwrap();
+        std::fs::create_dir_all(&ssh).unwrap();
+        rights(&ssh, &["/grant", "*S-1-5-11:(OI)(CI)F"]);
         for _ in 0..2 {
             assert_eq!(elevated(&stopped), Ok(0));
-            assert_eq!(settings(), "PasswordAuthentication no\r\nChallengeResponseAuthentication no\r\nPort 2222\r\nMatch Group administrators\r\n");
+            assert_eq!(settings(), "PasswordAuthentication no\r\nChallengeResponseAuthentication no\r\nPort 2222\r\n");
         }
-        // Nobody else can write to the folder it is given.
-        std::fs::remove_dir_all(&ssh).unwrap();
-        assert_eq!(elevated(&stopped), Ok(0));
-        assert!(settings().starts_with("PasswordAuthentication no\r\n") && keys().contains(KEY));
-        let rights = output("icacls", &[&ssh.to_string_lossy()]).unwrap();
-        assert_eq!((rights.matches("(F)").count(), rights.matches("(RX)").count(), rights.matches(":(").count()), (2, 1, 3), "{rights}");
+        assert!(keys().contains(KEY));
+        let given = rights(&ssh, &[]);
+        assert_eq!((given.matches("(F)").count(), given.matches("(RX)").count(), given.matches(":(").count()), (2, 1, 3), "{given}");
+        let made = settings();
+        set(&(made.clone() + "PasswordAuthentication yes\r\n"));
+        assert_eq!(elevated(&stopped), Ok(0), "the first line wins");
+        set(&(made + "Match User sam\r\n  PasswordAuthentication yes\r\n"));
+        assert_eq!(elevated(&stopped), Ok(6), "it would take them from some");
+        set("Port 2222\r\n");
         // Nor is one that somebody else made used, or a file of theirs in it.
-        let config = ssh.join("sshd_config").to_string_lossy().into_owned();
-        output("icacls", &[&config, "/setowner", "*S-1-5-32-545"]).unwrap();
+        let config = ssh.join("sshd_config");
+        rights(&config, &["/setowner", "*S-1-5-32-545"]);
         assert_eq!(elevated(&stopped), Ok(5));
-        output("icacls", &[&config, "/setowner", "*S-1-5-32-544"]).unwrap();
-        assert_eq!(elevated(&stopped), Ok(0));
-        output("icacls", &[&ssh.to_string_lossy(), "/setowner", "*S-1-5-32-545"]).unwrap();
-        assert_eq!(elevated(&stopped), Ok(5));
+        rights(&config, &["/setowner", "*S-1-5-32-544"]);
+        assert_eq!(elevated(&stopped), Ok(7), "what isn't trusted isn't Wings' any more");
+        output("reg", &["add", &format!("HKCU\\Software\\{mark}"), "/f"]).unwrap();
+        rights(&ssh, &["/setowner", "*S-1-5-32-545"]);
+        assert_eq!((elevated(&stopped), shut_out()), (Ok(5), Ok(5)));
         // Windows can't install its server.
         std::fs::remove_dir_all(&ssh).unwrap();
-        let without = steps + "function Get-Service{}\nfunction Add-WindowsCapability{throw 'no'}\n";
-        assert_eq!(elevated(&(without + include_str!("scripts/open.ps1"))), Ok(3));
+        assert_eq!([elevated(&without), elevated(&without)], [Ok(3), Ok(3)]);
+        output("reg", &["delete", &format!("HKCU\\Software\\{mark}"), "/f"]).unwrap();
         std::fs::remove_dir_all(data).unwrap();
     }
 
