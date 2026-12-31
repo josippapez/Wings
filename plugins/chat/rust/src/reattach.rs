@@ -706,6 +706,53 @@ mod page {
             assert!(chat::with(|c| c.session.working), "the new line was heard");
         }
 
+        /// What the page before kept of a chat whose Claude Code took the attach.
+        fn note_of_an_attached_chat() -> Value {
+            let mut session = crate::session::Session::default();
+            let mut track = super::super::Track::default();
+            let attached = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::mods::ATTACH, "response": { "surfaces": ["desktop"] } } });
+            session.take_in(&attached);
+            track.heard(&mut session, &attached).unwrap().0
+        }
+
+        /// How often Claude Code was asked for the field that takes your messages straight to a subagent (`direct.rs`).
+        fn asked_for_the_direct_field(calls: &Calls) -> usize {
+            crate::link::testing::writes(&calls.borrow()).iter().filter(|text| text.contains(&format!("\"instance_id\":\"{}\"", crate::direct::PANE))).count()
+        }
+
+        /// After an update your messages to subagents went through the main Claude: the field was only asked for as the next
+        /// line came, which in a chat that waits for you is after your message.
+        #[test]
+        fn a_chat_that_follows_again_asks_for_what_its_mods_show_at_once() {
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "claude_session": SESSION, "note": note_of_an_attached_chat(), "heard": 5, "lines": [], "args": ["-p"] }));
+            crate::link::listen();
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            assert_eq!(asked_for_the_direct_field(&calls), 1);
+        }
+
+        /// The same while Claude works: a line that came as the page read the transcript was heard before the page could write,
+        /// and what was to be asked for then was never asked for.
+        #[test]
+        fn a_line_that_comes_as_a_chat_follows_again_leaves_nothing_of_its_mods_unasked() {
+            let calls = Calls::default();
+            let kept = calls.clone();
+            let note = note_of_an_attached_chat();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                if method == "transcript" {
+                    frames(json!([line(5, json!({ "type": "system", "subtype": "status", "status": "requesting" }))]));
+                }
+                let attached = json!({ "running": true, "claude_session": SESSION, "note": note, "heard": 5, "lines": [], "args": ["-p"] });
+                Ok(crate::link::testing::answer_attaching(method, params, attached).unwrap_or(Value::Null))
+            });
+            crate::link::listen();
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            assert!(called(&calls, "transcript").len() == 1 && chat::with(|c| c.session.working), "the line came meanwhile, and was heard");
+            assert_eq!(asked_for_the_direct_field(&calls), 1);
+        }
+
         /// You allowed a call, and Wings restarted before it ran: Claude Code goes on asking until it is told to stop, and a call
         /// it asked about with no page there waits, or is refused in the end. One the page before answered isn't answered twice.
         #[test]

@@ -573,8 +573,10 @@ fn helper_line(tool: &Tool, call: &Call, c: &Chat) -> Node {
         .child(verb_icon(&SEND_ICON))
         .child(muted("Messaged"))
         .child(name_chip(&name, mark))
-        .child(stack().prop("grow", true).child(small_muted(kind)))
-        .child(row().prop("gap", "s").prop("align", "center").children(state))
+        // Only a long name gives way: these broke mid-word beside one, or ran past the card.
+        .child(small_muted(kind).prop("shrink", "last"))
+        .child(stack().prop("grow", true))
+        .children(state.into_iter().map(|part| part.prop("shrink", "last")))
         .maybe(open);
     act_line(head, quoted(&call.message)).key(key)
 }

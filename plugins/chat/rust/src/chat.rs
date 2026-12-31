@@ -1147,6 +1147,7 @@ pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Fu
         return input.stop();
     }
     write(restore_choice);
+    ask_mods(run);
     // A call Claude Code asked about while no page followed it waits for the answer.
     crate::pass::settle();
     // A start handed a Claude Code that ran already wrote it no first message.
@@ -1397,6 +1398,14 @@ pub(crate) fn move_to(run: u32, folder: String) -> bool {
     moved
 }
 
+/// Asks Claude Code to draw what its mods show that changed. The lines that came while the page took the chat over are
+/// heard before it can write (`link::go`): until then it all stays to be asked for.
+fn ask_mods(run: u32) {
+    for key in with(|c| if c.run == run && c.input.is_some() { c.session.mods.take_stale() } else { Vec::new() }) {
+        write(move |c, n| crate::mods_view::request_for(c, &key, n));
+    }
+}
+
 /// One line Claude Code printed, from the start `run`. The tab keeps the session's id once Claude Code names it.
 pub(crate) fn hear(run: u32, line: &Value) {
     let heard = with(|c| {
@@ -1479,9 +1488,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
     }
     // What a mod shows that changed is asked for again, Claude Code's requests of the chat are answered, and a toast
     // goes once its time is up.
-    for key in with(|c| if c.run == run { c.session.mods.take_stale() } else { Vec::new() }) {
-        write(move |c, n| crate::mods_view::request_for(c, &key, n));
-    }
+    ask_mods(run);
     crate::subagent_relay::settle();
     crate::pass::settle();
     // A pane Claude Code asked to show, as `/feedback` opens its pane, opens in Wings' sidebar.

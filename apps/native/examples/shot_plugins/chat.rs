@@ -1409,6 +1409,9 @@ esac"##,
         lines.push(output("hh2", "Built them.", false));
         lines.extend(called_message("hm2", "Build the cards", "Resume the cards now and keep the tests green.", "{\"success\":true,\"message\":\"Resuming agent e5f6a7b8\",\"resumedAgentId\":\"e5f6a7b8\"}", false));
         lines.extend(called_message("hm3", "zz99", "Are you there?", "No agent or teammate is named zz99.", true));
+        // A name and a state that leave the word between them no room.
+        lines.push(tool("hh3", "Task", json!({ "description": "Check the open pull request and issue comments", "subagent_type": "Explore", "prompt": "Check the comments" })));
+        lines.extend(called_message("hm5", "Check the open pull request and issue comments", "You can also do the fixes in a worktree.", "Message queued for delivery to b2c3d4e5 at its next tool round.", false));
         lines.extend(called_message("hm4", "a94c7ef", "Add the refund fix to the 2.4 notes.", "Message queued for delivery to a94c7ef at its next tool round.", false));
         lines.push(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
         lines
