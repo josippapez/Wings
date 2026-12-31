@@ -35,7 +35,11 @@ if($fresh){
   Get-ChildItem $dir -Force|Where-Object{$_.Name -match '^(sshd_config|administrators_authorized_keys|ssh_host_.*)$'}|ForEach-Object{trust $_.FullName}
   if(passwords){quit 6 $takes}
   # Keys only, no passwords, and only from this network, before it first starts
-  if(-not(Test-Path $conf)){Copy-Item "$system\OpenSSH\sshd_config_default" $conf}
+  if(-not(Test-Path $conf)){
+    Copy-Item "$system\OpenSSH\sshd_config_default" $conf
+    # With Windows' permission prompt turned off it belongs to the account, and wouldn't be trusted the next time
+    $its=Get-Acl -LiteralPath $conf;$its.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544');Set-Acl -LiteralPath $conf $its
+  }
   $text=[IO.File]::ReadAllText($conf);$only="PasswordAuthentication no`r`nChallengeResponseAuthentication no`r`n"
   if(-not $text.StartsWith($only)){[IO.File]::WriteAllText($conf,$only+$text)}
   Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -RemoteAddress LocalSubnet -ErrorAction SilentlyContinue

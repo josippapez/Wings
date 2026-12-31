@@ -273,6 +273,8 @@ mod tests {
         std::fs::create_dir_all(&ssh).unwrap();
         let rights = |path: &std::path::Path, change: &[&str]| output("icacls", &[&[path.to_str().unwrap()], change].concat()).unwrap();
         rights(&ssh, &["/inheritance:r", "/grant", "*S-1-5-18:(OI)(CI)F", "/grant", "*S-1-5-32-544:(OI)(CI)F"]);
+        // On some PCs what an administrator makes is their own, with rights to it.
+        rights(&ssh, &["/remove", output("whoami", &[]).unwrap().trim()]);
         std::fs::write(ssh.join("sshd_config"), "Port 2222\r\nMatch Group administrators\r\n").unwrap();
         // Someone else's key, with no line end after it.
         std::fs::write(ssh.join("administrators_authorized_keys"), "ssh-rsa AAAA someone").unwrap();
