@@ -47,6 +47,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Signing in with a passkey on your phone or tablet reaches it over Bluetooth.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Finding your other computers in Settings, Environments, and running commands on them.</string>
+  <key>NSBonjourServices</key><array><string>_wings-pair._tcp</string></array>
 </dict>
 </plist>
 EOF
@@ -81,6 +83,7 @@ cat > "$HELPER/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Programs in your terminals, like ssh or a dev server, use your network.</string>
 </dict>
 </plist>
 EOF

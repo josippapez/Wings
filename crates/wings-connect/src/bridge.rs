@@ -222,7 +222,10 @@ fn handle(bridge: &Bridge, message: Value) {
             let version = PROTOCOLS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOLS[0]);
             // Wings closed or slow: the static text alone.
             let reply = bridge.ask(json!({ "op": "list" }), INSTRUCTIONS_WAIT);
-            let lines: Vec<&str> = reply.as_ref().ok().and_then(|r| r["instructions"].as_array()).map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
+            // The other computers first: they are few, and they work with Wings closed too.
+            let computers = crate::computers::told();
+            let plugins = reply.as_ref().ok().and_then(|r| r["instructions"].as_array()).into_iter().flatten().filter_map(Value::as_str);
+            let lines: Vec<&str> = computers.as_deref().into_iter().chain(plugins).collect();
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": true } },

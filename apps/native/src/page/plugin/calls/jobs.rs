@@ -3,6 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -12,9 +13,12 @@ use wings_ptyd::{
     host::{Config, test_host},
 };
 
-use crate::page::plugin::{
-    FrameState, StatePlace,
-    testing::{Caller, Heard, Kind, Rig, pane, plugin},
+use crate::page::{
+    plugin::{
+        FrameState, StatePlace,
+        testing::{Caller, Heard, Kind, Rig, pane, plugin},
+    },
+    runtime::fake::{self, Cx, Guest},
 };
 
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
@@ -329,6 +333,58 @@ fn an_outside_providers_main_and_a_main_that_provides_nothing_still_cant_write_w
         hear(&main, 2);
     }
     let _ = std::fs::remove_file(&marker);
+    std::fs::remove_file(&script).unwrap();
+}
+
+/// The Claude Code plugin's main ran past its turn, and the Claude of every chat ended as Wings started the main again.
+#[test]
+fn a_main_started_again_after_it_stopped_takes_over_the_program_the_one_before_ran() {
+    /// Starts a program and stops for good at its first line. One started after it adopts what that left.
+    struct Main {
+        script: String,
+        flag: PathBuf,
+        lines: mpsc::Sender<String>,
+    }
+    impl Guest for Main {
+        fn start(&mut self, cx: &mut Cx<'_>) {
+            cx.call("processes", json!({}));
+        }
+        fn deliver(&mut self, cx: &mut Cx<'_>, kind: &str, _id: u32, text: &str) {
+            let answer = || serde_json::from_str::<Value>(text).unwrap();
+            match kind {
+                "resolve" if answer() == json!([]) => {
+                    cx.call("spawn", main_spawn("agent", &self.script, Some(SESSION), true));
+                    cx.call("processWrite", json!({ "token": "agent", "text": "first\n" }));
+                }
+                "resolve" if answer()[0]["id"].is_string() => {
+                    cx.call("adopt", json!({ "from": answer()[0]["id"], "token": "agent" }));
+                    std::fs::write(&self.flag, "").unwrap();
+                }
+                "output" => {
+                    self.lines.send(text.to_owned()).unwrap();
+                    if !self.flag.exists() {
+                        cx.stop("the page ran for too long and was stopped");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (server, _host) = test_host(Config::default());
+    let flag = tmp().join(format!("wings-job-main-stopped-flag-{}", std::process::id()));
+    let script = waits_for(&flag, "main-stopped");
+    let rig = provider_rig(&script, &server, Kind::OwnProvider);
+    let (lines, heard) = mpsc::channel();
+    let made = (script.clone(), flag.clone());
+    let source = fake::source("main", move || Box::new(Main { script: made.0.clone(), flag: made.1.clone(), lines: lines.clone() }));
+    let host = Arc::new(rig.host);
+    host.keep_main(source.into(), Arc::new(|_| {})).unwrap();
+    let mut next = || heard.recv_timeout(Duration::from_secs(10)).expect("a line of the program");
+    assert_eq!(next(), "first");
+    // Kept while no main heard it, or printed after.
+    while next() != "during" {}
+    drop(host);
+    std::fs::remove_file(&flag).unwrap();
     std::fs::remove_file(&script).unwrap();
 }
 

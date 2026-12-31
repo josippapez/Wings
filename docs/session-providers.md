@@ -135,7 +135,9 @@ session <key>" for a key it doesn't run (`attach` answers `{ running: false }` i
 | `ext` `write` | `text` (as it is, with its trailing `\n`) | |
 | `ext` `stop` | | closes the program's input |
 | `ext` `note` | `note` (kept with the program), `heard?` (once a turn has ended: the lines the chat has heard since its last start or attach, which the plugin and Wings may then let go of), `claude_session?` | |
-| `ext` `attach` | | `{ running, claude_session, note, heard, lines[], frames[], program, args[], cwd }`: `heard` is the absolute index of `lines[0]`, and `lines` the ones not acknowledged. `frames` are all the frames the program said so far, neutral and `x.claude.*` (not the lines and the end), in order, at most the last 20,000: a chat that draws from them has the whole history of a program it comes back to. `{ running: false }` when it doesn't run |
+| `ext` `follow` | | a chat still follows the program, which a new main would otherwise stop after 60 s |
+| `ext` `attach` | | `{ running, claude_session, note, heard, lines[], more, program, args[], cwd }`: `heard` is the absolute index of `lines[0]`, and `lines` the ones not acknowledged, about 4 MB of them: with `more`, `lines` gives the rest. `{ running: false }` when it doesn't run |
+| `ext` `lines` | `from` | `{ lines[], more }`: the lines not acknowledged from the absolute index `from` on, about 4 MB of them. Wings stops a main whose turn runs too long, with every Claude it runs, so a long turn's lines never go in one answer |
 
 Frames, with the key as `session` and a rising `seq`:
 
@@ -143,11 +145,10 @@ Frames, with the key as `session` and a rising `seq`:
 |---|---|
 | `x.claude.line` | `line` (one stdout line: JSON, or text when it isn't), `n` (its absolute index for the program, from 0 at spawn and on across restarts of the plugin). A `{ "wingsDropped": n }` line (Wings let go of lines for room) comes without an `n` |
 | `x.claude.exit` | `exit` (`{ code, stderr }`) or `error` |
+| `x.claude.adopted` | the plugin started again and took the program over: a chat that still follows it answers with `ext follow` |
 
 After a restart of Wings or of the plugin the program goes on and its next main takes it over: `attach` gives the chat
-the lines it hasn't acknowledged, and the frames: the main makes them of the lines Wings replays to it, all it kept. A chat
-that draws from the frames doesn't pass `heard` to `ext note`, so Wings keeps every line (up to what it keeps for room) for the
-next main to read again.
+the lines it hasn't acknowledged.
 
 ### What the neutral frames say of Claude Code
 
@@ -249,7 +250,7 @@ After a restart of Wings or of the plugin the next main takes the program over: 
 never acknowledges lines), and the note it keeps (the session, folder, model, mode, the last `seq` sent and what the
 person did: messages sent, cards answered, Stop) lets the new main come to the same frames, sending only those past that
 `seq`. Wings calls `release` when the last chat page closes; the program stops 60 s later unless one follows it again. A
-program that starts, or that a new main takes over, counts as released until a chat attaches.
+program that starts, or that a new main takes over, counts as released until a chat attaches or says it follows it.
 
 ## Where a provider adds its own
 

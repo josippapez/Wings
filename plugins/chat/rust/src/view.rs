@@ -1438,11 +1438,12 @@ fn describe(tools: &[&Tool], session: &Session) -> String {
             // A call that has no result yet still runs: "Running 2 commands" when all do, "2 commands · 1 running" (the total
             // first, then how many of them run) when some are done, so the count never says ran for one that still runs.
             let running = if *verb == "Ran" { tools.iter().filter(|tool| names.contains(&tool.name.as_str()) && session.runs(tool)).count() } else { 0 };
+            let place = if *noun == "command" { crate::computer_call::where_ran(tools) } else { String::new() };
             (n > 0).then(|| match (noun.is_empty(), running) {
                 (true, _) => (*verb).to_owned(),
-                (false, 0) => format!("{verb} {}", plural(n, noun)),
-                (false, all) if all == n => format!("Running {}", plural(n, noun)),
-                (false, some) => format!("{} · {some} running", plural(n, noun)),
+                (false, 0) => format!("{verb} {}{place}", plural(n, noun)),
+                (false, all) if all == n => format!("Running {}{place}", plural(n, noun)),
+                (false, some) => format!("{}{place} · {some} running", plural(n, noun)),
             })
         })
         .collect();
@@ -1551,6 +1552,7 @@ fn call_head(tool: &Tool, look: &crate::tool_pictures::Look, opened: bool, c: &C
         .child(mark)
         .child(text(if running { look.name.as_str() } else { look.past.as_str() }).prop("weight", "medium"))
         .child(text(look.target.as_str()).prop("mono", look.code_target()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true).prop("title", whole))
+        .maybe(look.computer.as_deref().map(|computer| badge(computer, None).prop("title", format!("Ran on {computer}, not on this computer"))))
         .maybe(pictures::row_picture(look))
         .maybe((!said.is_empty()).then(|| text(said).prop("size", "small").prop("tone", tone).prop("truncate", true)))
         .maybe(c.session.ran_for(&tool.id).map(|ms| muted(ran_for(ms)).prop("size", "small")))

@@ -492,6 +492,10 @@ pub struct Session {
     /// The ids of the calls in the transcript read back as the page opened: made before it, maybe before Wings last
     /// started and numbered its tabs from zero again, so a tab one of them names may hold another chat now (`peers.rs`).
     pub read_calls: HashSet<String>,
+    /// The uuid of the last entry read back, and the turn it was in while that has no answer: `take_in_missed` goes on
+    /// from there.
+    pub(crate) read_to: Option<String>,
+    pub(crate) read_on: Option<ReadTurn>,
     /// The goal `/goal` set, while Claude Code works to meet it (`goal.rs`).
     pub goal: Option<crate::goal::Goal>,
     /// The scheduled tasks and the wakeup this chat's Claude set (`scheduled.rs`).
@@ -663,6 +667,12 @@ impl Session {
         } else {
             self.started_in = entries.iter().find_map(|entry| entry["cwd"].as_str().filter(|cwd| !cwd.is_empty())).map(str::to_owned);
         }
+        self.keep_read(entries);
+    }
+
+    /// Keeps the ids of the calls in `entries`, which are read back, and which of them was the last.
+    fn keep_read(&mut self, entries: &[Value]) {
+        self.read_to = entries.iter().rev().find_map(|entry| entry["uuid"].as_str().map(str::to_owned)).or(self.read_to.take());
         let blocks = entries.iter().flat_map(|entry| entry["message"]["content"].as_array().into_iter().flatten());
         self.read_calls.extend(blocks.filter(|block| block["type"] == "tool_use").filter_map(|block| block["id"].as_str().map(str::to_owned)));
     }

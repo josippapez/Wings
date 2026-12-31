@@ -1942,6 +1942,21 @@ esac"##,
     ]);
     // One turn with a finished call of each kind the chat draws as a row, in a made-up cart fix: its calls are one run, opened by
     // the scene. A call and its result carry their own times, so each row says how long it took.
+    let other_computer = {
+        let call = |id: &str, command: &str, at: u32, said: &str, failed: bool| {
+            let mut line = assistant(json!([{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }]));
+            line["timestamp"] = json!(format!("2026-11-25T06:00:{at:02}.000Z"));
+            let result = json!({ "type": "user", "timestamp": format!("2026-11-25T06:00:{:02}.900Z", at), "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": said, "is_error": failed }] } });
+            [line, result]
+        };
+        let mut lines = vec![init.clone(), user("Is the training on my PC still going?")];
+        lines.extend(call("oc1", "wings run gaming-pc 'Get-Process python | Select-Object Id,CPU'", 0, "  Id    CPU\n  --    ---\n8124 5310.2", false));
+        lines.extend(call("oc2", "wings run gaming-pc --in 'C:\\Projects\\train' 'Get-Content train.log -Tail 3' 2>&1 | tail -3", 1, "epoch 41/60  loss 0.0183\nepoch 42/60  loss 0.0181\nepoch 43/60  loss 0.0180", false));
+        lines.extend(call("oc3", "wings run gaming-pc 'git -C C:\\Projects\\train status --short'", 2, " M train.py", false));
+        lines.push(text("Yes. It's on epoch 43 of 60 and the loss is still going down."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_000, "num_turns": 2, "result": "", "total_cost_usd": 0.02 }));
+        opened(lines)
+    };
     let tool_rows = {
         let stamp = |ms: u64| format!("2026-11-25T06:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
         // A call and its result, `took` ms apart.
@@ -2169,6 +2184,8 @@ esac"##,
         // waits let the dock's column finish sliding shut, which holds the terminal's place until it has.
         ("dock-narrow", panes_session.clone(), None, Some("wait:1500"), "pnpm dev"),
         ("tabs-title-narrow", panes_session.clone(), None, None, "Review"),
+        // Commands on another computer: the count says where, and each row has the computer's name.
+        ("other-computer", other_computer, None, Some("row:Worked for 4s;row:Ran 3 commands"), "epoch 43"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
         ("tool-rows", tool_rows.clone(), None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.

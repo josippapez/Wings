@@ -70,6 +70,9 @@ pub struct Config {
     /// Code to it. `None` serves nothing and leaves Claude Code alone, as in tests and screenshots, which must never take
     /// the socket of the Wings you are using; only `main` sets it.
     pub socket: Option<PathBuf>,
+    /// Where your other computers are kept (`wings_computers::Store`), the folder the `wings` command reads too. `None`
+    /// keeps none; only `main` sets it.
+    pub computers: Option<PathBuf>,
     /// The terminal servers panes run in, so they outlive the app (`WINGS_TERMINAL_SERVER=1`). `None` runs every pane
     /// in the app, as tests do unless they start a server of their own.
     #[cfg(unix)]
@@ -169,6 +172,7 @@ impl Config {
             semantic: crate::data_dir::state_file().and_then(|state| Some(state.parent()?.join("semantic"))),
             editors: None,
             socket: None,
+            computers: None,
             #[cfg(unix)]
             terminal_server: None,
             volumes: PathBuf::from("/Volumes"),

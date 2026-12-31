@@ -9164,6 +9164,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wings-computers"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "wings-connect"
 version = "0.1.0"
 dependencies = [
@@ -9176,6 +9188,7 @@ dependencies = [
  "ureq",
  "vte",
  "wings-agents",
+ "wings-computers",
  "wings-plugins",
  "wings-spaces",
 ]
@@ -9210,7 +9223,7 @@ dependencies = [
 
 [[package]]
 name = "wings-native"
-version = "0.2.256"
+version = "0.2.257"
 dependencies = [
  "accesskit",
  "async-channel",
@@ -9267,6 +9280,7 @@ dependencies = [
  "wings-agents",
  "wings-browser-cookies",
  "wings-chromium",
+ "wings-computers",
  "wings-connect",
  "wings-disk-usage",
  "wings-editors",

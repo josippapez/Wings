@@ -1,11 +1,12 @@
 //! How Wings connects to Claude Code, the same in every Wings app so one can replace another without a change to
 //! Claude Code's config: the status line and hooks in its settings (`settings`), the MCP server registered with it
 //! (`register`), the socket the app serves (`server`), and the `wings` commands Claude Code and you run, which talk to
-//! that socket (`cli`, and `bridge` for `wings --mcp`). `statusline` keeps what Claude Code tells its status line, `usage`
+//! that socket (`cli`, and `bridge` for `wings --mcp`) or run on your other computers (`computers`). `statusline` keeps what Claude Code tells its status line, `usage`
 //! reads the usage limits as Claude Code's `/usage` does, and `panes` and `project_info` are Wings' own tools.
 
 pub mod bridge;
 pub mod cli;
+pub mod computers;
 pub mod harnesses;
 pub mod opencode;
 pub mod panes;
@@ -28,6 +29,9 @@ pub fn run_command(args: &[String], version: &'static str) -> Option<i32> {
         Some("statusline") => cli::statusline(args.get(1).is_some_and(|a| a == "--pass")),
         Some("worktree-setup") => cli::worktree_setup(&args[1..]),
         Some("performance") => cli::performance(&args[1..]),
+        Some("computers") => computers::list(),
+        Some("run") => computers::run(&args[1..]),
+        Some("copy") => computers::copy(&args[1..]),
         Some("tools") => cli::tools(),
         Some("call") => cli::call(&args[1..]),
         // A plugin's id, like `tasks`: one of its commands. Anything starting with `-` is left to the app.

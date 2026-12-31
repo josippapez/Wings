@@ -1,6 +1,6 @@
 [package]
 name = "wings-native"
-version = "0.2.256"
+version = "0.2.257"
 edition = "2024"
 publish = false
 
@@ -58,6 +58,7 @@ wings-editors = { path = "../../crates/wings-editors" }
 wings-gitwatch = { path = "../../crates/wings-gitwatch" }
 wings-spaces = { path = "../../crates/wings-spaces" }
 wings-connect = { path = "../../crates/wings-connect" }
+wings-computers = { path = "../../crates/wings-computers" }
 wings-ptyd = { path = "../../crates/wings-ptyd" }
 # The built-in Browser: another browser's cookies and extensions, read on the person's click (`web/`).
 wings-browser-cookies = { path = "../../crates/wings-browser-cookies" }

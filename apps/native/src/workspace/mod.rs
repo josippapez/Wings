@@ -21,6 +21,7 @@ mod dock_tests;
 mod drag_slot;
 mod chat_head;
 mod close_chat;
+pub mod computers;
 #[cfg(all(test, feature = "test-support"))]
 mod close_keys_tests;
 #[cfg(all(test, feature = "test-support"))]
@@ -382,6 +383,8 @@ pub struct Workspace {
     watching_mounts: bool,
     /// Whether the terminals can read other apps' data, and the dialog that asks for it.
     disk_access: disk_access::DiskAccess,
+    /// Your other computers, and the question when one asks to use this one.
+    computers: computers::Computers,
     first_launch: first_launch_plugins::FirstLaunch,
     /// Settings' list of terminal servers, its Stop dialog, and the panes moving off an older server.
     #[cfg(unix)]
@@ -593,6 +596,7 @@ impl Workspace {
             tools_at_start: None,
             watching_mounts: false,
             disk_access: Default::default(),
+            computers: Default::default(),
             first_launch: Default::default(),
             #[cfg(unix)]
             older: Default::default(),

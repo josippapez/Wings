@@ -812,10 +812,24 @@ impl Shared {
     /// Takes out the programs whose frames may be followed by others where they run, and those still waiting for one:
     /// what an update or restart hands the plugin's next run. They no longer reach the frames that started them.
     pub(super) fn hand_over(&self) -> Handover {
+        let orphans = std::mem::take(&mut *self.orphans.lock().unwrap());
+        let mut handed = self.hand_over_from(|_| true);
+        handed.0.extend(orphans.into_iter().map(|orphan| (orphan.token, orphan.running)));
+        handed
+    }
+
+    /// Leaves what a main that stopped for good ran to the one started in its place, as an update hands it on.
+    pub(super) fn leave_main(self: &Arc<Self>) {
+        let left = self.hand_over_from(|place| matches!(place, Place::Main));
+        if !left.0.is_empty() {
+            self.take_handover(left, GRACE);
+        }
+    }
+
+    fn hand_over_from(&self, from: impl Fn(&Place) -> bool) -> Handover {
         let mut processes = self.processes.lock().unwrap();
-        let mut orphans = self.orphans.lock().unwrap();
-        let mut handed: Vec<(String, Arc<Running>)> = orphans.drain(..).map(|orphan| (orphan.token, orphan.running)).collect();
-        let placed: Vec<String> = processes.iter().filter(|(_, running)| running.place.is_some()).map(|(token, _)| token.clone()).collect();
+        let mut handed = Vec::new();
+        let placed: Vec<String> = processes.iter().filter(|(_, running)| running.place.as_ref().is_some_and(&from)).map(|(token, _)| token.clone()).collect();
         for token in placed {
             if let Some(running) = processes.remove(&token) {
                 running.out.lock().unwrap().listener = None;

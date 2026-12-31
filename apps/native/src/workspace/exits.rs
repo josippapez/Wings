@@ -272,6 +272,12 @@ impl Workspace {
             Self::disk_access_dialog,
             cx,
         );
+        let computer_asks = self.layer(
+            "computer-asks",
+            |this| &mut this.computers.question,
+            Self::computer_question_dialog,
+            cx,
+        );
         let first_launch = self.layer(
             "first-launch-plugins",
             |this| &mut this.first_launch.asking,
@@ -344,6 +350,7 @@ impl Workspace {
             dialog("setup-approval", setup),
             dialog("plugin-modal", plugin_modal),
             dialog("app-data-access", disk_access),
+            dialog("computer-asks", computer_asks),
             dialog("first-launch-plugins", first_launch),
             dialog("worktree-setup", worktree_setup),
             dialog("tools-at-start", tools_at_start),

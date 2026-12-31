@@ -23,6 +23,7 @@ vte = "0.15.0"
 ureq = "3.4.2"
 sha2 = "0.11"
 wings-agents = { path = "../wings-agents" }
+wings-computers = { path = "../wings-computers" }
 wings-plugins = { path = "../wings-plugins" }
 wings-spaces = { path = "../wings-spaces" }
 

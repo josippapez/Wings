@@ -66,6 +66,7 @@ fn run() -> Result<(), String> {
     config.socket = wings_connect::cli::socket()
         .ok()
         .filter(|socket| !wings_connect::server::served(socket));
+    config.computers = wings_connect::computers::folder();
     // New panes run in the terminal server, where they outlive the app, unless Settings turned it off. Off, the panes a
     // server still runs are attached all the same.
     #[cfg(unix)]

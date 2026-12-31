@@ -22,6 +22,10 @@ Each project has tabs, and each tab can split into panes. Rename, reorder and mo
 
 Wings adds its MCP server to Claude Code and OpenCode when it starts. An agent can then list the other panes and read what they show, open a tab and run a command in it, message the agent in another pane, search past sessions, and send you a notification. Plugin tools come along, and `wings <plugin> <tool>` runs them from the command line.
 
+### Your other computers
+
+Settings, Environments adds a computer you own, like a Windows PC next to your Mac. With Wings on both, each shows the same number: you press Allow on the one that is asked, then add it on the other. Wings then sets up Windows' own SSH server there and signs in with a key of its own. For a computer without Wings you paste one command on it. From then on Claude can run commands and copy files there from any chat, with the same questions as for commands here, and you can too: `wings run gaming-pc '<command>'`, `wings copy <file> gaming-pc:<path>`. Letting a Mac with Wings be used this way isn't in yet: add it with the pasted command.
+
 ### Command palette
 
 ⌘K opens a palette for commands, projects, tabs, agents and sessions. It lists every shortcut. The Tab, Pane and View menus show them too.

@@ -132,8 +132,10 @@ enum Following {
         from: u64,
         /// The page took the session over from a page before, and hears your messages Claude Code read as `reattach` does.
         taken_over: bool,
-        /// Frames that came before the page knew where to go on from, kept until it does.
+        /// Frames that came before the page knew where to go on from, kept until it does (`release`).
         held: Option<Vec<Value>>,
+        /// Told once a frame is held (`first_held`).
+        waits: Option<task::Sender<()>>,
     },
     /// A provider that streams only the contract's frames.
     Session,
@@ -200,8 +202,11 @@ fn heard(provider: &str, frame: &Value) {
     let ours = FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
         let followed = followed.as_mut().filter(|followed| followed.provider == provider && frame["session"] == followed.key.as_str())?;
-        if let Following::Claude { held: Some(held), .. } = &mut followed.following {
+        if let Following::Claude { held: Some(held), waits, .. } = &mut followed.following {
             held.push(frame.clone());
+            if let Some(waits) = waits.take() {
+                waits.send(());
+            }
             return None;
         }
         Some((followed.run, matches!(followed.following, Following::Claude { .. })))
@@ -209,6 +214,11 @@ fn heard(provider: &str, frame: &Value) {
     let Some((run, claude)) = ours else { return };
     match frame["type"].as_str() {
         Some("x.claude.line" | "x.claude.exit") => heard_claude(run, frame),
+        // The plugin started again and took its Claude Code over, which it stops unless a page says it still follows it.
+        Some("x.claude.adopted") => {
+            let key = frame["session"].as_str().unwrap_or_default().to_owned();
+            task::spawn(async move { drop(ext(&key, "follow", json!({})).await) });
+        }
         // The Claude Code plugin sends its neutral frames beside the lines; the chat reads the lines for now, so these would draw twice.
         _ if claude => {}
         // A provider's own frames another chat would know: none here but Claude Code's.
@@ -261,16 +271,31 @@ pub struct Attached {
 /// Follows the session `key` and asks what of it the page needs: the lines its Claude Code printed that no page said it
 /// had what it needed of. None when it no longer runs. The frames that come meanwhile wait for `go`.
 pub async fn attach(key: &str) -> Option<Attached> {
-    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, provider: PROVIDER.to_owned(), key: key.to_owned(), following: Following::Claude { from: 0, taken_over: false, held: Some(Vec::new()) }, ended: None }));
+    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, provider: PROVIDER.to_owned(), key: key.to_owned(), following: Following::Claude { from: 0, taken_over: false, held: Some(Vec::new()), waits: None }, ended: None }));
     // Following first, so that a line printed after `attach` answers comes as a frame.
     host::follow_session(PROVIDER, key).await.ok()?;
-    let answer = ext(key, "attach", json!({})).await.ok().filter(|answer| answer["running"] == true)?;
+    let mut answer = ext(key, "attach", json!({})).await.ok().filter(|answer| answer["running"] == true)?;
+    let heard = answer["heard"].as_u64().unwrap_or(0);
+    // A long turn's lines come in pieces: all in one answer had Wings stop the plugin, with every Claude it ran.
+    let mut lines = Vec::new();
+    let mut piece = answer["lines"].take();
+    let mut more = answer["more"] == true;
+    loop {
+        if let Value::Array(piece) = piece {
+            lines.extend(piece);
+        }
+        if !more {
+            break;
+        }
+        let mut next = ext(key, "lines", json!({ "from": heard + lines.len() as u64 })).await.ok()?;
+        (piece, more) = (next["lines"].take(), next["more"] == true);
+    }
     let texts = |value: &Value| value.as_array().into_iter().flatten().filter_map(|text| text.as_str().map(str::to_owned)).collect();
     Some(Attached {
         claude_session: answer["claude_session"].as_str().map(str::to_owned),
         note: answer["note"].clone(),
-        heard: answer["heard"].as_u64().unwrap_or(0),
-        lines: answer["lines"].as_array().cloned().unwrap_or_default(),
+        heard,
+        lines,
         args: texts(&answer["args"]),
     })
 }
@@ -278,13 +303,52 @@ pub async fn attach(key: &str) -> Option<Attached> {
 /// Hears the session `key` for the start `run`, from line `from` on, with the frames that waited: the end of its Claude
 /// Code once it ends.
 pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Output = Result<Value, String>> + use<> {
+    let end = go_later(run, key);
+    release(run, key, from, taken_over);
+    end
+}
+
+/// `go`, with the frames still waiting until `release`.
+pub fn go_later(run: u32, key: &str) -> impl Future<Output = Result<Value, String>> + use<> {
     let (ended, end) = task::oneshot();
+    FOLLOWED.with(|followed| {
+        if let Some(followed) = followed.borrow_mut().as_mut().filter(|followed| followed.key == key) {
+            followed.run = run;
+            followed.ended = Some(ended);
+        }
+    });
+    async move { end.await.unwrap_or_else(|| Err(ENDED.into())) }
+}
+
+/// Waits until a frame of the session followed waits for `release`: the first its Claude Code said.
+pub async fn first_held() {
+    let first = FOLLOWED.with(|followed| match followed.borrow_mut().as_mut().map(|followed| &mut followed.following) {
+        Some(Following::Claude { held: Some(held), waits, .. }) if held.is_empty() => {
+            let (sender, first) = task::oneshot();
+            *waits = Some(sender);
+            Some(first)
+        }
+        _ => None,
+    });
+    if let Some(first) = first {
+        let _ = first.await;
+    }
+}
+
+/// The uuids of the lines that wait for `release`.
+pub fn held_uuids() -> Vec<String> {
+    FOLLOWED.with(|followed| match followed.borrow().as_ref().map(|followed| &followed.following) {
+        Some(Following::Claude { held: Some(held), .. }) => held.iter().filter_map(|frame| frame["line"]["uuid"].as_str().map(str::to_owned)).collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// Hears the frames of the session `key` that waited, from line `from` on, and each new one as it comes.
+pub fn release(run: u32, key: &str, from: u64, taken_over: bool) {
     let held = FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
-        let followed = followed.as_mut().filter(|followed| followed.key == key)?;
-        followed.run = run;
-        followed.ended = Some(ended);
-        let before = std::mem::replace(&mut followed.following, Following::Claude { from, taken_over, held: None });
+        let followed = followed.as_mut().filter(|followed| followed.key == key && followed.run == run)?;
+        let before = std::mem::replace(&mut followed.following, Following::Claude { from, taken_over, held: None, waits: None });
         match before {
             Following::Claude { held, .. } => held.map(|held| (followed.provider.clone(), held)),
             Following::Session => None,
@@ -293,7 +357,6 @@ pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Outpu
     if let Some((provider, held)) = held {
         held.iter().for_each(|frame| heard(&provider, frame));
     }
-    async move { end.await.unwrap_or_else(|| Err(ENDED.into())) }
 }
 
 /// Starts Claude Code `program` with `flags` beside the chat's own, in `cwd`, reading `opening` first, going on with

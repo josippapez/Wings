@@ -804,6 +804,9 @@ fn keep_main(
     let Some(this) = host.upgrade() else {
         return Ok(());
     };
+    // What a main that stopped for good ran goes on, for this one to take over: a stopped Claude Code main ended the Claude
+    // of every chat.
+    this.shared.leave_main();
     let started = Instant::now();
     let (again, report_here) = ((host, source.clone(), report.clone()), report);
     this.start_main(&source, move |event| {

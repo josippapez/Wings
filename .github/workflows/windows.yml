@@ -49,7 +49,7 @@ jobs:
       - name: Test
         run: |
           failed=""
-          for crate in plugin-storage gitwatch editors disk-usage web-extensions spaces terminal ptyd agents plugins connect; do
+          for crate in plugin-storage gitwatch editors disk-usage web-extensions spaces terminal ptyd agents plugins computers connect; do
             echo "::group::wings-$crate"
             # The crates have no lock file of their own in the repo: the app's gives them the versions it ships with.
             cp apps/native/Cargo.lock "crates/wings-$crate/Cargo.lock"

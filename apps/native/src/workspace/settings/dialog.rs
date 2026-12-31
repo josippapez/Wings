@@ -59,6 +59,7 @@ impl Workspace {
             Section::Keyboard => self.keyboard_cards(cx),
             Section::Editor => self.editor_cards(cx),
             Section::Agents => self.agents_cards(cx),
+            Section::Environments => self.environments_cards(cx),
             Section::Tools => self.tools_cards(cx),
             Section::Notifications => self.notification_cards(cx),
             Section::Experimental => self.experimental_cards(cx),

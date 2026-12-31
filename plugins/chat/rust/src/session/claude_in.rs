@@ -116,7 +116,7 @@ impl Session {
     /// chat read back had its "Worked for" line, and none folded. A turn you stopped stays open. The last turn, which may
     /// still be under way, is left to the caller: returned when it ended with an answer, for `end_read_turn`.
     pub fn take_in_read(&mut self, entries: &[Value]) -> Option<ReadTurn> {
-        let mut turn: Option<ReadTurn> = None;
+        let mut turn = self.read_on.take();
         for entry in entries {
             if entry["isSidechain"] == true {
                 self.take_in(entry);
@@ -140,7 +140,24 @@ impl Session {
             }
             self.take_in(entry);
         }
+        self.read_on = turn.filter(|turn| !turn.answered);
         turn.filter(|turn| turn.answered)
+    }
+
+    /// Takes in what the Claude Code before wrote after the transcript was read back (`read_back`), as one still ending
+    /// does while the chat starts it again: of the newest `entries`, those after the last one read, up to the first the
+    /// new Claude Code said (`heard`, the uuids of its lines) or read of the chat.
+    pub fn take_in_missed(&mut self, entries: &[Value], heard: &[String]) {
+        let Some(at) = self.read_to.as_ref().and_then(|last| entries.iter().rposition(|entry| entry["uuid"] == last.as_str())) else {
+            return;
+        };
+        let new = |entry: &&Value| !entry["uuid"].as_str().is_some_and(|uuid| heard.iter().any(|heard| heard == uuid) || self.prompts.iter().any(|prompt| prompt.uuid == uuid));
+        let missed: Vec<Value> = entries[at + 1..].iter().take_while(new).cloned().collect();
+        self.keep_read(&missed);
+        if let Some(last) = self.take_in_read(&missed) {
+            self.end_read_turn(last);
+        }
+        self.stop_replayed();
     }
 
     /// Closes a turn read back that ended with Claude's answer (`take_in_read`), as its result line would have.

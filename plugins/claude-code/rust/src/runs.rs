@@ -34,11 +34,12 @@ const BASE_ARGS: [&str; 9] = [
     "--prompt-suggestions=true",
 ];
 const PROGRAMS: [&str; 2] = ["claude", "claude-rtk"];
-/// The frames kept for a chat that attaches: the most it can be told of a program that has said more than this.
-const MAX_FRAMES: usize = 20_000;
 /// The lines kept for a chat that hasn't acknowledged them. Past this the oldest go, as a chat that is this far behind
 /// reads its session's transcript instead.
 const MAX_LINES: usize = 20_000;
+/// About the most text of the kept lines in one answer. Wings stops a main whose turn runs too long, with every Claude it
+/// runs, and 20 MB of a long turn's lines in the one answer to a chat that attached did.
+const PIECE: usize = 4_000_000;
 /// The most frames on their way to Wings at once. Wings stops a frame that makes a call while 4,096 of its calls are
 /// unanswered, and the answers wait behind the lines it replays after a restart: a long turn's stopped this main.
 const FRAMES_OUT: usize = 1_000;
@@ -66,8 +67,6 @@ struct Run {
     seq: u64,
     /// What the lines and the writes say as `wings.session.v1` frames.
     neutral: Neutral,
-    /// The frames sent for this program so far, newest last, for a chat that attaches to it (`attach`).
-    sent: VecDeque<Value>,
     /// The generation of the last release (`release`), counting up from 0 with each one, while no chat page follows the
     /// program: it stops once `RELEASE_GRACE_MS` has passed since that release, if none has come since. None once a chat
     /// attaches.
@@ -94,7 +93,6 @@ impl Run {
             lost: 0,
             seq: first,
             neutral: Neutral::new(&cwd),
-            sent: VecDeque::new(),
             release_generation: None,
             stopped: false,
             program,
@@ -254,8 +252,10 @@ async fn adopt_left() {
         run.claude_session = left.session;
         run.note = left.note["note"].clone();
         RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
-        // Until the tab that opens again follows it: one no tab follows any more ran on after Wings restarted.
+        // Until the tab that opens again follows it: one no tab follows any more ran on after Wings restarted. A tab that
+        // stayed open, as when only this plugin restarts, hears this and says so (`ext follow`).
         release(&key);
+        emit(&key, json!({ "session": key, "type": "x.claude.adopted" }));
         watch(key, process);
     }
 }
@@ -309,14 +309,6 @@ fn emit(key: &str, mut frame: Value) {
         run.seq += 1;
         run.seq
     })).into();
-    RUNS.with(|runs| {
-        if let Some(run) = runs.borrow_mut().get_mut(key).filter(|_| frame["type"] != "x.claude.line" && frame["type"] != "x.claude.exit") {
-            run.sent.push_back(frame.clone());
-            if run.sent.len() > MAX_FRAMES {
-                run.sent.pop_front();
-            }
-        }
-    });
     WAITING.with(|waiting| waiting.borrow_mut().push_back(frame));
     send_waiting();
 }
@@ -378,6 +370,7 @@ async fn ext(params: &Value) -> Result<Value, String> {
     }
     let input = RUNS.with(|runs| runs.borrow().get(key).map(|run| run.input.clone())).ok_or_else(|| format!("No Claude Code runs session {key}"))?;
     match name {
+        "lines" => Ok(RUNS.with(|runs| runs.borrow().get(key).map(|run| piece(run, params["from"].as_u64().unwrap_or(0)))).unwrap_or_default()),
         "write" => {
             let text = params["text"].as_str().ok_or("write needs text")?;
             input.write(text).await?;
@@ -390,6 +383,14 @@ async fn ext(params: &Value) -> Result<Value, String> {
             RUNS.with(|runs| {
                 if let Some(run) = runs.borrow_mut().get_mut(key) {
                     run.stopped = true;
+                }
+            });
+            Ok(Value::Null)
+        }
+        "follow" => {
+            RUNS.with(|runs| {
+                if let Some(run) = runs.borrow_mut().get_mut(key) {
+                    run.release_generation = None;
                 }
             });
             Ok(Value::Null)
@@ -408,12 +409,41 @@ fn attach(key: &str) -> Value {
         Some(run) => {
             run.attach_base = run.base;
             run.release_generation = None;
-            json!({
-                "running": true, "claude_session": run.claude_session, "note": run.note, "heard": run.base,
-                "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd, "frames": run.sent
-            })
+            let mut answer = piece(run, run.base);
+            answer.as_object_mut().unwrap().extend([
+                ("running".to_owned(), true.into()),
+                ("claude_session".to_owned(), json!(run.claude_session)),
+                ("note".to_owned(), run.note.clone()),
+                ("heard".to_owned(), run.base.into()),
+                ("program".to_owned(), json!(run.program)),
+                ("args".to_owned(), json!(run.args)),
+                ("cwd".to_owned(), json!(run.cwd)),
+            ]);
+            answer
         }
     })
+}
+
+/// The kept lines from the one numbered `from` on, as many as fit a `PIECE` and at least one, and whether there are `more`.
+fn piece(run: &Run, from: u64) -> Value {
+    let mut room = PIECE;
+    let mut lines = Vec::new();
+    let mut left = run.lines.iter().skip(from.saturating_sub(run.base) as usize).peekable();
+    while let Some(line) = left.next_if(|line| lines.is_empty() || size(line) <= room) {
+        room = room.saturating_sub(size(line));
+        lines.push(line.clone());
+    }
+    json!({ "lines": lines, "more": left.peek().is_some() })
+}
+
+/// About how much text `value` is as JSON.
+fn size(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len() + 2,
+        Value::Array(items) => items.iter().map(size).sum::<usize>() + 2,
+        Value::Object(fields) => fields.iter().map(|(name, value)| name.len() + 4 + size(value)).sum::<usize>() + 2,
+        _ => 8,
+    }
 }
 
 /// Wings says no chat page follows the session `key` any more: its tab closed. The program stops after
@@ -553,7 +583,7 @@ mod tests {
 
     /// The `x.claude.*` frames, the lines and the end.
     fn claude_frames(calls: &Calls) -> Vec<Value> {
-        frames(calls).into_iter().filter(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("x.claude."))).collect()
+        frames(calls).into_iter().filter(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("x.claude.") && kind != "x.claude.adopted")).collect()
     }
 
     /// Wings replays a long turn's lines faster than it answers, and stopped this main at 4,096 unanswered calls.
@@ -814,29 +844,45 @@ mod tests {
         assert!(sent.windows(2).all(|pair| pair[1]["seq"].as_u64() > pair[0]["seq"].as_u64()));
     }
 
-    /// A chat that attaches draws the session from the frames, so it is given all of them: the ones a program already said and
-    /// the ones a main that took it over makes of the lines Wings replays.
+    /// A tab that stayed open while this main was started again followed on, and its Claude Code was stopped a minute later.
     #[test]
-    fn an_attaching_chat_gets_the_frames_of_the_program_so_far() {
-        let calls = record(Value::Null);
-        let key = started("");
-        let id = id_of(&calls, "spawn");
-        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc", "model": "m", "permissionMode": "default" }));
-        print(id, &json!({ "type": "assistant", "message": { "id": "a1", "content": [{ "type": "text", "text": "hi" }] } }));
-        let attached = ext_ok(&key, "attach", json!({}));
-        let kinds: Vec<&str> = attached["frames"].as_array().unwrap().iter().map(|frame| frame["type"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["session.started", "x.claude.session", "item.updated"]);
-        assert!(attached["frames"].as_array().unwrap().iter().all(|frame| frame["session"] == json!(key)));
-
-        let left = json!([{ "id": "left-0", "program": "claude", "args": ["-p"], "cwd": "/repo", "session": "abc", "note": { "key": "claude-5-1", "note": {}, "acked": 0 } }]);
-        let calls = record(left);
+    fn a_program_taken_over_goes_on_for_the_chat_that_says_it_still_follows_it() {
+        let calls = record(json!([{ "id": "left-0", "program": "claude", "args": ["-p"], "cwd": "/repo", "session": "abc", "note": { "key": "claude-5-1", "note": {}, "acked": 0 } }]));
         block_on(adopt_left());
-        let id = id_of(&calls, "adopt");
-        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc", "model": "m", "permissionMode": "default" }));
-        print(id, &json!({ "type": "assistant", "message": { "id": "a1", "content": [{ "type": "text", "text": "hi" }] } }));
-        let attached = ext_ok("claude-5-1", "attach", json!({}));
-        assert_eq!(attached["frames"].as_array().unwrap().len(), 3);
-        assert_eq!(attached["frames"][2]["item"]["text"], json!("hi"));
+        assert_eq!((&frames(&calls)[0]["type"], &frames(&calls)[0]["session"]), (&json!("x.claude.adopted"), &json!("claude-5-1")));
+        let stopped = || calls.borrow().iter().any(|(method, _)| method == "processStop");
+        ext_ok("claude-5-1", "follow", json!({}));
+        stop_if_released("claude-5-1", 0);
+        assert!(!stopped());
+        release("claude-5-1");
+        stop_if_released("claude-5-1", 0);
+        assert!(stopped());
+    }
+
+    /// A long turn's lines in one answer ran this main past its turn, and Wings stopped it with every Claude it ran.
+    #[test]
+    fn an_attaching_chat_gets_a_long_turns_lines_in_pieces() {
+        let _calls = record(Value::Null);
+        let key = started("");
+        let output = "x".repeat(PIECE / 3);
+        for n in 0..7 {
+            heard(&key, &json!({ "type": "user", "n": n, "message": { "content": output } }));
+        }
+        let mut answer = ext_ok(&key, "attach", json!({}));
+        let (mut got, mut pieces) = (Vec::new(), 1);
+        loop {
+            got.extend(answer["lines"].as_array().unwrap().iter().map(|line| line["n"].as_u64().unwrap()));
+            assert!(size(&answer["lines"]) <= PIECE + 100);
+            if answer["more"] != true {
+                break;
+            }
+            answer = ext_ok(&key, "lines", json!({ "from": got.len() }));
+            pieces += 1;
+        }
+        assert_eq!((got, pieces), ((0..7).collect(), 4));
+        // One line larger than a piece still goes.
+        heard(&key, &json!({ "type": "user", "n": 7, "message": { "content": "x".repeat(PIECE * 2) } }));
+        assert_eq!(ext_ok(&key, "lines", json!({ "from": 7 }))["lines"].as_array().unwrap().len(), 1);
     }
 
     /// The program's end is a status of the session, and a turn it cut short ends with it.

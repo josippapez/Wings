@@ -79,7 +79,7 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-fn fail(message: &str) -> i32 {
+pub(crate) fn fail(message: &str) -> i32 {
     eprintln!("wings: {message}");
     1
 }

@@ -123,6 +123,8 @@ test("packages a signed native bundle and matching local metadata", (t) => {
   }
   // Without it macOS ends the app when a page's passkey sign-in uses a phone or tablet, which goes over Bluetooth.
   assert.match(plist, /<key>NSBluetoothAlwaysUsageDescription<\/key><string>[^<]+<\/string>/);
+  assert.match(plist, /<key>NSLocalNetworkUsageDescription<\/key><string>[^<]+<\/string>/);
+  assert.match(plist, /<key>NSBonjourServices<\/key><array><string>_wings-pair\._tcp<\/string><\/array>/);
   for (const executable of ["wings-native", "wings-plugin-worker", "wings", "wings-terminal-server", "wings-embed"]) {
     assert.notEqual(statSync(join(bundle, "Contents/MacOS", executable)).mode & 0o111, 0, `${executable} is executable`);
   }

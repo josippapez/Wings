@@ -12,6 +12,8 @@
 mod chrome_scenes;
 #[path = "shot/diffs.rs"]
 mod diffs;
+#[path = "shot/environments.rs"]
+mod environments;
 #[path = "shot/launch_scenes.rs"]
 mod launch_scenes;
 #[path = "shot/parity.rs"]
@@ -385,6 +387,10 @@ fn scenes() {
     );
     cx.update(actions::bind);
     cx.update(|cx| wings_native::fonts::load(cx));
+    // `-- <out-dir> environments` renders only Settings, Environments, on the computer that asks and on the PC that is asked.
+    if std::env::args().nth(2).as_deref() == Some("environments") {
+        return environments::environments(&mut cx, &config, &out);
+    }
     if std::env::args().nth(2).as_deref() == Some("plugin-updates") {
         for width in [1000.0, 640.0] {
             let config = config.clone();

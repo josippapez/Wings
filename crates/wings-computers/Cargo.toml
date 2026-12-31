@@ -1,0 +1,29 @@
+[package]
+name = "wings-computers"
+version = "0.1.0"
+edition = "2021"
+description = "Your other computers in Wings: finding them on the network, letting one in, and running commands and copying files there"
+publish = false
+
+[lib]
+name = "wings_computers"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+# The key exchange between two computers. Already in the build, under every HTTPS request.
+ring = "0.17"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_Dns",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

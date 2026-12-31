@@ -46,6 +46,7 @@ mod code_view;
 #[cfg(feature = "chat")]
 mod tool_pictures;
 mod composer;
+mod computer_call;
 mod commands;
 #[cfg(any(feature = "chat", test))]
 mod conversation;

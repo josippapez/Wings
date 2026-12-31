@@ -706,6 +706,66 @@ mod page {
             assert!(chat::with(|c| c.session.working), "the new line was heard");
         }
 
+        /// A long turn's lines come in pieces: all of them in one answer had Wings stop every Claude the plugin ran.
+        #[test]
+        fn a_chat_that_follows_again_takes_a_long_turns_lines_in_pieces() {
+            let calls = Calls::default();
+            let kept = calls.clone();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                if params["params"]["name"] == "lines" {
+                    let reply = json!({ "type": "assistant", "uuid": "a7", "message": { "id": "m7", "content": [{ "type": "text", "text": "Both done." }] } });
+                    return Ok(json!({ "lines": [reply], "more": false }));
+                }
+                let attached = json!({ "running": true, "claude_session": SESSION, "note": null, "heard": 5, "lines": [init(SESSION), { "type": "system" }], "more": true, "args": ["-p"] });
+                Ok(crate::link::testing::answer_attaching(method, params, attached).unwrap_or(Value::Null))
+            });
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            let asked: Vec<Value> = provider_calls(&calls, "ext").into_iter().filter(|call| call["params"]["name"] == "lines").map(|call| call["params"]["from"].clone()).collect();
+            assert_eq!(asked, [json!(7)]);
+            assert!(chat::with(|c| format!("{:?}", c.session.items).contains("Both done.")));
+        }
+
+        /// The Claude Code before was still writing its last reply as the chat, having read the transcript, started it
+        /// again: that reply never showed.
+        #[test]
+        fn a_chat_that_starts_again_shows_what_the_claude_code_before_wrote_after_it_read_the_transcript() {
+            let entry = |uuid: &str, kind: &str, at: &str, content: Value| json!({ "type": kind, "uuid": uuid, "timestamp": format!("2026-01-05T10:00:{at}Z"), "message": { "id": uuid, "role": kind, "content": content } });
+            let mut entries = vec![
+                entry("u1", "user", "00", json!("Is it slower?")),
+                entry("a1", "assistant", "05", json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }])),
+            ];
+            let read = json!(entries);
+            entries.push(entry("u2", "user", "06", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "out" }])));
+            entries.push(entry("a2", "assistant", "09", json!([{ "type": "text", "text": "It isn't slower." }])));
+            // The new one's own first message, which its line brings.
+            entries.push(entry("n1", "assistant", "20", json!([{ "type": "text", "text": "Going on." }])));
+            let grown = json!(entries);
+            let calls = Calls::default();
+            let kept = calls.clone();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                if method == "transcript" {
+                    let started = kept.borrow().iter().any(|(_, params)| params["method"] == "start");
+                    return Ok(if started { grown.clone() } else { read.clone() });
+                }
+                Ok(crate::link::testing::answer(method, params).unwrap_or(Value::Null))
+            });
+            crate::link::listen();
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            task::block_on(async {});
+            assert!(chat::with(|c| matches!(c.state, chat::State::Running)), "the chat doesn't wait for it");
+            frames(json!([line(0, json!({ "type": "assistant", "uuid": "n1", "message": { "id": "n1", "content": [{ "type": "text", "text": "Going on." }] } }))]));
+            task::block_on(async {});
+            let shown = chat::with(|c| {
+                assert_eq!(c.session.turn_tools().filter(|tool| c.session.was_interrupted(tool)).count(), 0, "the command ended");
+                format!("{:?}", c.session.items)
+            });
+            assert_eq!((shown.matches("It isn't slower.").count(), shown.matches("Going on.").count()), (1, 1), "{shown}");
+            assert!(shown.find("It isn't slower.") < shown.find("Going on."), "{shown}");
+        }
+
         /// What the page before kept of a chat whose Claude Code took the attach.
         fn note_of_an_attached_chat() -> Value {
             let mut session = crate::session::Session::default();

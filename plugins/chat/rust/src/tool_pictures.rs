@@ -127,6 +127,8 @@ pub struct Look {
     pub target: String,
     /// The first word of a git command (`commit`, `push`), else empty.
     pub sub: String,
+    /// The other computer it ran on (`computer_call`).
+    pub computer: Option<String>,
     pub outcome: Outcome,
 }
 
@@ -377,7 +379,7 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
         return None;
     }
     let short = |path: &str| crate::edits::relative(cwd, path).to_owned();
-    let mut sub = String::new();
+    let (mut sub, mut computer) = (String::new(), None);
     let (kind, target) = match name {
         "Grep" => (Kind::Search, tool.summary.clone()),
         "Glob" => (Kind::Find, tool.summary.clone()),
@@ -391,7 +393,10 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
                 Detail::Command(command) => command.as_str(),
                 _ => tool.summary.as_str(),
             };
-            let (kind, target, git) = classify_command(command);
+            // On another computer: what ran there.
+            let there = crate::computer_call::of_command(command);
+            let (kind, target, git) = classify_command(there.as_ref().map_or(command, |there| there.command.as_str()));
+            computer = there.map(|there| there.computer);
             if kind == Kind::Git {
                 sub = target;
                 (kind, git)
@@ -411,7 +416,7 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
         Kind::Fetch => domain_and_path(&target).0,
         _ => target,
     };
-    let mut look = Look { kind, name: title, past, target, sub, outcome: Outcome::Pending };
+    let mut look = Look { kind, name: title, past, target, sub, computer, outcome: Outcome::Pending };
     look.outcome = outcome(&look, tool);
     // Reading an issue or listing them says what it read.
     if let Some((past, target)) = crate::issue_call::quiet_words(tool) {

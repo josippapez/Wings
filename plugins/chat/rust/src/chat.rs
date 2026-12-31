@@ -852,11 +852,38 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     };
     let input = crate::link::Input::Provider(key.clone());
     crate::reattach::started(run, input.clone());
-    let ended = crate::link::go(run, &key, attached.heard + attached.lines.len() as u64, false);
+    let from = attached.heard + attached.lines.len() as u64;
+    let ended = crate::link::go_later(run, &key);
     with(|c| if c.run == run { c.input = Some(input.clone()) });
     save_tab();
-    attached.lines.iter().for_each(|line| hear(run, line));
+    task::spawn(async move {
+        if let Some(id) = resume.filter(|_| !how.fork) {
+            if attached.lines.is_empty() {
+                crate::link::first_held().await;
+            }
+            read_missed(run, &id, &attached.lines).await;
+        }
+        attached.lines.iter().for_each(|line| hear(run, line));
+        crate::link::release(run, &key, from, false);
+    });
     follow(run, input, ended).await;
+}
+
+/// How many of the newest entries `read_missed` reads: a Claude Code that is ending writes a few.
+const MISSED_LAST: u32 = 100;
+
+/// Reads what the Claude Code before wrote in the transcript of `id` since the chat read it back, once the new one, whose
+/// first `lines` these are, has read it too: a chat that started again while the one before still ended lost its last
+/// reply.
+async fn read_missed(run: u32, id: &str, lines: &[Value]) {
+    let Ok(entries) = host::transcript_cut(id, &HISTORY_KINDS, MISSED_LAST, HISTORY_CUT).await else { return };
+    let mut heard = crate::link::held_uuids();
+    heard.extend(lines.iter().filter_map(|line| line["uuid"].as_str().map(str::to_owned)));
+    with(|c| {
+        if c.run == run {
+            c.session.take_in_missed(entries.as_array().map(Vec::as_slice).unwrap_or_default(), &heard);
+        }
+    });
 }
 
 /// Starts the session `run` through `provider`, one that streams `wings.session.v1` frames itself, in `cwd`, or goes on

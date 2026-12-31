@@ -7,6 +7,7 @@
 mod agents;
 mod appearance;
 mod dialog;
+mod environments;
 mod experimental;
 mod general;
 mod notifications;
@@ -52,6 +53,8 @@ pub(super) enum Section {
     Keyboard,
     Editor,
     Agents,
+    /// Your other computers, which Claude can run commands on.
+    Environments,
     Tools,
     Notifications,
     /// Feature previews, each off until turned on.
@@ -80,7 +83,7 @@ pub(super) struct PluginSettings {
 pub(super) const RESIZE: Duration = Duration::from_millis(200);
 
 impl Section {
-    const ALL: [Section; 12] = [
+    const ALL: [Section; 13] = [
         Section::General,
         Section::Appearance,
         Section::Text,
@@ -89,6 +92,7 @@ impl Section {
         Section::Keyboard,
         Section::Editor,
         Section::Agents,
+        Section::Environments,
         Section::Tools,
         Section::Notifications,
         Section::Experimental,
@@ -105,6 +109,7 @@ impl Section {
             Section::Keyboard => "Keyboard",
             Section::Editor => "Editor",
             Section::Agents => "Agents",
+            Section::Environments => "Environments",
             Section::Tools => "Tools",
             Section::Notifications => "Notifications",
             Section::Experimental => "Experimental",
@@ -123,6 +128,7 @@ impl Section {
             Section::Keyboard => Icon::Keyboard,
             Section::Editor => Icon::Code,
             Section::Agents => Icon::Bot,
+            Section::Environments => Icon::Monitor,
             Section::Tools => Icon::Wrench,
             Section::Notifications => Icon::Bell,
             Section::Experimental => Icon::FlaskConical,
@@ -478,6 +484,10 @@ impl Workspace {
     /// Shows `section` in Settings, which is open.
     pub(super) fn set_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
         let agents = section == Section::Agents;
+        let environments = section == Section::Environments;
+        if !environments {
+            self.leave_environments(cx);
+        }
         // Nothing has been checked yet when Settings opens before the launch check ran.
         let tools = section == Section::Tools && self.tools.is_unchecked() && self.config.socket.is_some();
         self.manage.menu = None;
@@ -492,6 +502,9 @@ impl Workspace {
             self.load_opencode_status(cx);
             self.load_harnesses(cx);
             self.load_ai_status(cx);
+        }
+        if environments {
+            self.load_computers(cx);
         }
         if tools {
             self.check_tools(cx);
@@ -612,6 +625,7 @@ impl Workspace {
     /// Keeps what was typed in the font field, then gives the keys back to the terminal.
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_family(cx);
+        self.leave_environments(cx);
         let mut restored = false;
         if let Some(mut settings) = self.settings.take() {
             settings.recording = None;
