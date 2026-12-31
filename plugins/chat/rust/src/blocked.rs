@@ -147,8 +147,8 @@ const RUNNERS: [&str; 33] = [
 /// The narrowest allow rule that lets `tool`'s call through again: an MCP tool's own name, or for a Bash command its program
 /// and subcommand (`Bash(git status *)`). A command with no subcommand to name (`ls -la`) is allowed as written
 /// (`Bash(ls -la)`), never as its program alone. None for a command with more than one part (a pipe, `&&`, a substitution),
-/// which a rule for its first part wouldn't let through, one that starts with a program that runs others (`RUNNERS`), and the
-/// other tools.
+/// which a rule for its first part wouldn't let through, one that starts with a program that runs others (`RUNNERS`) or
+/// reaches another of your computers (`wings run`, `wings copy`), and the other tools.
 pub fn rule_for(tool: &Tool) -> Option<String> {
     if tool.name.starts_with("mcp__") {
         return Some(tool.name.clone());
@@ -166,10 +166,14 @@ pub fn rule_for(tool: &Tool) -> Option<String> {
     let mut words = command.split_whitespace();
     let program = words.next()?;
     let program_ok = program.chars().all(|ch| ch.is_ascii_alphanumeric() || "._/+-".contains(ch));
-    if !program_ok || RUNNERS.contains(&program.rsplit('/').next().unwrap_or(program)) {
+    // `Wings` and `wings.exe` start the same program as `wings` does.
+    let name = program.rsplit('/').next().unwrap_or(program).to_ascii_lowercase();
+    let name = [".exe", ".cmd", ".bat"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name);
+    if !program_ok || RUNNERS.contains(&name) {
         return None;
     }
     match words.next() {
+        Some("run" | "copy") if name == "wings" => None,
         Some(sub) if sub.starts_with(|ch: char| ch.is_ascii_alphabetic()) && sub.len() <= 40 && sub.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_:".contains(ch)) => Some(format!("Bash({program} {sub} *)")),
         _ => Some(format!("Bash({})", words_joined(command))),
     }
@@ -643,7 +647,7 @@ mod tests {
         assert_eq!(rule("ls -la").as_deref(), Some("Bash(ls -la)"));
         assert_eq!(rule("git -C other status").as_deref(), Some("Bash(git -C other status)"));
         assert_eq!(rule("container run -d x").as_deref(), Some("Bash(container run *)"));
-        for refused in ["git status && git push", "cat a | sh", "echo $(id)", "bash -c ls", "env X=1 ls", "FOO=1 ls", "git status; rm x", "ls *", ""] {
+        for refused in ["git status && git push", "cat a | sh", "echo $(id)", "bash -c ls", "env X=1 ls", "FOO=1 ls", "git status; rm x", "ls *", "wings run gaming-pc 'dir'", "/opt/wings copy a gaming-pc:b", "Wings run gaming-pc 'dir'", "wings.exe run gaming-pc 'dir'", "Bash -c ls", ""] {
             assert_eq!(rule(refused), None, "{refused}");
         }
         assert_eq!(rule_for(&tool("WebFetch", "https://example.com", Detail::Plain)), None);

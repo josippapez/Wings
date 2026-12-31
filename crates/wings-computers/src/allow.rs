@@ -68,6 +68,9 @@ pub fn let_in(asker: &Asker) -> Result<Opened, NotOpened> {
         3 => {
             return Err("Windows couldn't install its SSH server. Add \"OpenSSH Server\" in Windows Settings, System, Optional features, then try again.".into())
         }
+        6 => {
+            return Err("This PC's SSH server lets people sign in with a password, so it wasn't opened to your network. Set PasswordAuthentication and KbdInteractiveAuthentication to no in C:\\ProgramData\\ssh\\sshd_config and restart it, then try again.".into())
+        }
         4 => return Err("This PC's SSH server doesn't start. Look for sshd in Windows' Event Viewer.".into()),
         // It may have stopped after the key was written.
         code => return Err(NotOpened { why: format!("Windows couldn't set this PC up ({code})."), let_in: true }),
@@ -230,7 +233,8 @@ mod tests {
     use crate::store::tests::{folder, KEY};
 
     /// The real script as administrator, in a folder of its own and without the service or the firewall. Only where that
-    /// asks nobody anything: in a program that is an administrator already.
+    /// asks nobody anything: in a program that is an administrator already. With no modules loaded by themselves, a step that
+    /// has no stand-in here fails instead of changing this PC.
     #[test]
     fn a_key_is_let_in_once_and_taken_off_again_and_the_others_stay() {
         if output("net", &["session"]).is_none() {
@@ -242,16 +246,23 @@ mod tests {
         std::fs::write(ssh.join("sshd_config"), "Port 2222\r\nMatch Group administrators\r\n").unwrap();
         // Someone else's key, with no line end after it.
         std::fs::write(ssh.join("administrators_authorized_keys"), "ssh-rsa AAAA someone").unwrap();
+        output("icacls", &[&ssh.join("administrators_authorized_keys").to_string_lossy(), "/grant", "*S-1-5-32-545:R"]).unwrap();
         let steps = format!(
-            "$data={}\n$admin=$true\n$status='Running'\nfunction quit($code,$why){{exit $code}}\nfunction Get-Service{{[pscustomobject]@{{Status=$status}}}}\nfunction Set-Service{{}}\n\
+            "'Management','Utility','Security'|ForEach-Object{{Import-Module Microsoft.PowerShell.$_}}\n$PSModuleAutoLoadingPreference='None'\n\
+             $data={}\n$admin=$true\n$status='Running'\n$passwords='no'\nfunction quit($code,$why){{exit $code}}\nfunction Get-Service{{[pscustomobject]@{{Status=$status}}}}\nfunction Set-Service{{}}\n\
              function Start-Service{{}}\nfunction Set-NetFirewallRule{{}}\nfunction Copy-Item($from,$to){{[IO.File]::WriteAllText($to,\"Port 2222`r`n\")}}\n\
-             function Get-NetConnectionProfile{{[pscustomobject]@{{NetworkCategory='Public'}}}}\nfunction Get-NetFirewallPortFilter{{}}\nfunction Remove-NetFirewallRule{{}}\n\
+             function Get-NetConnectionProfile{{[pscustomobject]@{{NetworkCategory='Public'}}}}\nfunction Get-NetFirewallPortFilter{{}}\n\
+             function Remove-NetFirewallRule{{Remove-Item \"$data\\rule\" -ErrorAction Ignore}}\nfunction sshd.exe{{\"PasswordAuthentication $passwords\",\"KbdInteractiveAuthentication $passwords\"}}\n\
+             function Get-CimInstance($Class){{[pscustomobject]@{{PathName='\"sshd.exe\"';LocalPath=\"$data\\sam\"}}}}\n\
              function New-NetFirewallRule($LocalPort,$RemoteAddress,$Profile){{\"$LocalPort $RemoteAddress $Profile\"|Out-File \"$data\\rule\"}}\n",
             crate::ssh::powershell_quoted(&data.to_string_lossy())
         );
         let line = key_line(KEY, "lap-top_1");
         let open = steps.clone() + &include_str!("scripts/open.ps1").replace("{{KEY}}", &line);
         let keys = || std::fs::read_to_string(ssh.join("administrators_authorized_keys")).unwrap();
+        // One that takes passwords isn't opened to the network, and nobody is let in.
+        assert_eq!(elevated(&(steps.clone() + "$passwords='yes'\n" + &open[steps.len()..])), Ok(6));
+        assert!(keys() == "ssh-rsa AAAA someone" && !data.join("rule").exists());
         for _ in 0..2 {
             assert_eq!(elevated(&open), Ok(0));
             assert_eq!(keys(), format!("ssh-rsa AAAA someone\r\n{KEY} wings-laptop1\r\n"));
@@ -264,8 +275,15 @@ mod tests {
             "Port 2222\r\nMatch Group administrators\r\n",
             "a server that runs stays as it is"
         );
-        assert_eq!(elevated(&(steps.clone() + &include_str!("scripts/shut_out.ps1").replace("{{KEY}}", KEY))), Ok(0));
+        let shut_out = || elevated(&(steps.clone() + &include_str!("scripts/shut_out.ps1").replace("{{KEY}}", KEY)));
+        // The network stays let in for as long as somebody on this PC has let another computer in.
+        let sams = data.join("sam").join(".ssh");
+        std::fs::create_dir_all(&sams).unwrap();
+        std::fs::write(sams.join("authorized_keys"), "ssh-ed25519 AAAA wings-other\r\n").unwrap();
+        assert_eq!((shut_out(), data.join("rule").exists()), (Ok(0), true));
         assert_eq!(keys(), "ssh-rsa AAAA someone\r\n");
+        std::fs::remove_dir_all(&sams).unwrap();
+        assert_eq!((shut_out(), data.join("rule").exists()), (Ok(0), false));
         // Someone who is no administrator is let in through a file of their own, and never as one.
         assert_eq!(elevated(&(steps.clone() + "$admin=$false\n" + &open[steps.len()..])), Ok(0));
         assert_eq!(keys(), "ssh-rsa AAAA someone\r\n");

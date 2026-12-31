@@ -6,9 +6,10 @@ What changed in each Wings release, newest first.
 
 - **Add your other computers, and Claude can run commands on them**: Settings, Environments finds a Windows PC on your network that runs Wings. Turn on "Show this PC to my other computers" there, press Connect here, press Allow on the PC when both show the same number, and confirm it here. Wings sets up Windows' own SSH server on the PC and signs in with a key of its own. From then on Claude can run commands and copy files there from any chat, with the same questions as for commands here, and the chat says which computer each command ran on. You can too: `wings run gaming-pc '<command>'`, `wings copy <file> gaming-pc:<path>` and `wings computers`, also with Wings closed.
 - **Or paste one command**: "Add without Wings" gives you a script for a Windows PC, a Mac or a Linux computer that doesn't run Wings or isn't on your network. A Mac with Wings is added this way for now too.
+- **Your PC's own SSH server stays yours**: if it runs already and lets people sign in with a password, Wings doesn't open it to your network and says what to change first. When the last computer you let in is removed on the PC, the opening in its firewall goes too.
 - **An update no longer stops Claude in your chats**: updating the chat during a long turn could stop the Claude Code plugin, and with it Claude in every open chat. A long turn is now handed over in pieces, and if the plugin does stop, the running Claudes go on.
 - **No reply goes missing**: a chat that had to start Claude again could miss the last thing it wrote before. It now shows.
-- **Chat 0.129.0** and **Claude Code 0.2.15** bring the last two. Update both while no Claude is working, as that one update still goes the old way.
+- **Chat 0.129.1** and **Claude Code 0.2.15** bring the last two. Update both while no Claude is working, as that one update still goes the old way.
 
 ## 0.2.256 · 2026-12-29
 

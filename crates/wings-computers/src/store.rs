@@ -137,7 +137,8 @@ impl Store {
     /// its id. A computer says its own id, so only the host key shows that it is the one added before: another with that id
     /// is a computer of its own, or it would take the place of yours.
     pub fn add(&mut self, mut computer: Computer) -> String {
-        let before = self.computers.iter().position(|c| c.id == computer.id);
+        // Ignoring case, as `ssh` does when it looks a host key up by that id.
+        let before = self.computers.iter().position(|c| c.id.eq_ignore_ascii_case(&computer.id));
         match before.filter(|at| self.computers[*at].host_key == computer.host_key) {
             Some(at) => {
                 computer.name = self.computers[at].name.clone();
@@ -298,6 +299,9 @@ pub(crate) mod tests {
         // Another computer that says the same id: yours stays as it is.
         let id = store.add(Computer { host_key: KEY.replace("AgME", "AgMF"), ..computer("a", "Gaming PC") });
         assert_eq!((&store.computers[..1], store.computers[1].name.as_str(), store.computers[1].id == id), (&kept[..], "Gaming PC 2", id != "a"));
+        // Nor does it pass for yours with the id in capitals, which `ssh` reads as the same.
+        let id = store.add(Computer { host_key: KEY.replace("AgME", "AgMG"), ..computer("A", "Gaming PC") });
+        assert_ne!(id.to_lowercase(), "a");
         fs::remove_dir_all(dir).unwrap();
     }
 

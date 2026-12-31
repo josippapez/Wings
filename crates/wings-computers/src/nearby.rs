@@ -124,13 +124,13 @@ impl Network for Pretend {
     }
 
     fn listen(&self, hear: Hear) -> Result<Box<dyn Send>, String> {
-        let (id, now) = {
-            let mut state = self.0.lock().unwrap();
-            state.next += 1;
-            (state.next, state.records.clone())
-        };
-        now.into_iter().for_each(|(name, record)| hear(Ok(Seen::Here(name, record))));
-        self.0.lock().unwrap().ears.push((id, std::sync::Arc::new(hear)));
+        // In one go, or what is published between the two is never heard.
+        let mut state = self.0.lock().unwrap();
+        state.next += 1;
+        let id = state.next;
+        state.records.iter().for_each(|(name, record)| hear(Ok(Seen::Here(name.clone(), record.clone()))));
+        state.ears.push((id, std::sync::Arc::new(hear)));
+        drop(state);
         Ok(Box::new(PretendListening(self.clone(), id)))
     }
 }

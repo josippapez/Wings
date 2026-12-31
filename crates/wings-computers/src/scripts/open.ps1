@@ -39,6 +39,13 @@ $on=@(Get-NetFirewallPortFilter -Protocol TCP|Where-Object{$_.LocalPort -contain
 # Asked about no rule at all, Windows answers with every one
 $mine=@(if($on){$on|Get-NetFirewallRule})|Where-Object{$_.Name -ne 'wings-ssh' -and "$($_.Enabled) $($_.Direction) $($_.Action)" -eq 'True Inbound Allow'}
 if($net|Where-Object{$n=$_;-not($mine|Where-Object{"$($_.Profile)" -eq 'Any' -or "$($_.Profile)" -split ', ' -contains $n})}){
+  # A server of yours that takes passwords isn't opened: anyone on this network could try some
+  if(-not $fresh){
+    $exe=if((Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName -match '^"?(.*?sshd\.exe)'){$Matches[1]}
+    if(@(& $exe -T|Where-Object{$_ -match '^(password|kbdinteractive|challengeresponse)authentication no$'}).Count -lt 2){
+      quit 6 "This PC's SSH server lets people sign in with a password, so it wasn't opened to your network. Set PasswordAuthentication and KbdInteractiveAuthentication to no in $conf and restart it, then try again."
+    }
+  }
   Remove-NetFirewallRule -Name wings-ssh -ErrorAction SilentlyContinue
   New-NetFirewallRule -Name wings-ssh -DisplayName 'Wings: your other computers on this network' -Direction Inbound -Protocol TCP -LocalPort $port -RemoteAddress LocalSubnet -Action Allow -Profile $net|Out-Null
 }
@@ -50,5 +57,8 @@ if($admin){
     $gap=if($had -and -not $had.EndsWith("`n")){"`r`n"}else{''}
     [IO.File]::AppendAllText($keys,$gap+"{{KEY}}`r`n")
   }
-  & "$system\icacls.exe" $keys /inheritance:r /grant '*S-1-5-18:F' /grant '*S-1-5-32-544:F'|Out-Null
+  # The server doesn't take the file when anybody else has rights to it
+  $only=New-Object Security.AccessControl.FileSecurity
+  $only.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)')
+  Set-Acl -LiteralPath $keys $only
 }
