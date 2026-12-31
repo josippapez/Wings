@@ -127,6 +127,15 @@ impl Store {
         write().map_err(|e| format!("Couldn't save your computers: {e}"))
     }
 
+    /// Saves the id made for this computer the first time.
+    pub fn keep_id(&self) -> Result<(), String> {
+        if self.dir.join("computers.json").exists() {
+            Ok(())
+        } else {
+            self.save()
+        }
+    }
+
     /// The computer `wings run <name>` means: its handle, or its name as you wrote it.
     pub fn find(&self, name: &str) -> Option<&Computer> {
         let wanted = handle(name);

@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.259 · 2026-12-31
+
+- **Allow on a Windows PC works again**: with a newer SSH server it ended with "Something other than this PC's SSH server answers in its place", as Wings couldn't read that server's key.
+- **A computer no longer finds itself** under "Add a computer" after Wings starts again.
+- **Letting in a second computer works with Windows' permission prompt turned off**, also when the PC's SSH server isn't running.
+
 ## 0.2.258 · 2026-12-31
 
 - **Connecting a Windows PC checks more before it trusts the PC's SSH server**: another account on the same PC could have put a key of its own among the ones Wings lets in. Wings now stops when anybody but the PC's administrators could have changed the server's files, and says which folder to delete. It also leaves the settings of a server that isn't running alone, and asks you to start it if it's yours.

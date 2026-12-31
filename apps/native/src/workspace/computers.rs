@@ -154,7 +154,8 @@ impl Workspace {
     pub(super) fn load_computers(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = &self.config.computers else { return };
         if self.computers.store.is_none() {
-            match Store::load(folder) {
+            // Kept from the start: this computer knows itself by its id, also after Wings starts again.
+            match Store::load(folder).and_then(|store| store.keep_id().map(|()| store)) {
                 Ok(store) => self.computers.store = Some(store),
                 Err(why) => self.computers.error = Some(why.into()),
             }

@@ -109,8 +109,9 @@ fn opened(line: &str, user: String, computer: &str, admin: bool) -> Result<Opene
     let named = config.lines().filter_map(|line| line.trim().split_once(char::is_whitespace)).filter(|(name, _)| name.eq_ignore_ascii_case("HostKey"));
     let named: Vec<String> = named.map(|(_, path)| path.trim().trim_matches('"').to_lowercase().replace("__programdata__/ssh/", "")).collect();
     if named.is_empty() || named.iter().any(|path| usual.ends_with(path) || Path::new(path) == Path::new(&usual.to_string_lossy().to_lowercase())) {
-        let own = std::fs::read_to_string(usual.with_extension("pub")).ok().and_then(|text| crate::store::plain_key(&text));
-        if own.as_ref() != Some(&key) {
+        let own = std::fs::read_to_string(program_data().join("wings_host_key.pub")).ok().and_then(|text| crate::store::plain_key(&text));
+        let own = own.ok_or("C:\\ProgramData\\ssh has no ssh_host_ed25519_key.pub, so Wings can't tell whether this PC's SSH server is the one that answers.")?;
+        if own != key {
             return Err("Something other than this PC's SSH server answers in its place.".into());
         }
     }
@@ -292,6 +293,7 @@ mod tests {
         let line = key_line(KEY, "lap-top_1");
         let open = steps.clone() + &include_str!("scripts/open.ps1").replace("{{KEY}}", &line);
         let keys = || std::fs::read_to_string(ssh.join("administrators_authorized_keys")).unwrap();
+        std::fs::write(ssh.join("ssh_host_ed25519_key.pub"), format!("{KEY} someone@pc\n")).unwrap();
         rights(&ssh, &["/setowner", "*S-1-5-32-544", "/T"]);
         // One that takes passwords, from anybody or only from some, or did when it started, isn't opened to the network, and
         // nobody is let in.
@@ -324,6 +326,10 @@ mod tests {
             assert_eq!(keys(), format!("ssh-rsa AAAA someone\r\n{KEY} wings-laptop1\r\n"));
         }
         assert!(output("powershell", &["-Command", &format!("Get-Content '{}'", data.join("rule").display())]).unwrap().contains("2222 LocalSubnet Public"));
+        let copy = ssh.join("wings_host_key.pub");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), format!("{KEY} someone@pc\n"));
+        let read = rights(&copy, &[]);
+        assert!(read.matches(":(").count() == 3 && read.matches(":(R)").count() == 1, "everyone here may read it: {read}");
         let left = rights(&file, &[]);
         assert_eq!(left.matches(":(").count(), 2, "administrators and the system only: {left}");
         assert_eq!(

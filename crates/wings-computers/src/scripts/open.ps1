@@ -79,6 +79,16 @@ if($admin){
     [IO.File]::AppendAllText($keys,$gap+"{{KEY}}`r`n")
   }
 }
+# Wings compares it with the key of who answers, and doesn't run as administrator: newer servers let nobody else read theirs
+$copy="$dir\wings_host_key.pub"
+if(Test-Path -LiteralPath $copy){Remove-Item -LiteralPath $copy -Force}
+if(Test-Path -LiteralPath "$dir\ssh_host_ed25519_key.pub"){
+  New-Item $copy -ItemType File|Out-Null
+  $all=New-Object Security.AccessControl.FileSecurity
+  $all.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)')
+  Set-Acl -LiteralPath $copy $all
+  [IO.File]::WriteAllText($copy,[IO.File]::ReadAllText("$dir\ssh_host_ed25519_key.pub"))
+}
 if($closed){
   Remove-NetFirewallRule -Name wings-ssh -ErrorAction SilentlyContinue
   New-NetFirewallRule -Name wings-ssh -DisplayName 'Wings: your other computers on this network' -Direction Inbound -Protocol TCP -LocalPort $port -RemoteAddress LocalSubnet -Action Allow -Profile $net|Out-Null

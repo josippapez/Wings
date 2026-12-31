@@ -94,6 +94,14 @@ fn allowed_on_the_pc_it_is_added_on_the_laptop_and_both_keep_it() {
     [dir, pc_dir].map(|dir| std::fs::remove_dir_all(dir).unwrap());
 }
 
+/// It looked for itself under another id each time Wings started, and so found itself.
+#[test]
+fn a_computer_keeps_its_own_id_before_any_other_is_added() {
+    let (_app, mut window, dir) = open("own-id", &Pretend::default(), opened);
+    assert_eq!(window.read(|w, _| w.computers.store.as_ref().unwrap().id.clone()), Store::load(&dir).unwrap().id);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn refused_or_failed_on_the_pc_nothing_is_kept_and_the_laptop_says_why() {
     for (allow, let_in, why, stays) in [
